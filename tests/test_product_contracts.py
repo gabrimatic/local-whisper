@@ -123,7 +123,7 @@ def test_qwen3_vocabulary_context_is_visible_and_capability_gated():
     assert "4,096 characters" in swift_settings
     assert "local context before transcription" in vocabulary_panel
     assert "Qwen vocabulary" in cli_editor
-    assert "qwen3-asr-mlx==0.2.0" in pyproject["project"]["dependencies"]
+    assert "qwen3-asr-mlx==0.3.0" in pyproject["project"]["dependencies"]
 
     for path in (
         "README.md",
