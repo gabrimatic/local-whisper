@@ -121,6 +121,7 @@ class Backup:
         # could be joined to the previous session's recording.
         self._session_stem = None
         if not _has_free_space(self._dir):
+            self._drop_stale_last_recording()
             return None
         # Clean up stale segment files from previous long recordings
         for seg_file in glob.glob(os.path.join(self._dir, "last_recording_[0-9]*.wav")):
@@ -162,7 +163,20 @@ class Backup:
                 return self.audio_path
             except Exception as e:
                 log(f"Save failed: {e}", "ERR")
+                self._drop_stale_last_recording()
                 return None
+
+    def _drop_stale_last_recording(self):
+        """Remove last_recording.wav after a failed save.
+
+        Left in place it holds the PREVIOUS recording (or a half-written
+        file), and Retry would deliver that as this session's text. The
+        previous recording keeps its timestamped copy in audio_history/.
+        """
+        try:
+            self.audio_path.unlink(missing_ok=True)
+        except OSError:
+            pass
 
     def _prune_audio_history(self):
         """Remove oldest audio history files, keeping history_limit most recent."""

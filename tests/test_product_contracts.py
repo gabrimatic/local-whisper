@@ -38,7 +38,11 @@ def test_apple_intelligence_requirement_is_consistent():
     for path in paths:
         content = _read(path)
         assert "macOS 15+" not in content, path
-        assert "macOS 26+" in content, path
+        # "macOS 26+" and "macOS 26 or later" both state the same requirement;
+        # no surface may name any other version.
+        stated = re.findall(r"macOS (\d+)(?:\+| or later)", content)
+        assert stated, path
+        assert set(stated) == {"26"}, path
 
 
 def test_apple_intelligence_optional_install_is_gated_to_macos_26():
@@ -65,18 +69,41 @@ def test_user_facing_privacy_copy_allows_setup_network_access():
 
 
 def test_project_does_not_use_mlx_audio_runtime():
-    """Transcription support must not depend on mlx-audio."""
+    """mlx-audio is the runtime of the optional "mlx" engine only.
+
+    It is declared as a dependency and imported lazily inside
+    engines/mlx_engine.py; nothing on the default path (registry, model
+    status, transcriber, service start, setup, Parakeet, Qwen3-ASR) touches
+    it, so the default engine never pays for it.
+    """
+    pyproject = tomllib.loads(_read("pyproject.toml"))
+    assert any(
+        Requirement(dep).name == "mlx-audio" for dep in pyproject["project"]["dependencies"]
+    ), "pyproject.toml must declare mlx-audio"
+
     checked_paths = [
-        "pyproject.toml",
         "setup.sh",
         "src/whisper_voice/engines/__init__.py",
         "src/whisper_voice/engines/status.py",
+        "src/whisper_voice/transcriber.py",
+        "src/whisper_voice/app.py",
+        "src/whisper_voice/engines/parakeet.py",
+        "src/whisper_voice/engines/qwen3_asr.py",
     ]
-
     for path in checked_paths:
         content = _read(path).lower()
         assert "mlx-audio" not in content, path
         assert "mlx_audio" not in content, path
+
+    engine = _read("src/whisper_voice/engines/mlx_engine.py")
+    import_lines = [
+        line for line in engine.splitlines()
+        if re.match(r"\s*(from|import)\s+mlx_audio\b", line)
+    ]
+    assert import_lines, "engines/mlx_engine.py should load the mlx-audio runtime"
+    assert all(line[:1].isspace() for line in import_lines), (
+        "mlx_audio must be imported inside a function, not at module import"
+    )
 
 
 def test_qwen3_product_surfaces_offer_both_supported_mlx_models():
@@ -293,10 +320,18 @@ def test_android_keyboard_honors_quick_insert_setting():
         "src/flutter/local_whisper/android/app/src/main/kotlin/info/gabrimatic/localwhisper/LocalWhisperInputMethodService.kt"
     )
 
-    assert "quickInsertEnabled()" in keyboard
+    # The toggle the app saves gates the quick-insert punctuation row.
+    assert 'prefs().getBoolean("quickInsert", true)' in keyboard
     assert "if (quickInsertEnabled())" in keyboard
-    assert '"[Clean] "' in keyboard
-    assert '"[Prompt] "' in keyboard
+    gated = keyboard.split("if (quickInsertEnabled())", 1)[1].split("\n        }\n", 1)[0]
+    for insert in ('commit(", ")', 'commit(". ")', 'commit("? ")', 'commit("! ")'):
+        assert insert in gated
+    # Inserting the latest transcript is always offered, whatever the toggle.
+    assert '"Insert latest transcript"' in keyboard
+    assert '"Insert latest transcript"' not in gated
+    # The keyboard is rebuilt each time it shows, so a changed toggle applies.
+    assert "override fun onStartInputView(" in keyboard
+    assert "setInputView(buildKeyboard())" in keyboard
 
 
 def test_pydantic_core_pin_matches_pydantic_runtime_requirement():

@@ -384,7 +384,9 @@ class TestIncomingMessageParsing:
             "whisperkit",
             ("whisper", "model", "large-v3-v20240930_turbo_632MB"),
         )
-        app._send_engines_status.assert_not_called()
+        # WhisperKit models are managed downloads now: the card must show
+        # whether the newly chosen model is already on disk.
+        app._send_engines_status.assert_called_once()
 
     def test_parse_config_update_bool_value(self):
         raw = json.dumps(make_config_update("grammar", "enabled", False))

@@ -39,6 +39,8 @@ from .lifecycle import (
     cmd_status,
     cmd_stop,
 )
+from .models import cmd_models
+from .remote import cmd_remote
 from .settings import cmd_backend, cmd_engine, cmd_replace
 
 
@@ -60,6 +62,9 @@ def _print_help():
         ("Settings", [
             ("wh engine [name]",   "Show or switch transcription engine"),
             ("wh engine qwen3_asr [1.7b|0.6b]", "Switch Qwen3-ASR and choose model size"),
+            ("wh engine mlx [model]", "Switch to a model from the library (see wh models)"),
+            ("wh models [download|remove NAME]", "Show where each model lives, download or remove one"),
+            ("wh remote [set|preset|key|test|use]", "Use a model hosted on a server or cloud service"),
             ("wh backend [name]",  "Show or switch grammar backend"),
             ("wh replace [add|remove|on|off|import FILE]", "Manage replacement rules"),
             ("wh config [show|edit|path]", "Interactive config editor, open in $EDITOR, or print path"),
@@ -391,6 +396,10 @@ def cli_main():
         cmd_backend(rest)
     elif cmd == "engine":
         cmd_engine(rest)
+    elif cmd == "remote":
+        cmd_remote(rest)
+    elif cmd == "models":
+        cmd_models(rest)
     elif cmd == "replace":
         cmd_replace(rest)
     elif cmd == "config":

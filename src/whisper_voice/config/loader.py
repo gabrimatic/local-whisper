@@ -4,6 +4,8 @@
 Configuration loader: reads config.toml and returns a Config instance.
 """
 
+import dataclasses
+import math
 import sys
 import threading
 import tomllib
@@ -11,26 +13,11 @@ from urllib.parse import urlparse
 
 from . import schema as _schema
 from .schema import (
-    AppleIntelligenceConfig,
-    AppleSpeechConfig,
-    AudioConfig,
-    BackupConfig,
     Config,
-    DictationConfig,
-    GrammarConfig,
-    HotkeyConfig,
-    KokoroTTSConfig,
-    LMStudioConfig,
-    OllamaConfig,
-    ParakeetConfig,
-    Qwen3ASRConfig,
-    ReplacementsConfig,
-    ServiceConfig,
+    MLXConfig,
+    RemoteConfig,
     ShortcutsConfig,
-    TranscriptionConfig,
     TTSConfig,
-    UIConfig,
-    WhisperConfig,
 )
 
 
@@ -124,6 +111,64 @@ def _validate_config(config: Config):
     if not isinstance(config.apple_speech.timeout, (int, float)) or config.apple_speech.timeout < 0:
         config.apple_speech.timeout = 0
 
+    # MLX model library validation.
+    mlx_defaults = MLXConfig()
+    for field_name in ("model", "language"):
+        value = getattr(config.mlx, field_name)
+        if not isinstance(value, str) or not value.strip():
+            print(f"Config warning: [mlx] {field_name} must be text. Using the default.", file=sys.stderr)
+            setattr(config.mlx, field_name, getattr(mlx_defaults, field_name))
+        else:
+            setattr(config.mlx, field_name, value.strip())
+    for field_name in ("clean_mode", "use_vocabulary"):
+        if not isinstance(getattr(config.mlx, field_name), bool):
+            print(f"Config warning: [mlx] {field_name} must be true or false. Using the default.", file=sys.stderr)
+            setattr(config.mlx, field_name, getattr(mlx_defaults, field_name))
+    if isinstance(config.mlx.timeout, bool) or not isinstance(config.mlx.timeout, (int, float)) or config.mlx.timeout < 0:
+        config.mlx.timeout = 0
+    config.mlx.timeout = int(config.mlx.timeout)
+
+    # Remote server validation. Text fields must be text and limits must be
+    # sane numbers; whether the address itself is usable is decided by the
+    # engine, which reports a precise reason instead of silently resetting it.
+    remote_defaults = RemoteConfig()
+    for field_name in ("base_url", "model", "provider", "language", "prompt"):
+        value = getattr(config.remote, field_name)
+        if not isinstance(value, str):
+            print(
+                f"Config warning: [remote] {field_name} must be text. Using the default.",
+                file=sys.stderr,
+            )
+            setattr(config.remote, field_name, getattr(remote_defaults, field_name))
+        else:
+            setattr(config.remote, field_name, value.strip())
+    if not config.remote.language:
+        config.remote.language = "auto"
+    if not config.remote.provider:
+        config.remote.provider = "custom"
+    if not isinstance(config.remote.use_vocabulary, bool):
+        print("Config warning: [remote] use_vocabulary must be true or false. Using the default.", file=sys.stderr)
+        config.remote.use_vocabulary = remote_defaults.use_vocabulary
+    for field_name, low, high in (
+        ("timeout", 0, 3600),
+        ("max_upload_mb", 1, 2000),
+        ("max_chunk_seconds", 0, 7200),
+    ):
+        value = getattr(config.remote, field_name)
+        if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+            print(f"Config warning: [remote] {field_name} must be a number. Using the default.", file=sys.stderr)
+            value = getattr(remote_defaults, field_name)
+        value = int(value)
+        if value < low or value > high:
+            print(
+                f"Config warning: [remote] {field_name} must be between {low} and {high}. Using the default.",
+                file=sys.stderr,
+            )
+            value = getattr(remote_defaults, field_name)
+        setattr(config.remote, field_name, value)
+    if 0 < config.remote.max_chunk_seconds < 30:
+        config.remote.max_chunk_seconds = 30
+
     # Hotkey validation
     if config.hotkey.key not in _schema.VALID_HOTKEY_KEYS:
         print(f"Config warning: Invalid hotkey '{config.hotkey.key}', using 'alt_r'", file=sys.stderr)
@@ -138,9 +183,11 @@ def _validate_config(config: Config):
         config.hotkey.hold_threshold = 0.0
 
     # Audio validation
-    if config.audio.sample_rate <= 0:
-        print("Config warning: sample_rate must be positive, using 16000", file=sys.stderr)
+    # An absurd rate would make the pre-buffer allocation fail at startup.
+    if not 8000 <= config.audio.sample_rate <= 192000:
+        print("Config warning: sample_rate must be between 8000 and 192000, using 16000", file=sys.stderr)
         config.audio.sample_rate = 16000
+    config.audio.sample_rate = int(config.audio.sample_rate)
 
     # Warn if sample rate is not Whisper-compatible (16000 Hz is standard)
     if config.audio.sample_rate != 16000:
@@ -307,206 +354,109 @@ def load_config() -> Config:
         print(f"Config parse error: {e}", file=sys.stderr)
         _backup_broken_config(e)
 
-    # Build config object with defaults
+    # A config file must never crash or crash-loop the service: anything
+    # unexpected past parsing falls back to defaults with a warning.
+    try:
+        return _build_config(data)
+    except Exception as e:
+        print(f"Config warning: could not apply config.toml ({type(e).__name__}: {e}). Using defaults.", file=sys.stderr)
+        config = Config()
+        _validate_config(config)
+        return config
+
+
+# TOML table -> Config attribute. [remote] is loaded on its own below.
+_SECTIONS = (
+    ("hotkey", "hotkey"),
+    ("transcription", "transcription"),
+    ("parakeet_v3", "parakeet"),
+    ("qwen3_asr", "qwen3_asr"),
+    ("apple_speech", "apple_speech"),
+    ("mlx", "mlx"),
+    ("whisper", "whisper"),
+    ("grammar", "grammar"),
+    ("ollama", "ollama"),
+    ("apple_intelligence", "apple_intelligence"),
+    ("lm_studio", "lm_studio"),
+    ("audio", "audio"),
+    ("ui", "ui"),
+    ("backup", "backup"),
+    ("service", "service"),
+    ("shortcuts", "shortcuts"),
+    ("tts", "tts"),
+    ("kokoro_tts", "kokoro_tts"),
+    ("replacements", "replacements"),
+    ("dictation", "dictation"),
+)
+
+
+def _value_fits(default, value) -> bool:
+    """True when a TOML value has the type of the field's default.
+
+    Numbers are interchangeable (int or float) but must be finite; bools are
+    never numbers. Range checks stay in _validate_config.
+    """
+    if isinstance(default, bool):
+        return isinstance(value, bool)
+    if isinstance(default, (int, float)):
+        return (
+            isinstance(value, (int, float))
+            and not isinstance(value, bool)
+            and math.isfinite(value)
+        )
+    if isinstance(default, str):
+        return isinstance(value, str)
+    if isinstance(default, dict):
+        return isinstance(value, dict)
+    return True
+
+
+def _load_section(config: Config, section: str, attr: str, raw) -> None:
+    """Overlay one TOML table onto its dataclass, field by field."""
+    if not isinstance(raw, dict):
+        print(f"Config warning: [{section}] must be a table. Using defaults for it.", file=sys.stderr)
+        return
+    current = getattr(config, attr)
+    updates = {}
+    for f in dataclasses.fields(current):
+        if f.name not in raw:
+            continue
+        value = raw[f.name]
+        if not _value_fits(getattr(current, f.name), value):
+            print(
+                f"Config warning: [{section}] {f.name} has the wrong type ({value!r}). Using the default.",
+                file=sys.stderr,
+            )
+            continue
+        updates[f.name] = value
+    setattr(config, attr, dataclasses.replace(current, **updates))
+
+
+def _build_config(data: dict) -> Config:
+    """Build a validated Config from parsed TOML data."""
     config = Config()
 
-    # Hotkey settings
-    if 'hotkey' in data:
-        config.hotkey = HotkeyConfig(
-            key=data['hotkey'].get('key', config.hotkey.key),
-            double_tap_threshold=data['hotkey'].get('double_tap_threshold', config.hotkey.double_tap_threshold),
-            hold_threshold=data['hotkey'].get('hold_threshold', config.hotkey.hold_threshold),
-        )
+    for section, attr in _SECTIONS:
+        if section in data:
+            _load_section(config, section, attr, data[section])
 
-    # Transcription settings
-    if 'transcription' in data:
-        config.transcription = TranscriptionConfig(
-            engine=data['transcription'].get('engine', config.transcription.engine),
-        )
+    # Rule tables are flat {str: str}; keys and values are coerced to text.
+    config.replacements.rules = {str(k): str(v) for k, v in config.replacements.rules.items()}
+    config.dictation.commands = {str(k): str(v) for k, v in config.dictation.commands.items()}
 
-    # Parakeet settings
-    if 'parakeet_v3' in data:
-        config.parakeet = ParakeetConfig(
-            model=data['parakeet_v3'].get('model', config.parakeet.model),
-            timeout=data['parakeet_v3'].get('timeout', config.parakeet.timeout),
-            chunk_duration=data['parakeet_v3'].get('chunk_duration', config.parakeet.chunk_duration),
-            overlap_duration=data['parakeet_v3'].get('overlap_duration', config.parakeet.overlap_duration),
-            decoding=data['parakeet_v3'].get('decoding', config.parakeet.decoding),
-            beam_size=data['parakeet_v3'].get('beam_size', config.parakeet.beam_size),
-            length_penalty=data['parakeet_v3'].get('length_penalty', config.parakeet.length_penalty),
-            patience=data['parakeet_v3'].get('patience', config.parakeet.patience),
-            duration_reward=data['parakeet_v3'].get('duration_reward', config.parakeet.duration_reward),
-            local_attention=data['parakeet_v3'].get('local_attention', config.parakeet.local_attention),
-            local_attention_context_size=data['parakeet_v3'].get(
-                'local_attention_context_size', config.parakeet.local_attention_context_size
-            ),
-        )
-
-    # Qwen3 ASR settings
-    if 'qwen3_asr' in data:
-        config.qwen3_asr = Qwen3ASRConfig(
-            model=data['qwen3_asr'].get('model', config.qwen3_asr.model),
-            use_vocabulary=data['qwen3_asr'].get('use_vocabulary', config.qwen3_asr.use_vocabulary),
-            timeout=data['qwen3_asr'].get('timeout', config.qwen3_asr.timeout),
-            temperature=data['qwen3_asr'].get('temperature', config.qwen3_asr.temperature),
-            top_p=data['qwen3_asr'].get('top_p', config.qwen3_asr.top_p),
-            top_k=data['qwen3_asr'].get('top_k', config.qwen3_asr.top_k),
-            repetition_context_size=data['qwen3_asr'].get('repetition_context_size', config.qwen3_asr.repetition_context_size),
-            repetition_penalty=data['qwen3_asr'].get('repetition_penalty', config.qwen3_asr.repetition_penalty),
-            chunk_duration=data['qwen3_asr'].get('chunk_duration', config.qwen3_asr.chunk_duration),
-            max_tokens=data['qwen3_asr'].get('max_tokens', config.qwen3_asr.max_tokens),
-        )
-
-    if 'apple_speech' in data:
-        config.apple_speech = AppleSpeechConfig(
-            locale=data['apple_speech'].get('locale', config.apple_speech.locale),
-            timeout=data['apple_speech'].get('timeout', config.apple_speech.timeout),
-        )
-
-    # Whisper settings
-    if 'whisper' in data:
-        config.whisper = WhisperConfig(
-            url=data['whisper'].get('url', config.whisper.url),
-            check_url=data['whisper'].get('check_url', config.whisper.check_url),
-            model=data['whisper'].get('model', config.whisper.model),
-            language=data['whisper'].get('language', config.whisper.language),
-            timeout=data['whisper'].get('timeout', config.whisper.timeout),
-            prompt=data['whisper'].get('prompt', config.whisper.prompt),
-            temperature=data['whisper'].get('temperature', config.whisper.temperature),
-            compression_ratio_threshold=data['whisper'].get('compression_ratio_threshold', config.whisper.compression_ratio_threshold),
-            no_speech_threshold=data['whisper'].get('no_speech_threshold', config.whisper.no_speech_threshold),
-            logprob_threshold=data['whisper'].get('logprob_threshold', config.whisper.logprob_threshold),
-            temperature_fallback_count=data['whisper'].get('temperature_fallback_count', config.whisper.temperature_fallback_count),
-            prompt_preset=data['whisper'].get('prompt_preset', config.whisper.prompt_preset),
-        )
-
-    # Grammar settings
-    if 'grammar' in data:
-        config.grammar = GrammarConfig(
-            backend=data['grammar'].get('backend', config.grammar.backend),
-            enabled=data['grammar'].get('enabled', config.grammar.enabled),
-        )
-
-    # Ollama settings
-    if 'ollama' in data:
-        config.ollama = OllamaConfig(
-            url=data['ollama'].get('url', config.ollama.url),
-            check_url=data['ollama'].get('check_url', config.ollama.check_url),
-            model=data['ollama'].get('model', config.ollama.model),
-            max_chars=data['ollama'].get('max_chars', config.ollama.max_chars),
-            max_predict=data['ollama'].get('max_predict', config.ollama.max_predict),
-            num_ctx=data['ollama'].get('num_ctx', config.ollama.num_ctx),
-            keep_alive=data['ollama'].get('keep_alive', config.ollama.keep_alive),
-            timeout=data['ollama'].get('timeout', config.ollama.timeout),
-            unload_on_exit=data['ollama'].get('unload_on_exit', config.ollama.unload_on_exit),
-        )
-
-    # Apple Intelligence settings
-    if 'apple_intelligence' in data:
-        config.apple_intelligence = AppleIntelligenceConfig(
-            max_chars=data['apple_intelligence'].get('max_chars', config.apple_intelligence.max_chars),
-            timeout=data['apple_intelligence'].get('timeout', config.apple_intelligence.timeout),
-        )
-
-    # LM Studio settings
-    if 'lm_studio' in data:
-        config.lm_studio = LMStudioConfig(
-            url=data['lm_studio'].get('url', config.lm_studio.url),
-            check_url=data['lm_studio'].get('check_url', config.lm_studio.check_url),
-            model=data['lm_studio'].get('model', config.lm_studio.model),
-            max_chars=data['lm_studio'].get('max_chars', config.lm_studio.max_chars),
-            max_tokens=data['lm_studio'].get('max_tokens', config.lm_studio.max_tokens),
-            timeout=data['lm_studio'].get('timeout', config.lm_studio.timeout),
-        )
-
-    # Audio settings
-    if 'audio' in data:
-        config.audio = AudioConfig(
-            sample_rate=data['audio'].get('sample_rate', config.audio.sample_rate),
-            min_duration=data['audio'].get('min_duration', config.audio.min_duration),
-            max_duration=data['audio'].get('max_duration', config.audio.max_duration),
-            min_rms=data['audio'].get('min_rms', config.audio.min_rms),
-            vad_enabled=data['audio'].get('vad_enabled', config.audio.vad_enabled),
-            noise_reduction=data['audio'].get('noise_reduction', config.audio.noise_reduction),
-            normalize_audio=data['audio'].get('normalize_audio', config.audio.normalize_audio),
-            pre_buffer=data['audio'].get('pre_buffer', config.audio.pre_buffer),
-        )
-
-    # UI settings
-    if 'ui' in data:
-        config.ui = UIConfig(
-            show_overlay=data['ui'].get('show_overlay', config.ui.show_overlay),
-            overlay_opacity=data['ui'].get('overlay_opacity', config.ui.overlay_opacity),
-            sounds_enabled=data['ui'].get('sounds_enabled', config.ui.sounds_enabled),
-            notifications_enabled=data['ui'].get('notifications_enabled', config.ui.notifications_enabled),
-            auto_paste=data['ui'].get('auto_paste', config.ui.auto_paste),
-        )
-
-    # Backup settings
-    if 'backup' in data:
-        config.backup = BackupConfig(
-            directory=data['backup'].get('directory', config.backup.directory),
-            history_limit=data['backup'].get('history_limit', config.backup.history_limit),
-        )
-
-    # Service settings
-    if 'service' in data:
-        config.service = ServiceConfig(
-            idle_unload_minutes=data['service'].get(
-                'idle_unload_minutes',
-                config.service.idle_unload_minutes,
-            ),
-        )
-
-    # Shortcuts settings
-    if 'shortcuts' in data:
-        config.shortcuts = ShortcutsConfig(
-            enabled=data['shortcuts'].get('enabled', config.shortcuts.enabled),
-            proofread=data['shortcuts'].get('proofread', config.shortcuts.proofread),
-            rewrite=data['shortcuts'].get('rewrite', config.shortcuts.rewrite),
-            prompt_engineer=data['shortcuts'].get('prompt_engineer', config.shortcuts.prompt_engineer),
-            paste_result=data['shortcuts'].get('paste_result', config.shortcuts.paste_result),
-        )
-
-    # TTS settings
-    if 'tts' in data:
-        config.tts = TTSConfig(
-            enabled=data['tts'].get('enabled', config.tts.enabled),
-            provider=data['tts'].get('provider', config.tts.provider),
-            speak_shortcut=data['tts'].get('speak_shortcut', config.tts.speak_shortcut),
-        )
-
-    # Kokoro TTS settings
-    if 'kokoro_tts' in data:
-        config.kokoro_tts = KokoroTTSConfig(
-            model=data['kokoro_tts'].get('model', config.kokoro_tts.model),
-            voice=data['kokoro_tts'].get('voice', config.kokoro_tts.voice),
-        )
-
-    # Replacements settings
-    if 'replacements' in data:
-        rules = data['replacements'].get('rules', {})
-        # Ensure rules is a flat dict of str -> str
-        if isinstance(rules, dict):
-            rules = {str(k): str(v) for k, v in rules.items()}
-        else:
-            rules = {}
-        config.replacements = ReplacementsConfig(
-            enabled=data['replacements'].get('enabled', config.replacements.enabled),
-            rules=rules,
-        )
-
-    # Dictation commands
-    if 'dictation' in data:
-        commands = data['dictation'].get('commands', {})
-        if isinstance(commands, dict):
-            commands = {str(k): str(v) for k, v in commands.items()}
-        else:
-            commands = {}
-        config.dictation = DictationConfig(
-            enabled=data['dictation'].get('enabled', config.dictation.enabled),
-            strip_fillers=data['dictation'].get('strip_fillers', config.dictation.strip_fillers),
-            commands=commands,
+    # Remote server settings
+    if 'remote' in data and isinstance(data['remote'], dict):
+        remote = data['remote']
+        config.remote = RemoteConfig(
+            base_url=remote.get('base_url', config.remote.base_url),
+            model=remote.get('model', config.remote.model),
+            provider=remote.get('provider', config.remote.provider),
+            language=remote.get('language', config.remote.language),
+            prompt=remote.get('prompt', config.remote.prompt),
+            use_vocabulary=remote.get('use_vocabulary', config.remote.use_vocabulary),
+            timeout=remote.get('timeout', config.remote.timeout),
+            max_upload_mb=remote.get('max_upload_mb', config.remote.max_upload_mb),
+            max_chunk_seconds=remote.get('max_chunk_seconds', config.remote.max_chunk_seconds),
         )
 
     # Validate and sanitize config values

@@ -41,6 +41,11 @@ def _create_qwen3_asr() -> TranscriptionEngine:
     return Qwen3ASREngine()
 
 
+def _create_mlx() -> TranscriptionEngine:
+    from .mlx_engine import MLXEngine
+    return MLXEngine()
+
+
 def _create_whisperkit() -> TranscriptionEngine:
     from .whisperkit import WhisperKitEngine
     return WhisperKitEngine()
@@ -51,6 +56,11 @@ def _create_apple_speech() -> TranscriptionEngine:
     return AppleSpeechEngine()
 
 
+def _create_remote() -> TranscriptionEngine:
+    from .remote import RemoteEngine
+    return RemoteEngine()
+
+
 # ============================================================================
 # ENGINE REGISTRY - Add new engines here
 # ============================================================================
@@ -58,20 +68,27 @@ ENGINE_REGISTRY: dict[str, EngineInfo] = {
     "parakeet_v3": EngineInfo(
         id="parakeet_v3",
         name="Parakeet-TDT v3",
-        description="On-device MLX transcription, multilingual, tops Open ASR (default)",
+        description="On-device, fast, English and 24 European languages (default)",
         factory=_create_parakeet,
     ),
     "qwen3_asr": EngineInfo(
         id="qwen3_asr",
         name="Qwen3-ASR",
-        description="On-device MLX transcription, 1.7B quality or 0.6B efficiency",
+        description="On-device, 1.7B for quality or 0.6B for speed, detects the language",
         factory=_create_qwen3_asr,
+        capabilities=frozenset({EngineCapability.CONTEXTUAL_PROMPTING}),
+    ),
+    "mlx": EngineInfo(
+        id="mlx",
+        name="Model library",
+        description="More on-device models: Fluid Speech Pro, Whisper large-v3 turbo, Nemotron",
+        factory=_create_mlx,
         capabilities=frozenset({EngineCapability.CONTEXTUAL_PROMPTING}),
     ),
     "whisperkit": EngineInfo(
         id="whisperkit",
         name="WhisperKit",
-        description="Local WhisperKit server",
+        description="On-device Whisper through a small server on this Mac, 99 languages",
         factory=_create_whisperkit,
     ),
     "apple_speech": EngineInfo(
@@ -79,6 +96,12 @@ ENGINE_REGISTRY: dict[str, EngineInfo] = {
         name="Apple SpeechTranscriber",
         description="Apple-managed on-device transcription for macOS 26+",
         factory=_create_apple_speech,
+    ),
+    "remote": EngineInfo(
+        id="remote",
+        name="Remote server",
+        description="A model hosted on a cloud service or your own server",
+        factory=_create_remote,
     ),
 }
 

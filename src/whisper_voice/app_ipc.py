@@ -32,17 +32,51 @@ class IPCMixin:
     def _on_swift_connect(self):
         self._send_config_snapshot()
         self._send_engines_status()
+        self._send_permissions_status()
         self._send_state_update()
         self._send_history_update()
 
+    def _send_permissions_status(self):
+        """Tell the UI which macOS permissions the service holds. Never prompts."""
+        from .utils import check_accessibility_trusted, microphone_permission_state
+
+        self.ipc.send({
+            "type": "permissions_status",
+            "microphone": microphone_permission_state(),
+            "accessibility": "granted" if check_accessibility_trusted() else "denied",
+        })
+
     def _send_engines_status(self):
         """Broadcast per-engine download/cache state so Swift can render it."""
-        from .engines.status import all_engine_statuses
+        from .engines.status import (
+            all_engine_statuses,
+            kokoro_status,
+            mlx_catalog_statuses,
+            models_free_disk_bytes,
+            qwen3_catalog_statuses,
+        )
         active = self.config.transcription.engine
+        engines = all_engine_statuses(active)
+        if active == "whisperkit" and getattr(
+            getattr(self.transcriber, "_engine", None), "reused_running_server", False
+        ):
+            engines["whisperkit"]["message"] = (
+                "Using a WhisperKit server that was already running. "
+                "It keeps the model it was started with."
+            )
         self.ipc.send({
             "type": "engines_status",
             "active": active,
-            "engines": all_engine_statuses(active),
+            "engines": engines,
+            "mlx_models": mlx_catalog_statuses(),
+            "qwen3_models": qwen3_catalog_statuses(),
+            "kokoro": kokoro_status(self.config.kokoro_tts.model),
+            # Engine id while a switch is running, else null.
+            "switching_to": getattr(self, "_switching_to", None),
+            "free_disk_bytes": models_free_disk_bytes(),
+            # Set while the active engine cannot transcribe (model missing,
+            # server unreachable, load failed).
+            "problem": getattr(self, "_engine_problem", "") or None,
         })
 
     def _send_state_update(self, phase: str = None, status_text: str = None):
@@ -179,6 +213,13 @@ class IPCMixin:
                 "chunk_duration": cfg.qwen3_asr.chunk_duration,
                 "max_tokens": cfg.qwen3_asr.max_tokens,
             },
+            "mlx": {
+                "model": cfg.mlx.model,
+                "language": cfg.mlx.language,
+                "clean_mode": cfg.mlx.clean_mode,
+                "use_vocabulary": cfg.mlx.use_vocabulary,
+                "timeout": cfg.mlx.timeout,
+            },
             "apple_speech": {
                 "locale": cfg.apple_speech.locale,
                 "timeout": cfg.apple_speech.timeout,
@@ -196,6 +237,17 @@ class IPCMixin:
                 "logprob_threshold": cfg.whisper.logprob_threshold,
                 "temperature_fallback_count": cfg.whisper.temperature_fallback_count,
                 "prompt_preset": cfg.whisper.prompt_preset,
+            },
+            "remote": {
+                "base_url": cfg.remote.base_url,
+                "model": cfg.remote.model,
+                "provider": cfg.remote.provider,
+                "language": cfg.remote.language,
+                "prompt": cfg.remote.prompt,
+                "use_vocabulary": cfg.remote.use_vocabulary,
+                "timeout": cfg.remote.timeout,
+                "max_upload_mb": cfg.remote.max_upload_mb,
+                "max_chunk_seconds": cfg.remote.max_chunk_seconds,
             },
             "grammar": {
                 "backend": cfg.grammar.backend,
@@ -308,7 +360,103 @@ class IPCMixin:
             if not isinstance(value, str) or not value.strip():
                 return value, "Choose an Apple SpeechTranscriber locale"
             return value.strip().replace("_", "-"), None
+        if section == "remote":
+            return self._validate_remote_update(key, value)
+        if (section, key) in self._MODEL_FIELDS:
+            return self._validate_model_update(section, value)
+        if section == "mlx" and key == "language":
+            if not isinstance(value, str):
+                return value, "Use a language code such as en, de or fa"
+            value = value.strip().lower() or "auto"
+            if len(value) > 12 or not all(ch.isalnum() or ch in "-_" for ch in value):
+                return value, "Use a language code such as en, de or fa"
+            return value, None
         return value, None
+
+    # Settings that name a model: a Hugging Face repo id or a folder path.
+    _MODEL_FIELDS = {
+        ("parakeet_v3", "model"),
+        ("qwen3_asr", "model"),
+        ("mlx", "model"),
+        ("kokoro_tts", "model"),
+    }
+
+    def _validate_model_update(self, section: str, value):
+        """Reject a model setting that is neither a repo id nor a folder path."""
+        from .engines.mlx_catalog import find_mlx_model
+        from .engines.model_store import parse_model_ref
+
+        if not isinstance(value, str) or not value.strip():
+            return value, "Enter a model name or a folder path"
+        value = value.strip()
+        if section == "mlx":
+            model = find_mlx_model(value)
+            if model is not None:
+                return model.id, None
+        try:
+            ref = parse_model_ref(value)
+        except ValueError as exc:
+            return value, str(exc)
+        if ref.folder is not None and not ref.folder.is_dir():
+            return value, f"There is no folder at {ref.folder}"
+        return value, None
+
+    def _validate_remote_update(self, key: str, value):
+        """Validate one [remote] field. Returns (value, error)."""
+        from .engines.remote_support import RemoteConfigError, resolve_endpoint
+
+        active = self.config.transcription.engine == "remote"
+        if key in ("base_url", "model", "provider", "language", "prompt"):
+            if not isinstance(value, str):
+                return value, "That setting must be text"
+            value = value.strip()
+        if key == "base_url":
+            if not value:
+                if active:
+                    return value, "Switch to another engine before clearing the server address"
+                return value, None
+            try:
+                resolve_endpoint(value)
+            except RemoteConfigError as exc:
+                return value, str(exc)
+            return value, None
+        if key == "model":
+            if not value and active:
+                return value, "Switch to another engine before clearing the model"
+            if len(value) > 200 or any(ord(ch) < 32 for ch in value):
+                return value, "That model name is not valid"
+            return value, None
+        if key == "language":
+            value = value.lower() or "auto"
+            if len(value) > 12 or not all(ch.isalnum() or ch in "-_" for ch in value):
+                return value, "Use a language code such as en, de or fa"
+            return value, None
+        if key == "provider":
+            return (value or "custom"), None
+        if key == "prompt":
+            if len(value) > 2000:
+                return value, "Spelling hints are limited to 2,000 characters"
+            return value, None
+        if key == "use_vocabulary":
+            if not isinstance(value, bool):
+                return value, "That setting must be on or off"
+            return value, None
+        limits = {
+            "timeout": (0, 3600),
+            "max_upload_mb": (1, 2000),
+            "max_chunk_seconds": (0, 7200),
+        }
+        if key in limits:
+            if isinstance(value, bool) or not isinstance(value, (int, float)):
+                return value, "That setting must be a number"
+            low, high = limits[key]
+            number = int(value)
+            if number < low or number > high:
+                return value, f"Choose a value between {low} and {high}"
+            if key == "max_chunk_seconds" and 0 < number < 30:
+                number = 30
+            return number, None
+        return value, f"Unknown remote setting: {key}"
 
     def _handle_ipc_message(self, msg: dict):
         """Handle incoming message from Swift client."""
@@ -338,6 +486,9 @@ class IPCMixin:
             elif action == "cancel_download":
                 target = msg.get("id", "")
                 threading.Thread(target=self._cancel_download, args=(target,), daemon=True).start()
+            elif action == "retry_download":
+                target = str(msg.get("id", ""))
+                threading.Thread(target=self._retry_download, args=(target,), daemon=True).start()
             elif action == "request_microphone_permission":
                 threading.Thread(target=self._request_microphone_permission, daemon=True).start()
             elif action == "request_accessibility_permission":
@@ -367,7 +518,9 @@ class IPCMixin:
             threading.Thread(target=self._switch_engine, args=(engine,), daemon=True).start()
         elif msg_type == "engine_remove_cache":
             engine = msg.get("engine", "")
-            threading.Thread(target=self._remove_engine_cache, args=(engine,), daemon=True).start()
+            model = msg.get("model")
+            model = model.strip() if isinstance(model, str) and model.strip() else None
+            threading.Thread(target=self._remove_engine_cache, args=(engine, model), daemon=True).start()
         elif msg_type == "backend_switch":
             backend = msg.get("backend", "")
             if backend in ("disabled", "none"):
@@ -442,7 +595,7 @@ class IPCMixin:
                     self._rebind_shortcuts()
                 elif section == "hotkey" and key == "key":
                     self._set_record_key(value)
-                elif section in ("parakeet_v3", "qwen3_asr") and key == "model":
+                elif section in ("parakeet_v3", "qwen3_asr", "mlx") and key == "model":
                     self._send_engines_status()
                     if section == self.config.transcription.engine:
                         threading.Thread(
@@ -450,7 +603,21 @@ class IPCMixin:
                             args=(section, (section, key, old_value)),
                             daemon=True,
                         ).start()
-                elif section == "whisper" and key == "model":
+                elif section == "mlx" and key == "language":
+                    # Models that cannot detect the language refuse to load
+                    # without one, so a change here can fix a failed engine.
+                    if self.config.transcription.engine == "mlx" and getattr(self, "_engine_problem", ""):
+                        threading.Thread(target=self._switch_engine, args=("mlx",), daemon=True).start()
+                elif section == "kokoro_tts" and key == "model":
+                    if self._tts_processor is not None:
+                        threading.Thread(target=self._preload_kokoro_model, daemon=True).start()
+                elif section == "remote":
+                    # Nothing to load: the engine reads these on each
+                    # request. The cards do need the new host, location and
+                    # key state.
+                    self._send_engines_status()
+                elif section == "whisper" and key in ("model", "url", "check_url"):
+                    self._send_engines_status()
                     if self.config.transcription.engine == "whisperkit":
                         threading.Thread(
                             target=self._switch_engine,
@@ -465,6 +632,13 @@ class IPCMixin:
                             args=("apple_speech", (section, key, old_value)),
                             daemon=True,
                         ).start()
+        elif msg_type == "remote_set_key":
+            key = msg.get("key", "")
+            threading.Thread(target=self._remote_set_key, args=(key,), daemon=True).start()
+        elif msg_type == "remote_clear_key":
+            threading.Thread(target=self._remote_clear_key, daemon=True).start()
+        elif msg_type == "remote_test":
+            threading.Thread(target=self._remote_test, daemon=True).start()
         elif msg_type == "replacement_add":
             spoken = str(msg.get("spoken", "")).strip()
             replacement = str(msg.get("replacement", ""))
@@ -549,6 +723,72 @@ class IPCMixin:
                 "enabled": bool(self.config.dictation.enabled),
             })
 
+    # ------------------------------------------------------------------
+    # Remote server: API key and connection test
+    # ------------------------------------------------------------------
+
+    def _send_remote_result(self, action: str, ok: bool, message: str, models=()):
+        self.ipc.send({
+            "type": "remote_result",
+            "action": action,
+            "ok": bool(ok),
+            "message": message,
+            "models": list(models),
+        })
+
+    def _remote_set_key(self, key):
+        """Save the API key for the configured server in the Keychain."""
+        from .engines.remote_support import (
+            RemoteConfigError,
+            keychain_set,
+            resolve_endpoint,
+        )
+
+        try:
+            if not isinstance(key, str):
+                raise RemoteConfigError("The API key is empty.")
+            endpoint = resolve_endpoint(self.config.remote.base_url)
+            keychain_set(endpoint.account, key)
+        except RemoteConfigError as exc:
+            self._send_remote_result("key", False, str(exc))
+            self._send_engines_status()
+            return
+        log(f"Saved the remote API key for {endpoint.host}", "OK")
+        self._send_remote_result("key", True, f"Key saved for {endpoint.host}.")
+        self._send_engines_status()
+
+    def _remote_clear_key(self):
+        from .engines.remote_support import keychain_delete, try_resolve_endpoint
+
+        endpoint, error = try_resolve_endpoint(self.config.remote.base_url)
+        if endpoint is None:
+            self._send_remote_result("key", False, error or "Set a server address first.")
+            return
+        removed = keychain_delete(endpoint.account)
+        if removed:
+            log(f"Removed the remote API key for {endpoint.host}", "OK")
+        self._send_remote_result(
+            "key",
+            True,
+            f"Key removed for {endpoint.host}." if removed else "No key was saved for this server.",
+        )
+        self._send_engines_status()
+
+    def _remote_test(self):
+        """Check the configured server and report its models to Settings."""
+        from .engines.remote import RemoteEngine
+
+        engine = RemoteEngine()
+        try:
+            result = engine.probe()
+        except Exception as exc:
+            log(f"Remote test failed unexpectedly: {exc}", "ERR")
+            self._send_remote_result("test", False, "The check could not be completed.")
+            return
+        finally:
+            engine.close()
+        self._send_remote_result("test", result.ok, result.message, result.models)
+
     def _request_microphone_permission(self):
         from .utils import request_microphone_permission
 
@@ -556,6 +796,7 @@ class IPCMixin:
         status = "Microphone access granted" if ok else msg
         self._current_status = status
         self._send_state_update("idle", status_text=status)
+        self._send_permissions_status()
 
     def _request_accessibility_permission(self):
         from .utils import check_accessibility_trusted, request_accessibility_permission
@@ -570,3 +811,4 @@ class IPCMixin:
         )
         self._current_status = status
         self._send_state_update("idle", status_text=status)
+        self._send_permissions_status()

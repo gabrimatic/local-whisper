@@ -133,6 +133,13 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         self._listener_watchdog_timer: threading.Timer | None = None
         self._download_cancel_lock = threading.Lock()
         self._download_cancel_events: dict[str, threading.Event] = {}
+        # One model change at a time; a second request is refused, not queued.
+        self._engine_switch_lock = threading.Lock()
+        self._kokoro_preload_lock = threading.Lock()
+        # Why the transcription engine is not usable right now ("" when it is).
+        self._engine_problem = ""
+        # Engine id while a model change is running, for clients that connect mid-switch.
+        self._switching_to: str | None = None
 
         self.ipc = IPCServer()
         self.ipc.set_on_connect(self._on_swift_connect)
@@ -158,14 +165,12 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         self._current_status = "Starting servers..."
         self._send_state_update()
 
-        # Start transcription engine - required
-        self._current_status = f"Loading {self.transcriber.name}..."
-        self._send_state_update("processing", status_text=f"Loading {self.transcriber.name}...")
-        if not self.transcriber.start():
-            log(f"{self.transcriber.name} failed to start. Exiting.", "ERR")
-            self._send_state_error(f"{self.transcriber.name} failed")
-            self._exit_app()
-            return
+        # Start the transcription engine. A failure here must not take the
+        # service down: without it there is no Settings window to pick another
+        # engine in, and launchd does not restart a clean exit. The service
+        # stays up, says what is wrong, and tries the engine again on the next
+        # dictation.
+        self._start_engine_at_boot()
         self._ready = True
 
         # Check grammar backend if enabled. When the backend isn't up yet
@@ -202,6 +207,18 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
                 log(f"TTS processor failed to initialize: {e}", "ERR")
                 self._tts_processor = None
 
+        # Text-to-speech is on but its voice never arrived (a canceled or
+        # failed download): fetch it now, with progress, instead of failing
+        # on the first press of the speak shortcut.
+        if self._tts_processor is not None:
+            try:
+                from .engines.status import kokoro_model_spec
+
+                if kokoro_model_spec(self.config.kokoro_tts.model).load_path is None:
+                    threading.Thread(target=self._preload_kokoro_model, daemon=True).start()
+            except ValueError as exc:
+                log(f"Kokoro voice setting is not usable: {exc}", "WARN")
+
         # Bind transform + TTS shortcuts and the recording-trigger suppression
         self._rebind_shortcuts()
 
@@ -218,8 +235,12 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         self._start_keyboard_listener()
         self._schedule_listener_watchdog()
 
-        self._current_status = "Ready"
-        self._send_state_update()
+        if self._engine_problem:
+            self._send_state_error(self._engine_problem)
+        else:
+            self._current_status = "Ready"
+            self._send_state_update()
+        self._send_engines_status()
         key_name = self.config.hotkey.key.upper().replace("_", " ")
         log(f"Double-tap {key_name} to copy, hold to paste", "OK")
 
@@ -403,14 +424,79 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
                 self._tts_processor.unload_model()
             self._models_loaded = False
 
+    def _start_engine_at_boot(self):
+        """Load the configured engine, downloading its model first if needed."""
+        from .engines.download_progress import ProgressReporter
+        from .engines.status import engine_model_spec
+
+        engine_id = self.transcriber.engine_id
+        name = self.transcriber.name
+        reporter = None
+        cancel_event = threading.Event()
+        needs_download = False
+        try:
+            spec = engine_model_spec(engine_id)
+            needs_download = spec is not None and spec.load_path is None and not spec.ref.is_folder
+            if spec is not None:
+                name = spec.label
+        except ValueError:
+            spec = None
+
+        if needs_download:
+            reporter = ProgressReporter(engine_id, self.ipc.send)
+            reporter.phase("preparing", kind="download")
+            self._register_download_cancel(engine_id, cancel_event)
+            self._current_status = f"Downloading {name}..."
+            self._send_state_update("idle", status_text=self._current_status)
+        else:
+            self._current_status = f"Loading {name}..."
+            self._send_state_update("processing", status_text=self._current_status)
+
+        try:
+            ok = self.transcriber.start(
+                cancel_event=cancel_event,
+                on_progress=reporter.bytes if reporter is not None else None,
+            )
+        except Exception as exc:
+            log(f"{name} raised while starting: {exc}", "ERR")
+            ok = False
+            self.transcriber.last_error = str(exc)
+        finally:
+            if needs_download:
+                self._clear_download_cancel(engine_id, cancel_event)
+
+        if ok:
+            self._engine_problem = ""
+            self._models_loaded = True
+            if reporter is not None:
+                reporter.finish()
+            return
+
+        if self.transcriber.canceled:
+            problem = f"{name} is not downloaded. Open Settings to download it or pick another model."
+        else:
+            problem = self.transcriber.last_error or f"{name} could not be started."
+        self._engine_problem = problem
+        # The next dictation retries the load instead of assuming a model.
+        self._models_loaded = False
+        if reporter is not None:
+            reporter.finish(
+                error=problem,
+                phase="canceled" if self.transcriber.canceled else None,
+            )
+        log(f"Transcription is not available yet: {problem}", "ERR")
+
     def _reload_models(self):
-        """Reload models that were unloaded due to idle timeout."""
+        """Load the engine again after an idle unload or a failed start."""
         log("Reloading models...", "INFO")
         self._send_state_update("processing", status_text="Reloading models...")
         if not self.transcriber.ensure_loaded():
-            log("Failed to reload transcription engine", "ERR")
-            self._send_state_error("Failed to reload engine")
+            problem = self.transcriber.last_error or "The transcription model could not be loaded."
+            self._engine_problem = problem
+            log(f"Failed to reload transcription engine: {problem}", "ERR")
+            self._send_state_error(problem)
             return False
+        self._engine_problem = ""
         self._models_loaded = True
         self._send_state_update()
         log("Models reloaded", "OK")
@@ -507,7 +593,9 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
     def _restart_service(self):
         """Restart the service process via exec."""
         log("Restart requested from Swift UI.")
-        self._cleanup()
+        # Keep the menu bar app: it reconnects to the new service by itself,
+        # so a restart no longer closes the Settings window it was asked from.
+        self._cleanup(keep_ui=True)
         sys.stdout.flush()
         sys.stderr.flush()
         os.execv(sys.executable, [sys.executable] + sys.argv)
@@ -520,7 +608,7 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         """Quit the application with cleanup."""
         self._cleanup()
 
-    def _cleanup(self):
+    def _cleanup(self, keep_ui: bool = False):
         """Clean up all resources before exit."""
         with self._state_lock:
             if self._cleaned_up:
@@ -606,7 +694,7 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
             pass
 
         # Kill Swift UI process if running
-        if self._swift_process is not None:
+        if self._swift_process is not None and not keep_ui:
             try:
                 self._swift_process.terminate()
                 log("Swift UI process terminated", "OK")
@@ -776,11 +864,11 @@ def service_main():
                 break
 
     if not mic_ok:
-        log(f"Microphone permission denied: {mic_msg}", "ERR")
+        # Keep running: with the service gone there is no menu, no Settings
+        # and nothing to tell the user what is missing. Recording reports the
+        # missing permission when it is tried, and the app shows its state.
+        log(f"Microphone permission is missing: {mic_msg}", "ERR")
         log("Grant access: System Settings -> Privacy & Security -> Microphone -> local-whisper", "ERR")
-        log("Then run: wh restart", "ERR")
-        # Exit 0 so launchd's KeepAlive doesn't hot-loop on user action.
-        sys.exit(0)
 
     key_name = config.hotkey.key.upper().replace("_", " ")
 
@@ -795,7 +883,10 @@ def service_main():
     print()
     print(f"  {C_BOLD}╭────────────────────────────────────────╮{C_RESET}")
     print(f"  {C_BOLD}│{C_RESET}  {C_CYAN}Whisper{C_RESET} · Voice -> Text + Grammar    {C_BOLD}│{C_RESET}")
-    print(f"  {C_BOLD}│{C_RESET}  {C_GREEN}100% Local{C_RESET} · No Cloud · Private      {C_BOLD}│{C_RESET}")
+    if config.transcription.engine == "remote":
+        print(f"  {C_BOLD}│{C_RESET}  {C_YELLOW}Remote server{C_RESET} · audio is uploaded    {C_BOLD}│{C_RESET}")
+    else:
+        print(f"  {C_BOLD}│{C_RESET}  {C_GREEN}On this Mac{C_RESET} · No Cloud · Private     {C_BOLD}│{C_RESET}")
     print(f"  {C_BOLD}├────────────────────────────────────────┤{C_RESET}")
     print(f"  {C_BOLD}│{C_RESET}  Double-tap {C_YELLOW}{key_name}{C_RESET} to copy        {C_BOLD}│{C_RESET}")
     print(f"  {C_BOLD}│{C_RESET}  Hold {C_YELLOW}{key_name}{C_RESET}, release -> paste      {C_BOLD}│{C_RESET}")

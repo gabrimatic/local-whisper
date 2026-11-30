@@ -4,9 +4,9 @@
 Parakeet-TDT transcription engine for Local Whisper.
 
 Uses parakeet-mlx to run NVIDIA's Parakeet-TDT model locally via MLX. The default
-mlx-community/parakeet-tdt-0.6b-v3 checkpoint tops the HuggingFace Open ASR
-Leaderboard and supports English plus 24 European languages. Long audio is
-handled natively via chunking with overlap; no server required.
+mlx-community/parakeet-tdt-0.6b-v3 checkpoint is fast and supports English plus
+24 European languages. Long audio is handled natively via chunking with
+overlap; no server required.
 """
 
 import concurrent.futures
@@ -19,6 +19,7 @@ import numpy as np
 from ..config import get_config
 from ..utils import log
 from .base import TranscriptionEngine
+from .status import engine_model_load_path, mark_engine_model_warmed
 
 _DEFAULT_MODEL = "mlx-community/parakeet-tdt-0.6b-v3"
 
@@ -47,6 +48,7 @@ class ParakeetEngine(TranscriptionEngine):
         self._model = None
         self._timeout = 0
         self._leaked_workers = 0
+        self.last_error = ""
 
     @property
     def name(self) -> str:
@@ -64,17 +66,28 @@ class ParakeetEngine(TranscriptionEngine):
         local_attention = bool(getattr(cfg, "local_attention", False)) if cfg else False
         local_ctx = int(getattr(cfg, "local_attention_context_size", 256)) if cfg else 256
 
+        # Load from the folder on disk. Passing the repo id instead would make
+        # every service start ask Hugging Face whether the files changed.
+        model_path = engine_model_load_path("parakeet_v3", model_name)
+        if model_path is None:
+            self.last_error = "The Parakeet model is not on this Mac yet."
+            log(self.last_error, "ERR")
+            return False
+
         log(f"Loading Parakeet model ({model_name})...", "INFO")
         load_start = time.monotonic()
         try:
             from parakeet_mlx import from_pretrained
-            self._model = from_pretrained(model_name)
+            self._model = from_pretrained(str(model_path))
         except ImportError:
-            log("parakeet-mlx is not installed. Run: pip install parakeet-mlx", "ERR")
+            self.last_error = "The Parakeet runtime is not installed. Run: wh doctor --fix"
+            log(self.last_error, "ERR")
             return False
         except Exception as e:
-            log(f"Parakeet failed to load: {e}", "ERR")
+            self.last_error = f"Parakeet could not be loaded: {e}"
+            log(self.last_error, "ERR")
             return False
+        self.last_error = ""
         log(f"Parakeet model loaded in {time.monotonic() - load_start:.1f}s", "INFO")
 
         if local_attention:
@@ -91,6 +104,7 @@ class ParakeetEngine(TranscriptionEngine):
         warm_start = time.monotonic()
         try:
             self._warm_up()
+            mark_engine_model_warmed("parakeet_v3", model_name)
             log(f"Parakeet warm-up complete in {time.monotonic() - warm_start:.1f}s", "OK")
         except Exception as e:
             log(

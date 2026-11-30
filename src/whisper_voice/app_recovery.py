@@ -23,6 +23,10 @@ class RecoveryMixin:
 
         age = recovery.marker_age_seconds()
         audio_path = pending[0]
+        # One attempt only: clear the marker BEFORE replaying, so audio that
+        # crashes the engine cannot crash every restart after it. The audio
+        # stays in last_recording.wav for a manual Retry.
+        recovery.clear_marker()
         age_note = f" ({age / 60:.1f} min ago)" if age is not None else ""
         log(f"Recovery: resuming interrupted transcription{age_note}: {audio_path.name}", "INFO")
         self._notify("Recovering last recording", "Service restarted mid-transcription.")
@@ -61,7 +65,6 @@ class RecoveryMixin:
                 log(f"Recovery: crashed ({e})", "ERR")
                 self._notify("Recovery failed", str(e))
             finally:
-                recovery.clear_marker()
                 with self._state_lock:
                     self._busy = False
 

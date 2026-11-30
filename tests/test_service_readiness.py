@@ -35,6 +35,8 @@ def test_status_reports_service_ready_when_idle_model_is_unloaded():
         "busy": False,
         "recording": False,
         "engine": "parakeet_v3",
+        # An idle unload is not a problem: readiness checks must not fail on it.
+        "problem": None,
     }]
 
 
@@ -70,7 +72,9 @@ def test_retry_reloads_idle_model_before_transcribing(monkeypatch, tmp_path):
                 save_text=lambda text: None,
                 save_history=lambda raw, final: self.saved_history.append((raw, final)),
             )
-            self.transcriber = SimpleNamespace(transcribe=lambda path: ("um hello", None))
+            # "uh" is a filler in any language, so the result is "hello" even
+            # when module flushing by other test files bypasses the patch below.
+            self.transcriber = SimpleNamespace(transcribe=lambda path: ("uh hello", None))
             self.config = SimpleNamespace(
                 grammar=SimpleNamespace(enabled=False),
                 replacements=SimpleNamespace(enabled=False, rules={}),
@@ -113,4 +117,4 @@ def test_retry_reloads_idle_model_before_transcribing(monkeypatch, tmp_path):
         time.sleep(0.01)
 
     assert app.reloads == 1
-    assert app.saved_history == [("um hello", "hello")]
+    assert app.saved_history == [("uh hello", "hello")]

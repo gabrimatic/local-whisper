@@ -62,8 +62,13 @@ class AudioProcessor:
     # Public API
     # ------------------------------------------------------------------
 
-    def process(self, audio: np.ndarray, sample_rate: int) -> ProcessedAudio:
-        """Run the full processing pipeline on raw float32 audio."""
+    def process(self, audio: np.ndarray, sample_rate: int, config=None) -> ProcessedAudio:
+        """Run the full processing pipeline on raw float32 audio.
+
+        Callers pass the live ``config``: the one captured at construction
+        goes stale once the service reloads config.toml.
+        """
+        cfg = config if config is not None else self._config
         if audio is None or len(audio) == 0:
             empty = np.array([], dtype=np.float32)
             return ProcessedAudio(
@@ -83,7 +88,7 @@ class AudioProcessor:
         segments = []
 
         # Step 1: VAD speech detection
-        if self._config.audio.vad_enabled:
+        if cfg.audio.vad_enabled:
             segments = self._detect_speech(audio, sample_rate)
             has_speech = len(segments) > 0
         else:
@@ -110,7 +115,7 @@ class AudioProcessor:
             )
 
         # Step 2: Silence trimming
-        if self._config.audio.vad_enabled and segments:
+        if cfg.audio.vad_enabled and segments:
             audio, segments = self._trim_silence(audio, segments, sample_rate)
             trimmed_duration = len(audio) / sample_rate
             log(f"Audio pipeline: after trim {trimmed_duration:.2f}s (removed {input_duration - trimmed_duration:.2f}s silence)", "INFO")
@@ -118,13 +123,13 @@ class AudioProcessor:
                 segments = [(0, len(audio))]
 
         # Step 3: Noise reduction
-        if self._config.audio.noise_reduction:
+        if cfg.audio.noise_reduction:
             audio = self._reduce_noise(audio, segments, sample_rate)
         else:
             log("Audio pipeline: noise reduction skipped (disabled)", "INFO")
 
         # Step 4: Normalization
-        if self._config.audio.normalize_audio:
+        if cfg.audio.normalize_audio:
             audio, gain_db = self._normalize(audio)
             log(f"Audio pipeline: normalization applied {gain_db:+.1f} dB", "INFO")
         else:

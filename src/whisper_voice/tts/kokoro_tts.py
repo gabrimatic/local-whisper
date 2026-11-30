@@ -21,9 +21,9 @@ class KokoroTTSProvider(TTSProvider):
     """
     Kokoro-82M TTS via kokoro-mlx. Runs in-process on Apple Silicon.
 
-    The model is downloaded on first use to ~/.whisper/models/ and cached.
-    Subsequent loads are offline from the local cache. Model is loaded
-    lazily on first use and kept in memory.
+    The model is loaded lazily, always from its folder on disk, and kept in
+    memory. Downloading it is the caller's job (the shared downloader runs
+    before ensure_loaded); this provider never touches the network.
     """
 
     def __init__(self) -> None:
@@ -46,8 +46,7 @@ class KokoroTTSProvider(TTSProvider):
         return True
 
     def ensure_loaded(self, model_id: str) -> bool:
-        """Force a synchronous load so the download progress bar in Settings
-        can track real bytes. Safe to call repeatedly."""
+        """Force a synchronous load from disk. Safe to call repeatedly."""
         return self._load_model(model_id)
 
     def refresh(self, model_id: str) -> None:
@@ -72,10 +71,27 @@ class KokoroTTSProvider(TTSProvider):
             with self._lock:
                 if self._model is not None and self._model_id == model_id:
                     return True
+            # Load from the folder on disk, never by repo id: a repo id makes
+            # every load ask Hugging Face and can fill a second cache.
+            # Downloads happen before this, through the shared downloader.
+            try:
+                from ..engines.status import kokoro_model_spec
+
+                path = kokoro_model_spec(model_id).load_path
+            except ValueError as e:
+                log(f"Kokoro model setting is not usable: {e}", "ERR")
+                return False
+            if path is None:
+                log(
+                    "The Kokoro voice is not on this Mac yet. "
+                    "Turn text-to-speech on in Settings to download it.",
+                    "ERR",
+                )
+                return False
             try:
                 log(f"Loading Kokoro model: {model_id}...", "INFO")
                 from kokoro_mlx import KokoroTTS
-                model = KokoroTTS.from_pretrained(model_id)
+                model = KokoroTTS.from_pretrained(str(path))
                 with self._lock:
                     if self._model is not None and self._model_id != model_id:
                         self._release_model_locked()

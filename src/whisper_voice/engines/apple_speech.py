@@ -102,9 +102,66 @@ class AppleSpeechEngine(TranscriptionEngine):
             raise RuntimeError(message.strip())
         return payload
 
-    def start(self) -> bool:
+    def _install_with_progress(self, on_progress) -> dict[str, Any]:
+        """Run the install command and forward the helper's progress lines."""
+        helper = self._resolved_helper()
+        if helper is None:
+            raise RuntimeError(
+                "Apple SpeechTranscriber helper is missing. Run 'wh build' to install it."
+            )
+        cfg = get_config().apple_speech
+        process = subprocess.Popen(
+            [str(helper), "install", "--locale", cfg.locale, "--progress"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+
+        def _pump() -> None:
+            assert process.stderr is not None
+            for line in process.stderr:
+                try:
+                    event = json.loads(line)
+                except (TypeError, json.JSONDecodeError):
+                    continue
+                if isinstance(event, dict) and event.get("type") == "progress":
+                    try:
+                        on_progress(
+                            float(event.get("fraction") or 0.0),
+                            int(event.get("completed") or 0),
+                            int(event.get("total") or 0),
+                        )
+                    except Exception:
+                        pass
+
+        import threading
+
+        pump = threading.Thread(target=_pump, daemon=True)
+        pump.start()
+        timeout = cfg.timeout if cfg.timeout > 0 else None
         try:
-            payload = self._run_helper("install")
+            stdout, _ = process.communicate(timeout=timeout)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.communicate()
+            raise RuntimeError("Apple SpeechTranscriber took too long to install its model.") from None
+        pump.join(timeout=2)
+        try:
+            payload = json.loads(stdout)
+        except (TypeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("Apple SpeechTranscriber returned an invalid response.") from exc
+        if not isinstance(payload, dict):
+            raise RuntimeError("Apple SpeechTranscriber returned an invalid response.")
+        if process.returncode != 0 or payload.get("ok") is not True:
+            raise RuntimeError(str(payload.get("message") or "Apple SpeechTranscriber failed.").strip())
+        return payload
+
+    def start(self, on_progress=None) -> bool:
+        try:
+            if on_progress is not None:
+                payload = self._install_with_progress(on_progress)
+            else:
+                payload = self._run_helper("install")
             if payload.get("availability") != "installed" or payload.get("installed") is not True:
                 raise RuntimeError(
                     str(payload.get("message") or "Apple SpeechTranscriber model is not installed.")

@@ -16,7 +16,7 @@ from ..config import get_config
 from ..utils import log
 from .base import TranscriptionEngine
 from .qwen3_models import DEFAULT_QWEN3_ASR_MODEL
-from .status import mark_engine_model_warmed
+from .status import engine_model_load_path, mark_engine_model_warmed
 
 _DEFAULT_MODEL = DEFAULT_QWEN3_ASR_MODEL
 
@@ -46,6 +46,7 @@ class Qwen3ASREngine(TranscriptionEngine):
         self._model = None
         self._timeout = 0
         self._leaked_workers = 0
+        self.last_error = ""
 
     @property
     def name(self) -> str:
@@ -61,17 +62,26 @@ class Qwen3ASREngine(TranscriptionEngine):
         model_name = getattr(qwen_cfg, "model", _DEFAULT_MODEL) if qwen_cfg else _DEFAULT_MODEL
         self._timeout = getattr(qwen_cfg, "timeout", 0) if qwen_cfg else 0
 
+        model_path = engine_model_load_path("qwen3_asr", model_name)
+        if model_path is None:
+            self.last_error = "The Qwen3-ASR model is not on this Mac yet."
+            log(self.last_error, "ERR")
+            return False
+
         log(f"Loading Qwen3-ASR model ({model_name})...", "INFO")
         load_start = time.monotonic()
         try:
             from qwen3_asr_mlx import Qwen3ASR
-            self._model = Qwen3ASR.from_pretrained(model_name)
+            self._model = Qwen3ASR.from_pretrained(str(model_path))
         except ImportError:
-            log("qwen3-asr-mlx is not installed. Run: pip install qwen3-asr-mlx", "ERR")
+            self.last_error = "The Qwen3-ASR runtime is not installed. Run: wh doctor --fix"
+            log(self.last_error, "ERR")
             return False
         except Exception as e:
-            log(f"Qwen3-ASR failed to load: {e}", "ERR")
+            self.last_error = f"Qwen3-ASR could not be loaded: {e}"
+            log(self.last_error, "ERR")
             return False
+        self.last_error = ""
         log(f"Qwen3-ASR model loaded in {time.monotonic() - load_start:.1f}s", "INFO")
 
         log("Warming up Qwen3-ASR...", "INFO")

@@ -61,6 +61,33 @@ HALLUCINATION_PATTERNS = [
     "[applause]",
 ]
 
+# Engines whose decoder invents these phrases on silence. Other engines never
+# produce them, so filtering their output could only delete real speech.
+HALLUCINATION_FILTER_ENGINES = frozenset({"whisperkit", "remote"})
+
+_EDGE_PUNCT_RE = re.compile(r"^[\W_]+|[\W_]+$")
+
+
+def _normalize_phrase(text: str) -> str:
+    """Lowercase, drop edge punctuation/brackets, collapse inner whitespace."""
+    return " ".join(_EDGE_PUNCT_RE.sub("", text.strip().lower()).split())
+
+
+_NORMALIZED_HALLUCINATIONS = frozenset(_normalize_phrase(p) for p in HALLUCINATION_PATTERNS)
+
+# Phrases cut when they trail real text. Shorter than the full list on
+# purpose: "See you next time." or "Music." can end a real dictation, so those
+# are only dropped when they are the entire output.
+_TRAILING_HALLUCINATIONS = tuple(
+    p for p in HALLUCINATION_PATTERNS
+    if p not in ("music", "applause", "subscribe", "see you next time")
+)
+
+
+def hallucination_filter_applies(engine_id: str | None) -> bool:
+    """True when the engine is one that hallucinates these stock phrases."""
+    return (engine_id or "") in HALLUCINATION_FILTER_ENGINES
+
 
 def log(msg: str, level: str = "INFO"):
     """Print a timestamped, colored log message."""
@@ -86,58 +113,51 @@ def play_sound(name: str):
 
 
 def strip_hallucination_lines(text: str) -> tuple[str, bool]:
-    """Remove short, standalone hallucination lines while preserving real content."""
+    """Remove stock hallucination phrases while preserving real content.
+
+    A line is dropped only when its whole text is a known phrase ("Thank you
+    for watching.", "[Music]"). A phrase is cut from the end only when it
+    stands as its own trailing sentence; "we listened to music" or "great
+    call, see you next time" are real speech and stay intact.
+    """
     if not text:
         return text, False
-    lines = text.splitlines()
     kept = []
     removed = False
-    for line in lines:
-        line_stripped = line.strip()
-        if not line_stripped:
-            kept.append(line)
-            continue
-        lower = line_stripped.lower()
-        drop = False
-        for pattern in HALLUCINATION_PATTERNS:
-            if pattern in lower:
-                if len(lower) <= max(80, len(pattern) * 4):
-                    drop = True
-                    break
-        if drop:
+    for line in text.splitlines():
+        if line.strip() and _normalize_phrase(line) in _NORMALIZED_HALLUCINATIONS:
             removed = True
             continue
         kept.append(line)
     cleaned = "\n".join(kept).strip()
-    for pattern in HALLUCINATION_PATTERNS:
-        cleaned_next = re.sub(
-            rf"(?:\s*[-]*\s*)?(?:\.{{3,}}|\.\s*)?\s*{re.escape(pattern)}(?:\.{{3,}}|\.\s*)?\s*$",
-            "",
-            cleaned,
-            flags=re.IGNORECASE,
-        ).strip()
-        if cleaned_next != cleaned:
-            removed = True
-            cleaned = cleaned_next
+    changed = True
+    while changed and cleaned:
+        changed = False
+        for pattern in _TRAILING_HALLUCINATIONS:
+            cleaned_next = re.sub(
+                rf"(?:(?<=[.!?…])|(?<=\n))[ \t]*[-–]*[ \t]*(?:\.{{3,}}[ \t]*)?"
+                rf"(?<![\w]){re.escape(pattern)}(?![\w])(?:\.{{3,}}|[.!?])?\s*$",
+                "",
+                cleaned,
+                flags=re.IGNORECASE,
+            ).strip()
+            if cleaned_next != cleaned:
+                removed = True
+                changed = True
+                cleaned = cleaned_next
     return cleaned, removed
 
 
 def is_hallucination(text: str) -> bool:
-    """Check if text matches known Whisper hallucination patterns."""
+    """True when the text is nothing but known hallucination phrases."""
     if not text:
         return False
     cleaned, removed = strip_hallucination_lines(text)
     if removed and not cleaned:
         return True
-    lower = cleaned.lower().strip() if cleaned else ""
-    if not lower:
+    if not cleaned or not cleaned.strip():
         return True
-    for pattern in HALLUCINATION_PATTERNS:
-        if pattern in lower:
-            words = re.findall(r"[a-z0-9']+|[а-я0-9']+", lower)
-            if len(lower) <= max(80, len(pattern) * 4) and len(words) <= 6:
-                return True
-    return False
+    return _normalize_phrase(cleaned) in _NORMALIZED_HALLUCINATIONS
 
 
 def check_microphone_permission() -> tuple[bool, str]:
@@ -197,6 +217,23 @@ def check_microphone_permission() -> tuple[bool, str]:
         )
     except Exception as e:
         return False, f"Could not check microphone permission: {e}"
+
+
+def microphone_permission_state() -> str:
+    """granted, denied or unknown. Never shows a prompt."""
+    try:
+        import AVFoundation
+
+        status = AVFoundation.AVCaptureDevice.authorizationStatusForMediaType_(
+            AVFoundation.AVMediaTypeAudio
+        )
+    except Exception:
+        return "unknown"
+    if status == 3:
+        return "granted"
+    if status in (1, 2):
+        return "denied"
+    return "unknown"
 
 
 def request_microphone_permission() -> tuple[bool, str]:

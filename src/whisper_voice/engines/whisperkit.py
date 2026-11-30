@@ -17,10 +17,21 @@ import requests
 from ..config import get_config
 from ..utils import TRANSCRIBE_CHECK_TIMEOUT, log
 from .base import TranscriptionEngine
+from .model_store import MODEL_DIR
+from .status import engine_model_load_path
 from .whisperkit_runtime import require_whisperkit_cli
 
-# Startup timeout for WhisperKit server
+# Startup timeout for WhisperKit server. The first load of a model compiles it
+# for this Mac, which can take minutes for the large variants.
 STARTUP_TIMEOUT = 300
+# Read timeout when the config asks for "no limit". The pipeline watchdog is
+# the real ceiling; this only stops a dead socket from hanging forever.
+UNLIMITED_READ_TIMEOUT = 900
+SERVER_LOG = Path.home() / ".whisper" / "whisperkit.log"
+_LOCAL_ONLY = (
+    "WhisperKit runs on this Mac only. To use a server on another machine, "
+    "pick the Remote server engine."
+)
 
 
 class WhisperKitEngine(TranscriptionEngine):
@@ -29,7 +40,10 @@ class WhisperKitEngine(TranscriptionEngine):
     def __init__(self):
         self._session = requests.Session()
         self._process = None
+        self._log_handle = None
         self._last_request_time: float = 0
+        self.last_error = ""
+        self.reused_running_server = False
         atexit.register(self.close)
 
     @property
@@ -52,42 +66,79 @@ class WhisperKitEngine(TranscriptionEngine):
         """Check if WhisperKit server is running."""
         config = get_config()
         if not self._is_local_url(config.whisper.check_url):
-            log("Whisper URL must be localhost", "ERR")
             return False
         try:
-            r = self._session.get(config.whisper.check_url, timeout=TRANSCRIBE_CHECK_TIMEOUT)
+            r = self._session.get(
+                config.whisper.check_url,
+                timeout=TRANSCRIBE_CHECK_TIMEOUT,
+                allow_redirects=False,
+            )
             return r.status_code == 200
         except (requests.RequestException, ConnectionError):
             return False
+
+    def _fail(self, message: str) -> bool:
+        self.last_error = message
+        log(message, "ERR")
+        return False
+
+    def _log_tail(self) -> str:
+        try:
+            lines = [ln.strip() for ln in SERVER_LOG.read_text(errors="replace").splitlines() if ln.strip()]
+        except OSError:
+            return ""
+        return lines[-1][:200] if lines else ""
 
     def start(self) -> bool:
         """Start WhisperKit server if not running."""
         config = get_config()
 
-        if not self._is_local_url(config.whisper.check_url):
-            log("Whisper URL must be localhost", "ERR")
-            return False
+        if not self._is_local_url(config.whisper.check_url) or not self._is_local_url(config.whisper.url):
+            return self._fail(_LOCAL_ONLY)
 
         if self.running():
-            log("Whisper server ready", "OK")
+            self.last_error = ""
+            # Not started by this service: it serves whatever model it was
+            # launched with, which may differ from the one in Settings.
+            self.reused_running_server = True
+            log("Using the WhisperKit server that is already running on this port", "OK")
             return True
+        self.reused_running_server = False
 
-        cli_path = require_whisperkit_cli()
-
-        log("Starting WhisperKit server...")
         try:
+            cli_path = require_whisperkit_cli()
+        except RuntimeError as exc:
+            return self._fail(str(exc))
+
+        model_path = engine_model_load_path("whisperkit")
+        if model_path is None:
+            return self._fail("The WhisperKit model is not on this Mac yet.")
+
+        # The server must listen where the configured URL points.
+        parsed = urlparse(config.whisper.url)
+        port = parsed.port or 50060
+        command = [
+            cli_path, "serve",
+            "--model-path", str(model_path),
+            "--host", parsed.hostname or "localhost",
+            "--port", str(port),
+            "--download-tokenizer-path", str(MODEL_DIR / "whisperkit-tokenizers"),
+        ]
+
+        log(f"Starting WhisperKit server ({model_path.name}, port {port})...")
+        try:
+            SERVER_LOG.parent.mkdir(parents=True, exist_ok=True)
+            self._log_handle = open(SERVER_LOG, "w", encoding="utf-8")  # noqa: SIM115
             self._process = subprocess.Popen(
-                [
-                    cli_path, 'serve',
-                    '--model', config.whisper.model,
-                ],
+                command,
                 stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-                start_new_session=True
+                stderr=self._log_handle,
+                start_new_session=True,
             )
         except FileNotFoundError:
-            log("whisperkit-cli not found after installation", "ERR")
-            raise RuntimeError("WhisperKit CLI not found after installation")
+            return self._fail("The WhisperKit CLI could not be started. Run: wh doctor --fix")
+        except OSError as exc:
+            return self._fail(f"The WhisperKit server could not be started: {exc}")
 
         for i in range(STARTUP_TIMEOUT):
             time.sleep(1)
@@ -95,16 +146,20 @@ class WhisperKitEngine(TranscriptionEngine):
             if self._process.poll() is not None:
                 rc = self._process.returncode
                 self._process = None
-                log(f"WhisperKit process exited during startup (code={rc})", "ERR")
-                return False
+                tail = self._log_tail()
+                return self._fail(
+                    f"The WhisperKit server stopped while starting (code {rc})."
+                    + (f" {tail}" if tail else "")
+                )
             if self.running():
+                self.last_error = ""
                 log("Whisper server ready", "OK")
                 return True
             if i % 10 == 9:
                 log(f"Loading Whisper model... ({i+1}s)")
 
-        log("Whisper server timeout", "ERR")
-        return False
+        self.close()
+        return self._fail(f"The WhisperKit server did not come up within {STARTUP_TIMEOUT} seconds.")
 
     def transcribe(self, path: Path) -> tuple[str | None, str | None]:
         """
@@ -115,7 +170,7 @@ class WhisperKitEngine(TranscriptionEngine):
         config = get_config()
 
         if not self._is_local_url(config.whisper.url):
-            return None, "Whisper URL must be localhost"
+            return None, _LOCAL_ONLY
 
         if not path or not path.exists():
             return None, "No audio"
@@ -141,9 +196,9 @@ class WhisperKitEngine(TranscriptionEngine):
 
                 # timeout=0 means unlimited read, but keep reasonable connect timeout
                 if config.whisper.timeout > 0:
-                    timeout = config.whisper.timeout
+                    timeout = (10, config.whisper.timeout)
                 else:
-                    timeout = (10, 120)  # (connect_timeout=10s, read_timeout=120s)
+                    timeout = (10, UNLIMITED_READ_TIMEOUT)
 
                 # Retry with session refresh on connection errors
                 for attempt in range(2):
@@ -153,7 +208,8 @@ class WhisperKitEngine(TranscriptionEngine):
                             config.whisper.url,
                             files={'file': (path.name, f, 'audio/wav')},
                             data=data,
-                            timeout=timeout
+                            timeout=timeout,
+                            allow_redirects=False,
                         )
                         self._last_request_time = time.time()
                         r.raise_for_status()
@@ -221,11 +277,14 @@ class WhisperKitEngine(TranscriptionEngine):
                             continue
                         raise
         except requests.exceptions.ConnectionError:
-            return None, "Whisper not responding"
+            return None, "The WhisperKit server is not responding."
         except requests.exceptions.Timeout:
-            return None, "Timeout"
+            return None, "The WhisperKit server took too long to answer."
+        except requests.exceptions.HTTPError as e:
+            status = e.response.status_code if e.response is not None else "error"
+            return None, f"The WhisperKit server answered with an error ({status})."
         except Exception as e:
-            return None, str(e)[:30]
+            return None, f"WhisperKit transcription failed: {e}"
 
     def close(self) -> None:
         try:
@@ -237,6 +296,13 @@ class WhisperKitEngine(TranscriptionEngine):
             atexit.unregister(self.close)
         except Exception:
             pass
+
+        if self._log_handle is not None:
+            try:
+                self._log_handle.close()
+            except Exception:
+                pass
+            self._log_handle = None
 
         if self._process is None:
             return

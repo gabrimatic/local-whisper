@@ -36,6 +36,20 @@ def _interactive_config() -> None:
         from whisper_voice.shortcuts import validate_shortcut
         return validate_shortcut(value)
 
+    def _validate_remote_url(value: str):
+        from whisper_voice.engines.remote_support import RemoteConfigError, resolve_endpoint
+
+        if not value.strip():
+            return None
+        try:
+            resolve_endpoint(value)
+        except RemoteConfigError as exc:
+            return str(exc)
+        return None
+
+    from whisper_voice.engines import ENGINE_REGISTRY
+    from whisper_voice.engines.mlx_catalog import mlx_model_ids
+
     _HOTKEY_OPTIONS = [
         "alt_r", "alt_l", "ctrl_r", "ctrl_l", "cmd_r", "cmd_l",
         "shift_r", "shift_l", "caps_lock",
@@ -47,9 +61,16 @@ def _interactive_config() -> None:
         {"type": "float",   "label": "Double-tap",       "section": "hotkey",        "key": "double_tap_threshold",   "value": _get("hotkey", "double_tap_threshold", 0.4),            "hint": "sec"},
         {"type": "float",   "label": "Hold threshold",   "section": "hotkey",        "key": "hold_threshold",         "value": _get("hotkey", "hold_threshold", 0.0),                  "hint": "sec  0=double-tap"},
         {"type": "header",  "label": "Transcription"},
-        {"type": "choice",  "label": "Engine",           "section": "transcription", "key": "engine",                 "value": _get("transcription", "engine", "parakeet_v3"),        "options": ["parakeet_v3", "qwen3_asr", "whisperkit", "apple_speech"]},
+        {"type": "choice",  "label": "Engine",           "section": "transcription", "key": "engine",                 "value": _get("transcription", "engine", "parakeet_v3"),        "options": list(ENGINE_REGISTRY)},
         {"type": "choice",  "label": "Qwen model",       "section": "qwen3_asr",     "key": "model",                  "value": _get("qwen3_asr", "model", "mlx-community/Qwen3-ASR-1.7B-bf16"), "options": ["mlx-community/Qwen3-ASR-1.7B-bf16", "mlx-community/Qwen3-ASR-0.6B-bf16"]},
         {"type": "bool",    "label": "Qwen vocabulary",  "section": "qwen3_asr",     "key": "use_vocabulary",         "value": _get("qwen3_asr", "use_vocabulary", True),              "hint": "context/hotwords"},
+        {"type": "choice",  "label": "Library model",    "section": "mlx",           "key": "model",                  "value": _get("mlx", "model", "fluid-speech-pro"),              "options": list(mlx_model_ids())},
+        {"type": "string",  "label": "Library language", "section": "mlx",           "key": "language",               "value": _get("mlx", "language", "auto"),                        "hint": "auto  en  de  fa"},
+        {"type": "bool",    "label": "Library clean",    "section": "mlx",           "key": "clean_mode",             "value": _get("mlx", "clean_mode", True),                        "hint": "model drops fillers"},
+        {"type": "header",  "label": "Remote server"},
+        {"type": "string",  "label": "Address",          "section": "remote",        "key": "base_url",               "value": _get("remote", "base_url", ""),                         "hint": "https://server/v1", "validate": _validate_remote_url},
+        {"type": "string",  "label": "Model",            "section": "remote",        "key": "model",                  "value": _get("remote", "model", "")},
+        {"type": "string",  "label": "Language",         "section": "remote",        "key": "language",               "value": _get("remote", "language", "auto"),                     "hint": "auto  en  de  fa"},
         {"type": "header",  "label": "Grammar"},
         {"type": "bool",    "label": "Enabled",          "section": "grammar",       "key": "enabled",                "value": _get("grammar", "enabled", False)},
         {"type": "choice",  "label": "Backend",          "section": "grammar",       "key": "backend",                "value": _get("grammar", "backend", "apple_intelligence"),       "options": ["apple_intelligence", "ollama", "lm_studio"]},

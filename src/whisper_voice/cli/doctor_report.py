@@ -125,6 +125,8 @@ def _log_tail_section() -> str:
 _REDACT_MARKERS = (
     "Raw:", "Copied:", "Pasted:", "Retry:",
     "Segment:", "Fixed:", "TTS: speaking",
+    "Stripped hallucination", "Rejected as hallucination",
+    "Long session chunk", "Recovery: restored",
 )
 
 

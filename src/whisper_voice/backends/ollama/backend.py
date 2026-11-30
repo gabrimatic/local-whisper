@@ -7,13 +7,13 @@ Handles grammar correction via local Ollama server.
 """
 
 import time
-from urllib.parse import urlparse
 
 import requests
 
 from ...config import get_config
+from ...engines.remote_support import LOCATION_THIS_MAC
 from ...utils import SERVICE_CHECK_TIMEOUT, log
-from ..base import GrammarBackend
+from ..base import GrammarBackend, endpoint_location, safe_url
 from ..modes import get_mode, get_mode_ollama_prompt
 
 
@@ -31,8 +31,10 @@ class OllamaBackend(GrammarBackend):
         """Clean up resources and optionally unload model from memory."""
         config = get_config()
 
-        # Only unload model if configured to do so
-        if config.ollama.unload_on_exit and self._is_local_url(config.ollama.check_url):
+        # Only unload when configured, and only on this Mac: a shared server
+        # elsewhere may be serving the model to other people.
+        location, _ = endpoint_location(config.ollama.check_url)
+        if config.ollama.unload_on_exit and location == LOCATION_THIS_MAC:
             try:
                 log("Unloading Ollama model from memory...", "INFO")
                 # Use generate endpoint from check_url base to ensure correct endpoint
@@ -44,11 +46,12 @@ class OllamaBackend(GrammarBackend):
                         "prompt": "",
                         "keep_alive": 0
                     },
-                    timeout=5
+                    timeout=5,
+                    allow_redirects=False,
                 )
                 log("Ollama model unloaded", "OK")
             except Exception as e:
-                log(f"Failed to unload Ollama model: {e}", "WARN")
+                log(f"Failed to unload Ollama model: {type(e).__name__}", "WARN")
 
         try:
             self._session.close()
@@ -59,14 +62,16 @@ class OllamaBackend(GrammarBackend):
         """Check if Ollama server is running."""
         config = get_config()
 
-        if not self._is_local_url(config.ollama.check_url):
-            log("Ollama URL must be localhost", "ERR")
+        _, error = endpoint_location(config.ollama.check_url)
+        if error:
+            log(f"Ollama check address refused ({safe_url(config.ollama.check_url)}): {error}", "ERR")
             return False
 
         try:
             r = self._session.get(
                 config.ollama.check_url,
-                timeout=SERVICE_CHECK_TIMEOUT
+                timeout=SERVICE_CHECK_TIMEOUT,
+                allow_redirects=False,
             )
             return r.status_code == 200
         except (requests.RequestException, ConnectionError):
@@ -96,9 +101,10 @@ class OllamaBackend(GrammarBackend):
 
         config = get_config()
 
-        if not self._is_local_url(config.ollama.url):
-            log(f"Ollama URL not localhost: {config.ollama.url}", "ERR")
-            return text, "Ollama URL must be localhost"
+        _, address_error = endpoint_location(config.ollama.url)
+        if address_error:
+            log(f"Ollama address refused ({safe_url(config.ollama.url)}): {address_error}", "ERR")
+            return text, address_error
 
         if not text or len(text.strip()) < 3:
             log("Text too short for mode processing, returning as-is", "INFO")
@@ -140,15 +146,24 @@ class OllamaBackend(GrammarBackend):
                 "keep_alive": config.ollama.keep_alive,
                 "options": options,
             }
+            # Redirects stay off: a server must never be able to bounce the
+            # text on to a host the address check did not approve.
             try:
-                r = self._session.post(config.ollama.url, json=payload, timeout=timeout)
+                r = self._session.post(
+                    config.ollama.url, json=payload, timeout=timeout, allow_redirects=False
+                )
             except requests.exceptions.ConnectionError:
                 # One silent retry: transient resets (server restarting a
                 # worker) shouldn't surface an error for a request that
                 # would succeed 500ms later.
                 time.sleep(0.5)
-                r = self._session.post(config.ollama.url, json=payload, timeout=timeout)
-            r.raise_for_status()
+                r = self._session.post(
+                    config.ollama.url, json=payload, timeout=timeout, allow_redirects=False
+                )
+            if r.status_code >= 300:
+                message = self._http_error_message(r)
+                log(f"Ollama {message} ({safe_url(config.ollama.url)})", "ERR")
+                return text, message
 
             # Parse response
             try:
@@ -169,24 +184,15 @@ class OllamaBackend(GrammarBackend):
             return (result if result else text), None
 
         except requests.exceptions.ConnectionError as e:
-            log(f"Ollama connection error: {e}", "ERR")
+            log(f"Ollama connection error ({safe_url(config.ollama.url)}): {type(e).__name__}", "ERR")
             return text, "Ollama not responding"
         except requests.exceptions.Timeout:
             log(f"Ollama timeout for mode {mode_id}", "ERR")
             return text, "Timeout"
         except requests.exceptions.HTTPError as e:
-            status = e.response.status_code if e.response else "unknown"
-            log(f"Ollama HTTP error {status}: {e}", "ERR")
-            return text, f"HTTP error {status}"
+            message = self._http_error_message(e.response)
+            log(f"Ollama {message}", "ERR")
+            return text, message
         except Exception as e:
-            log(f"Unexpected Ollama error: {type(e).__name__}: {e}", "ERR")
+            log(f"Unexpected Ollama error: {type(e).__name__}: {self._truncate_error(e)}", "ERR")
             return text, self._truncate_error(e)
-
-    # ─────────────────────────────────────────────────────────────────
-    # Private methods
-    # ─────────────────────────────────────────────────────────────────
-
-    def _is_local_url(self, url: str) -> bool:
-        """Check if URL points to localhost."""
-        host = urlparse(url).hostname
-        return host in ("localhost", "127.0.0.1", "::1")

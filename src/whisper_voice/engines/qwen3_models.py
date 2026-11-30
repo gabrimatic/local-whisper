@@ -14,6 +14,7 @@ class Qwen3ASRModel:
     memory: str
     latency: str
     supports_contextual_prompting: bool
+    approx_bytes: int = 0
 
 
 DEFAULT_QWEN3_ASR_MODEL = "mlx-community/Qwen3-ASR-1.7B-bf16"
@@ -26,6 +27,7 @@ QWEN3_ASR_MODELS = (
         memory="higher",
         latency="higher",
         supports_contextual_prompting=True,
+        approx_bytes=int(3.8 * 1024 ** 3),
     ),
     Qwen3ASRModel(
         id="mlx-community/Qwen3-ASR-0.6B-bf16",
@@ -34,6 +36,7 @@ QWEN3_ASR_MODELS = (
         memory="lower",
         latency="lower",
         supports_contextual_prompting=True,
+        approx_bytes=int(1.46 * 1024 ** 3),
     ),
 )
 

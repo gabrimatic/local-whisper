@@ -9,10 +9,54 @@ and implement the required methods.
 
 import re
 from abc import ABC, abstractmethod
+from urllib.parse import urlsplit
+
+from ..engines.remote_support import LOCATION_INTERNET, classify_host
 
 # Shared constants
 ERROR_TRUNCATE_LENGTH = 50  # Consistent error message truncation
 DEFAULT_CONNECT_TIMEOUT = 10  # Default connection timeout in seconds
+SERVER_MESSAGE_LENGTH = 120  # Longest server error detail we surface
+
+_URL_RE = re.compile(r"https?://[^\s'\"<>]+")
+
+
+def safe_url(url: str) -> str:
+    """scheme://host[:port] only: no credentials, path or query in logs."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname or ""
+        if ":" in host:
+            host = f"[{host}]"
+        port = f":{parts.port}" if parts.port else ""
+        return f"{parts.scheme}://{host}{port}" if parts.scheme and host else "<invalid address>"
+    except ValueError:
+        return "<invalid address>"
+
+
+def redact_urls(text: str) -> str:
+    """Replace every URL in a message with its safe_url form."""
+    return _URL_RE.sub(lambda m: safe_url(m.group(0)), str(text))
+
+
+def endpoint_location(url: str) -> tuple[str | None, str | None]:
+    """Classify a backend URL. Returns (location, error).
+
+    This Mac and private-network addresses may use http; a host on the
+    internet must use https so text never crosses the internet in clear.
+    """
+    try:
+        parts = urlsplit(url or "")
+        host = parts.hostname
+    except ValueError:
+        return None, "The server address is not valid"
+    scheme = (parts.scheme or "").lower()
+    if scheme not in ("http", "https") or not host:
+        return None, "The server address must start with http:// or https://"
+    location = classify_host(host)
+    if location == LOCATION_INTERNET and scheme != "https":
+        return location, "Use https:// for a server on the internet"
+    return location, None
 
 
 class GrammarBackend(ABC):
@@ -83,23 +127,48 @@ class GrammarBackend(ABC):
     # Shared utilities
     # ─────────────────────────────────────────────────────────────────
 
-    def _get_timeout(self, timeout_config: int) -> int | tuple[int, None]:
+    def _get_timeout(self, timeout_config) -> tuple:
         """
-        Get timeout value for requests.
+        Get the (connect, read) timeout for requests.
 
         Args:
-            timeout_config: Timeout from config (0 = unlimited read)
+            timeout_config: Timeout from config (0 = no read limit)
 
         Returns:
-            Timeout value: int if configured, or (connect_timeout, None) for unlimited read
+            (connect, read). Connect is always finite; read is None only
+            when the config asks for no limit.
         """
-        if timeout_config > 0:
-            return timeout_config
-        return (DEFAULT_CONNECT_TIMEOUT, None)  # (connect, read=unlimited)
+        if timeout_config and timeout_config > 0:
+            return (min(DEFAULT_CONNECT_TIMEOUT, timeout_config), timeout_config)
+        return (DEFAULT_CONNECT_TIMEOUT, None)
 
     def _truncate_error(self, error: str) -> str:
-        """Truncate error message to consistent length."""
-        return str(error)[:ERROR_TRUNCATE_LENGTH]
+        """Truncate error message to consistent length, without URLs."""
+        return redact_urls(error)[:ERROR_TRUNCATE_LENGTH]
+
+    @staticmethod
+    def _http_error_message(response) -> str:
+        """'HTTP <status>: <server message>' for a failed response."""
+        status = getattr(response, "status_code", None) or "error"
+        detail = ""
+        try:
+            payload = response.json()
+        except Exception:
+            payload = None
+        if isinstance(payload, dict):
+            err = payload.get("error")
+            if isinstance(err, dict):
+                err = err.get("message")
+            detail = str(err or payload.get("message") or payload.get("detail") or "")
+        elif response is not None:
+            try:
+                detail = response.text or ""
+            except Exception:
+                detail = ""
+        detail = redact_urls(" ".join(detail.split()))[:SERVER_MESSAGE_LENGTH]
+        if isinstance(status, int) and 300 <= status < 400:
+            detail = "the server redirected. Use the final address"
+        return f"HTTP {status}: {detail}" if detail else f"HTTP {status}"
 
     # ─────────────────────────────────────────────────────────────────
     # Shared text processing utilities

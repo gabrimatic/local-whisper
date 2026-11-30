@@ -189,7 +189,7 @@ class TestEngineSwitchModelPreparation:
             },
         )
         monkeypatch.setattr(settings, "_is_running", lambda: (False, None))
-        monkeypatch.setattr(settings, "_ensure_engine_ready_for_cli", lambda engine: calls.append(("ensure", engine)), raising=False)
+        monkeypatch.setattr(settings, "_ensure_engine_ready_for_cli", lambda engine, model=None: calls.append(("ensure", engine)), raising=False)
         monkeypatch.setattr(settings, "_write_config_engine", lambda engine: calls.append(("write", engine)) or True)
 
         settings.cmd_engine(["qwen3_asr"])
@@ -259,7 +259,7 @@ class TestEngineSwitchModelPreparation:
         )
         monkeypatch.setattr(settings, "_is_running", lambda: (False, None))
 
-        def fail_prefetch(_engine):
+        def fail_prefetch(_engine, _model=None):
             raise RuntimeError("network down")
 
         monkeypatch.setattr(settings, "_ensure_engine_ready_for_cli", fail_prefetch, raising=False)
@@ -338,7 +338,7 @@ class TestEngineSwitchModelPreparation:
         )
         monkeypatch.setattr(settings, "_read_config_engine", lambda: "parakeet_v3")
         monkeypatch.setattr(settings, "_is_running", lambda: (True, 123))
-        monkeypatch.setattr(settings, "_ensure_engine_ready_for_cli", lambda engine: None)
+        monkeypatch.setattr(settings, "_ensure_engine_ready_for_cli", lambda engine, model=None: None)
         monkeypatch.setattr(settings, "_write_config_engine", lambda engine: writes.append(engine) or True)
         monkeypatch.setattr(build, "cmd_restart", lambda: restarts.append("restart"))
         monkeypatch.setattr(doctor, "_wait_for_service_ready", lambda timeout=180.0: False)

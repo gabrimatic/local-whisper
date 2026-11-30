@@ -2,25 +2,18 @@
 # Copyright (c) 2025-2026 Soroush Yousefpour
 """Switching mixin: engine and backend switching with rollback."""
 
-import os
-import subprocess
-import sys
-import tempfile
 import threading
 import time
-from pathlib import Path
 
 from .backends import BACKEND_REGISTRY
 from .config import get_config
 from .engines import ENGINE_REGISTRY
-from .engines.download_progress import (
-    DownloadWatcher,
-    kokoro_cache_path,
-)
+from .engines.download_progress import ProgressReporter
+from .engines.model_store import DownloadCanceled, DownloadError
 from .engines.status import (
-    MODEL_DIR,
-    engine_model_status,
-    hf_cache_complete,
+    engine_model_spec,
+    ensure_model_spec_cached,
+    kokoro_model_spec,
     remove_engine_cache,
 )
 from .engines.whisperkit_runtime import require_whisperkit_cli
@@ -29,36 +22,22 @@ from .transcriber import Transcriber
 from .tts_processor import TTSProcessor
 from .utils import log
 
+# How long a model change waits for a dictation in progress to finish before
+# it swaps engines.
+_SWAP_WAIT_SECONDS = 180.0
+
 
 def _engine_display_name(engine_id: str) -> str:
     info = ENGINE_REGISTRY.get(engine_id)
     return info.name if info else engine_id
 
 
-def _friendly_download_error(err: str, display_name: str) -> str:
-    """Translate huggingface_hub / network failures into a UX-ready sentence."""
-    lowered = err.lower()
-    offline_markers = (
-        "offline mode",
-        "hf_hub_offline",
-        "localentrynotfounderror",
-        "no internet",
-    )
-    network_markers = (
-        "connection",
-        "network",
-        "timed out",
-        "timeout",
-        "dns",
-        "name or service not known",
-        "failed to resolve",
-        "max retries exceeded",
-    )
-    if any(marker in lowered for marker in offline_markers):
-        return f"{display_name} needs internet to download. Connect and try again."
-    if any(marker in lowered for marker in network_markers):
-        return f"{display_name} download failed (network error). Check your connection and try again."
-    return f"{display_name} failed to load: {err}"
+class EngineSetupError(RuntimeError):
+    """A switch failed for a reason already worded for the user.
+
+    The message is shown as-is instead of being reinterpreted as a download
+    or network failure.
+    """
 
 
 class SwitchingMixin:
@@ -99,266 +78,285 @@ class SwitchingMixin:
         event.set()
         log(f"Cancel requested for {target_id} download", "INFO")
 
-    def _prefetch_hf_snapshot(
-        self,
-        target_id: str,
-        hf_repo: str,
-        cancel_event: threading.Event,
-    ) -> tuple[bool, str]:
-        """Download a HF snapshot in a subprocess so Settings can cancel it."""
-        MODEL_DIR.mkdir(parents=True, exist_ok=True)
-        code = (
-            "from huggingface_hub import snapshot_download\n"
-            f"snapshot_download(repo_id={hf_repo!r}, cache_dir={str(MODEL_DIR)!r})\n"
-        )
-        env = os.environ.copy()
-        env["HF_HUB_CACHE"] = str(MODEL_DIR)
-        env["HF_HUB_DISABLE_TELEMETRY"] = "1"
-        env.pop("HF_HUB_OFFLINE", None)
+    def _begin_engine_swap(self) -> bool:
+        """Take the pipeline for the unload/load step.
 
-        with tempfile.NamedTemporaryFile("w+", encoding="utf-8") as stderr_file:
-            try:
-                proc = subprocess.Popen(
-                    [sys.executable, "-c", code],
-                    stdout=subprocess.DEVNULL,
-                    stderr=stderr_file,
-                    env=env,
-                )
-            except Exception as e:
-                return False, str(e)
+        A download can run for minutes, so the pipeline is NOT held during it:
+        dictation keeps working on the current engine. Only the swap itself
+        needs exclusivity, and it waits for a dictation in progress to finish.
+        """
+        deadline = time.monotonic() + _SWAP_WAIT_SECONDS
+        while True:
+            with self._state_lock:
+                if not self._busy and not self.recorder.recording:
+                    self._busy = True
+                    self._settings_operation_active = True
+                    return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.2)
 
-            while proc.poll() is None:
-                if cancel_event.is_set():
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=3.0)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait(timeout=3.0)
-                    return False, "Download canceled"
-                time.sleep(0.2)
+    def _end_engine_swap(self) -> None:
+        with self._state_lock:
+            self._settings_operation_active = False
+            self._busy = False
 
-            stderr_file.seek(0)
-            stderr = stderr_file.read().strip()
-            if proc.returncode != 0:
-                return False, stderr or f"{target_id} download exited with {proc.returncode}"
-        if cancel_event.is_set():
-            return False, "Download canceled"
-        return True, ""
+    def _rollback_engine_config(self, rollback_config) -> None:
+        """Put back a model/locale setting that was saved before a failed switch."""
+        if rollback_config is None:
+            return
+        from .config import update_config_field
+
+        section, key, old_value = rollback_config
+        # old_value can be None when the previous value couldn't be captured;
+        # writing it would serialize the literal string "None" into config.toml.
+        if old_value is None:
+            log(f"Config rollback skipped for {section}.{key}: no previous value captured", "WARN")
+            return
+        try:
+            update_config_field(section, key, old_value)
+            self.config = get_config()
+        except Exception as rollback_err:
+            log(f"Config rollback failed: {rollback_err}", "ERR")
 
     def _switch_engine(self, engine_name: str, rollback_config: tuple[str, str, object] | None = None):
         """Switch transcription engine in-process with rollback on failure.
 
-        Two signals run in parallel:
-          - `state_update.status_text` narrates the step in the menu bar while
-            staying in the idle phase, so model downloads do not open the
-            dictation overlay.
-          - `download_progress` streams bytes + percent to the Settings panel
-            so the card shows a real inline progress bar during HF pulls.
+        Order of work:
+          1. Check what can be checked without touching the working engine
+             (CLI present, server reachable, Apple asset installable).
+          2. Download the model if needed. Dictation keeps working on the
+             current engine the whole time; the download can be canceled.
+          3. Swap: unload the old engine, load the new one. If that fails the
+             old engine is restored.
+
+        Every exit path re-sends the config snapshot and engine statuses, so a
+        client never keeps showing a choice the service did not make.
         """
-        with self._state_lock:
-            if self._busy:
-                busy = True
-            else:
-                busy = False
-                self._busy = True
-                self._settings_operation_active = True
-        if busy:
-            log("Cannot switch engine while processing", "WARN")
-            self._send_state_error("Busy — try the engine switch again in a moment")
-            # A model-field edit already persisted its new value before
-            # dispatching this switch; roll it back so config and the loaded
-            # engine can't diverge until a restart.
-            if rollback_config is not None:
-                from .config import update_config_field
-                r_section, r_key, r_old = rollback_config
-                if r_old is not None:
-                    update_config_field(r_section, r_key, r_old)
-                    self.config = get_config()
-            # The UI's engine picker flipped optimistically — snap it back.
+        switch_lock = self._engine_switch_lock
+        if not switch_lock.acquire(blocking=False):
+            log("Cannot switch engine: another model change is in progress", "WARN")
+            self._rollback_engine_config(rollback_config)
+            self._send_state_error("Another model change is still running. Try again when it finishes.")
             self._send_config_snapshot()
             self._send_engines_status()
             return
 
-        if engine_name not in ENGINE_REGISTRY:
-            with self._state_lock:
-                self._settings_operation_active = False
-                self._busy = False
-            self._send_state_error(f"Unknown engine: {engine_name}")
-            # Snap back the optimistic picker in the UI.
-            self._send_config_snapshot()
-            return
-
-        from .config import update_config_field
+        reporter: ProgressReporter | None = None
+        cancel_event = threading.Event()
+        cancel_registered = False
+        swap_held = False
+        old_unloaded = False
         old_transcriber = self.transcriber
-        old_name = _engine_display_name(self.config.transcription.engine)
         new_name = _engine_display_name(engine_name)
-        status = engine_model_status(engine_name)
-        needs_download = not status.get("downloaded", False)
-        cache_dir = status.get("cache_dir")
-        hf_repo = status.get("hf_repo")
 
         def _status(text: str):
             self._current_status = text
             self._send_state_update("idle", status_text=text)
 
-        # Spin up an inline-progress watcher so the Settings panel can show a
-        # real bar. Skipped for engines like WhisperKit whose weights live
-        # outside the HF cache.
-        watcher: DownloadWatcher | None = None
-        cancel_event = threading.Event()
-        old_unloaded = False
-        if needs_download and cache_dir and hf_repo:
-            self._register_download_cancel(engine_name, cancel_event)
-        if cache_dir and hf_repo:
-            # Preflight the repo size (cached, tolerant of being offline) so
-            # the Settings bar is determinate instead of a barber pole.
-            from .engines.download_progress import expected_size_bytes
-            total_bytes = (expected_size_bytes(hf_repo) or 0) if needs_download else 0
-            watcher = DownloadWatcher(
-                engine_name, Path(cache_dir), total_bytes, self.ipc.send
-            )
-            watcher.start()
-
         try:
+            if engine_name not in ENGINE_REGISTRY:
+                raise EngineSetupError(f"Unknown engine: {engine_name}")
+
+            self._switching_to = engine_name
+            self._send_engines_status()
+            old_name = _engine_display_name(self.config.transcription.engine)
+
             if engine_name == "whisperkit":
                 _status("Checking WhisperKit CLI...")
-                require_whisperkit_cli()
+                try:
+                    require_whisperkit_cli()
+                except RuntimeError as exc:
+                    raise EngineSetupError(str(exc)) from None
 
-            if engine_name == "apple_speech" and needs_download:
+            if engine_name == "remote":
+                # Prove the address, key and model before giving up the
+                # working local engine.
+                from .engines.remote import RemoteEngine
+
+                _status("Checking the remote server...")
+                probe_engine = RemoteEngine()
+                try:
+                    probe = probe_engine.probe()
+                finally:
+                    probe_engine.close()
+                if not probe.ok:
+                    raise EngineSetupError(probe.message)
+
+            if engine_name == "apple_speech":
                 from .engines.apple_speech import AppleSpeechEngine
+                from .engines.status import engine_model_status
 
-                _status("Preparing Apple SpeechTranscriber model...")
-                preflight = AppleSpeechEngine()
-                if not preflight.start():
-                    raise RuntimeError(
-                        preflight.last_error
-                        or "Apple SpeechTranscriber could not install its language model."
-                    )
-                preflight.close()
+                if not engine_model_status("apple_speech").get("downloaded", False):
+                    _status("Preparing Apple SpeechTranscriber model...")
+                    reporter = ProgressReporter(engine_name, self.ipc.send)
+                    reporter.phase("preparing", kind="download")
+                    preflight = AppleSpeechEngine()
+                    if not preflight.start(on_progress=reporter.fraction):
+                        raise EngineSetupError(
+                            preflight.last_error
+                            or "Apple SpeechTranscriber could not install its language model."
+                        )
+                    preflight.close()
 
-            # Download before unloading the currently working engine. If the
-            # network fails or the user cancels, dictation remains on the old
-            # model instead of being left with no transcriber.
-            if needs_download and cache_dir and hf_repo:
-                _status(f"Downloading {new_name} model...")
-                if watcher is not None:
-                    watcher.set_phase("downloading")
-                ok, err = self._prefetch_hf_snapshot(engine_name, hf_repo, cancel_event)
-                if cancel_event.is_set():
-                    msg = f"{new_name} download canceled"
-                    if watcher is not None:
-                        watcher.finish(error=msg, phase="canceled")
-                        watcher = None
-                    _status(msg)
-                    self._send_engines_status()
-                    return
-                if not ok:
-                    raise RuntimeError(err or f"{new_name} download failed")
+            try:
+                spec = engine_model_spec(engine_name)
+            except ValueError as exc:
+                raise EngineSetupError(str(exc)) from None
 
-                refreshed_status = engine_model_status(engine_name)
-                if not refreshed_status.get("downloaded", False):
-                    raise RuntimeError(f"{new_name} download did not finish cleanly")
+            if spec is not None:
+                new_name = spec.label
+                reporter = reporter or ProgressReporter(engine_name, self.ipc.send)
+                if spec.load_path is None:
+                    self._register_download_cancel(engine_name, cancel_event)
+                    cancel_registered = True
+                    _status(f"Downloading {new_name}...")
+                    reporter.phase("preparing", kind="download")
+                    try:
+                        ensure_model_spec_cached(
+                            spec,
+                            cancel_event=cancel_event,
+                            on_progress=reporter.bytes,
+                        )
+                    except DownloadCanceled:
+                        message = f"{new_name} download canceled."
+                        reporter.finish(error=message, phase="canceled")
+                        reporter = None
+                        self._rollback_engine_config(rollback_config)
+                        _status(message)
+                        return
+                    except DownloadError as exc:
+                        raise EngineSetupError(str(exc)) from None
+                    finally:
+                        self._clear_download_cancel(engine_name, cancel_event)
+                        cancel_registered = False
 
-            # Loading/warming is not cancellable inside the MLX wrappers, so
-            # cancellation is available only during the network snapshot pull.
+            # Loading is not cancelable inside the model runtimes, so cancel
+            # is only offered while bytes are moving.
+            if reporter is not None:
+                reporter.phase("warming", kind="load")
+            _status(f"Loading {new_name}...")
+
+            if not self._begin_engine_swap():
+                raise EngineSetupError(
+                    "A dictation is still running. Try the model change again in a moment."
+                )
+            swap_held = True
+
             if old_transcriber is not None:
-                _status(f"Unloading {old_name}...")
                 try:
                     old_transcriber.close()
                     old_unloaded = True
                 except Exception as e:
-                    log(f"Unload warning: {e}", "WARN")
-
-            if needs_download:
-                _status(f"Loading {new_name}...")
-                if watcher is not None:
-                    watcher.set_phase("warming")
-            else:
-                _status(f"Loading {new_name}...")
-                if watcher is not None:
-                    watcher.set_phase("warming")
+                    log(f"Unload warning for {old_name}: {e}", "WARN")
 
             new_transcriber = Transcriber(engine_id=engine_name)
-            ok = new_transcriber.start()
-            if not ok:
-                raise RuntimeError(f"{new_name} failed to start")
+            if not new_transcriber.start(allow_download=False):
+                raise EngineSetupError(
+                    new_transcriber.last_error or f"{new_name} could not be started."
+                )
+
+            from .config import update_config_field
 
             update_config_field("transcription", "engine", engine_name)
             self.config = get_config()
             self.transcriber = new_transcriber
-            if watcher is not None:
-                watcher.finish()
-                watcher = None
-            self._send_config_snapshot()
-            self._send_engines_status()
+            self._models_loaded = True
+            self._engine_problem = ""
+            self._last_model_use = time.time()
+            if reporter is not None:
+                reporter.finish()
+                reporter = None
             self._current_status = "Ready"
             self._send_state_update("idle", status_text="Ready")
             log(f"Switched engine to {engine_name}", "OK")
 
         except Exception as e:
-            error_msg = str(e)
-            log(f"Engine switch failed: {error_msg}", "ERR")
-            friendly = _friendly_download_error(error_msg, new_name)
-            if watcher is not None:
-                watcher.finish(error=friendly)
-                watcher = None
-            _status(friendly)
+            friendly = str(e) if isinstance(e, EngineSetupError) else f"{new_name} could not be used: {e}"
+            log(f"Engine switch failed: {friendly}", "ERR")
+            if reporter is not None:
+                reporter.finish(error=friendly)
+                reporter = None
+
+            # Settings first: the restore below must load the model that was
+            # working, not the one that just failed.
+            self._rollback_engine_config(rollback_config)
 
             if old_unloaded:
-                # Rollback: the old engine was unloaded — bring it back so the
-                # user isn't left with no working transcriber.
+                restored_ok = False
                 try:
                     restored = Transcriber(engine_id=self.config.transcription.engine)
-                    if restored.start():
+                    if restored.start(allow_download=False):
                         self.transcriber = restored
+                        self._models_loaded = True
+                        restored_ok = True
                         log("Rollback: previous engine restored", "OK")
+                    else:
+                        self.transcriber = restored
                 except Exception as restore_err:
                     log(f"Rollback failed: {restore_err}", "ERR")
-            else:
-                self.transcriber = old_transcriber
+                if not restored_ok:
+                    # Leave a transcriber object that the next dictation will
+                    # try to load again instead of a closed one that claims
+                    # to be loaded.
+                    self._models_loaded = False
 
-            if rollback_config is not None:
-                section, key, old_value = rollback_config
-                # old_value can be None when the previous value couldn't be
-                # captured; writing it would serialize the literal string
-                # "None" into config.toml.
-                if old_value is None:
-                    log(f"Config rollback skipped for {section}.{key}: no previous value captured", "WARN")
-                else:
-                    try:
-                        update_config_field(section, key, old_value)
-                        self.config = get_config()
-                        self._send_config_snapshot()
-                    except Exception as rollback_err:
-                        log(f"Config rollback failed: {rollback_err}", "ERR")
-
-            self._send_engines_status()
+            # An error phase (not an idle status line) so the menu latches the
+            # reason and Settings stops its "Switching" state at once.
+            self._send_state_error(friendly)
 
             def _reset():
-                time.sleep(2)
-                if not self._busy and not self.recorder.recording:
+                time.sleep(4)
+                if not self._busy and not self.recorder.recording and self._current_status == friendly:
                     self._current_status = "Ready"
                     self._send_state_update("idle", status_text="Ready")
             threading.Thread(target=_reset, daemon=True).start()
         finally:
-            if needs_download and cache_dir and hf_repo:
+            if cancel_registered:
                 self._clear_download_cancel(engine_name, cancel_event)
-            with self._state_lock:
-                self._settings_operation_active = False
-                self._busy = False
+            if swap_held:
+                self._end_engine_swap()
+            self._switching_to = None
+            switch_lock.release()
+            self._send_config_snapshot()
+            self._send_engines_status()
 
-    def _remove_engine_cache(self, engine_name: str):
-        """Delete on-disk weights for an engine. Refuses to wipe the active one."""
+    def _remove_engine_cache(self, engine_name: str, model: str | None = None):
+        """Delete a model's files from disk. Never the one that is in use.
+
+        ``model`` names one model of an engine that offers several (a library
+        model, a Qwen3-ASR variant); without it the engine's selected model
+        is removed.
+        """
+        from .engines.status import remove_model_spec
+
         if engine_name not in ENGINE_REGISTRY:
             self._send_state_error(f"Unknown engine: {engine_name}")
             return
-        if engine_name == self.config.transcription.engine:
-            self._send_state_error("Switch engines before removing the active cache.")
-            return
+        active = engine_name == self.config.transcription.engine
         name = _engine_display_name(engine_name)
         try:
-            removed = remove_engine_cache(engine_name)
+            spec = engine_model_spec(engine_name, model) if model else None
+            if spec is not None:
+                current = engine_model_spec(engine_name)
+                same_model = current is not None and current.ref == spec.ref and current.subfolder == spec.subfolder
+                if active and same_model:
+                    self._send_state_error("That model is in use. Switch to another one before removing it.")
+                    return
+                if spec.ref.is_folder:
+                    self._send_state_error("That model is in your own folder. Local Whisper does not delete it.")
+                    return
+                name = spec.label
+                removed = remove_model_spec(spec)
+            else:
+                if active:
+                    self._send_state_error("Switch to another model before removing the one in use.")
+                    return
+                removed = remove_engine_cache(engine_name)
+        except ValueError as exc:
+            self._send_state_error(str(exc))
+            self._send_engines_status()
+            return
         except Exception as exc:
             self._send_state_error(str(exc))
             self._send_engines_status()
@@ -367,16 +365,16 @@ class SwitchingMixin:
             log(
                 f"Released {name} language reservation"
                 if engine_name == "apple_speech"
-                else f"Removed {name} model cache",
+                else f"Removed {name} model files",
                 "OK",
             )
             msg = (
                 f"{name} language reservation released"
                 if engine_name == "apple_speech"
-                else f"{name} cache removed"
+                else f"{name} removed"
             )
         else:
-            msg = f"{name} cache was already empty"
+            msg = f"{name} was not on this Mac"
         # Don't clobber an active recording/processing state with "idle".
         if not self._busy and not self.recorder.recording:
             self._current_status = msg
@@ -385,13 +383,12 @@ class SwitchingMixin:
 
     def _switch_backend(self, backend_id: str):
         """Switch grammar backend in-process. Runs in background thread."""
-        if self._busy:
-            log("Cannot switch backend while processing", "WARN")
-            # The UI flipped optimistically — snap it back and say why,
-            # instead of silently showing a state the service is not in.
-            self._send_state_error("Busy — try the grammar switch again in a moment")
-            self._send_config_snapshot()
-            return
+        # A dictation in progress keeps the grammar instance it already took
+        # under the lock, so the swap is safe; waiting a moment just avoids
+        # changing the backend under a text that is being polished.
+        deadline = time.monotonic() + 20.0
+        while self._busy and time.monotonic() < deadline:
+            time.sleep(0.2)
         from .config import update_config_backend
 
         info = BACKEND_REGISTRY.get(backend_id)
@@ -400,11 +397,13 @@ class SwitchingMixin:
         self._current_status = f"Switching to {display_name}..."
         self._send_state_update()
 
-        # Capture current grammar and backend id for rollback
+        # Capture the running backend for rollback. Read it from the live
+        # instance: by the time this runs, the caller may already have written
+        # the new choice to the config.
         with self._grammar_lock:
             old_grammar = self.grammar
             old_grammar_ready = self._grammar_ready
-        previous_backend_id = self.config.grammar.backend if self.config.grammar.enabled else "none"
+        previous_backend_id = getattr(old_grammar, "backend_id", None)
 
         # Disabled case -- no need to try a new backend
         if backend_id == "none":
@@ -436,24 +435,40 @@ class SwitchingMixin:
             ok = new_grammar.start()
         except Exception as e:
             log(f"Failed to start {display_name}: {e}", "ERR")
-            new_grammar = None
             ok = False
 
+        # Three outcomes:
+        #   started                -> use it
+        #   failed, another backend was working -> go back to that one
+        #   failed, nothing was working -> keep the choice and keep trying:
+        #     turning grammar on before Ollama or LM Studio is running is
+        #     normal, and it should start working the moment the app does.
+        can_roll_back = (
+            old_grammar is not None
+            and old_grammar_ready
+            and previous_backend_id not in (None, backend_id)
+        )
+        waiting = not ok and not can_roll_back and new_grammar is not None
+
         with self._grammar_lock:
-            if ok:
-                # Close old backend only after new one is confirmed working
-                if old_grammar is not None:
+            if ok or waiting:
+                if old_grammar is not None and old_grammar is not new_grammar:
                     try:
                         old_grammar.close()
                     except Exception as e:
                         log(f"Error closing old grammar: {e}", "WARN")
                 update_config_backend(backend_id)
                 self.grammar = new_grammar
-                self._grammar_ready = True
-                self._grammar_last_check = time.monotonic()
-            else:
-                # Rollback: restore old grammar and config -- don't leave grammar as None
+                self._grammar_ready = ok
+                # 0 makes the next dictation probe the backend straight away.
+                self._grammar_last_check = time.monotonic() if ok else 0.0
+            elif can_roll_back:
                 update_config_backend(previous_backend_id)
+                self.grammar = old_grammar
+                self._grammar_ready = old_grammar_ready
+            else:
+                # The backend could not even be created (unknown id).
+                update_config_backend(previous_backend_id or "none")
                 self.grammar = old_grammar
                 self._grammar_ready = old_grammar_ready
 
@@ -468,17 +483,24 @@ class SwitchingMixin:
             self._current_status = "Ready"
             self._send_state_update()
             self._send_config_snapshot()
+            return
+
+        if waiting:
+            log(f"{display_name} is not reachable yet. Grammar stays on and connects when it is.", "WARN")
+            message = f"{display_name} is not running yet. Grammar starts when it is."
         else:
             log(f"{display_name} unavailable", "ERR")
-            self._send_state_error(f"{display_name} unavailable")
-            # Send updated config snapshot so Swift reflects the rolled-back backend
-            self._send_config_snapshot()
-            def _reset_status():
-                time.sleep(3.0)
-                if not self._busy and not self.recorder.recording:
-                    self._current_status = "Ready"
-                    self._send_state_update()
-            threading.Thread(target=_reset_status, daemon=True).start()
+            message = f"{display_name} is not available. Kept the previous setting."
+        self._send_state_error(message)
+        # Send updated config snapshot so Swift reflects what was kept.
+        self._send_config_snapshot()
+
+        def _reset_status():
+            time.sleep(4.0)
+            if not self._busy and not self.recorder.recording and self._current_status == message:
+                self._current_status = "Ready"
+                self._send_state_update()
+        threading.Thread(target=_reset_status, daemon=True).start()
 
     def _disable_grammar(self):
         """Disable grammar correction."""
@@ -536,49 +558,60 @@ class SwitchingMixin:
         processor = self._tts_processor
         if processor is None:
             return
+        lock = self._kokoro_preload_lock
+        if not lock.acquire(blocking=False):
+            return
         model_id = self.config.kokoro_tts.model
-        cache_path = kokoro_cache_path(model_id)
-        downloaded = hf_cache_complete(cache_path, ("config.json", "kokoro-v1_0.safetensors"))
-        from .engines.download_progress import expected_size_bytes
-        kokoro_total = (expected_size_bytes(model_id) or 0) if not downloaded else 0
-        watcher = DownloadWatcher(
-            "kokoro_tts", cache_path, kokoro_total, self.ipc.send
-        )
-        watcher.start()
+        reporter = ProgressReporter("kokoro_tts", self.ipc.send)
         cancel_event = threading.Event()
-        if not downloaded:
-            self._register_download_cancel("kokoro_tts", cancel_event)
+        self._register_download_cancel("kokoro_tts", cancel_event)
         try:
-            watcher.set_phase("downloading" if not downloaded else "warming")
-            if not downloaded:
-                ok, err = self._prefetch_hf_snapshot("kokoro_tts", model_id, cancel_event)
-                if cancel_event.is_set():
-                    watcher.finish(error="Kokoro download canceled", phase="canceled")
+            try:
+                spec = kokoro_model_spec(model_id)
+            except ValueError as exc:
+                reporter.finish(error=str(exc))
+                return
+            if spec.load_path is None:
+                reporter.phase("preparing", kind="download")
+                try:
+                    ensure_model_spec_cached(
+                        spec, cancel_event=cancel_event, on_progress=reporter.bytes
+                    )
+                except DownloadCanceled:
+                    reporter.finish(error="Kokoro download canceled.", phase="canceled")
                     return
-                if not ok:
-                    watcher.finish(error=_friendly_download_error(err, "Kokoro"))
+                except DownloadError as exc:
+                    reporter.finish(error=str(exc))
                     return
             provider = processor.get_provider()
             if provider is None:
-                watcher.finish(error="Kokoro provider unavailable")
+                reporter.finish(error="The Kokoro voice could not be started.")
                 return
+            reporter.phase("warming", kind="load")
             # refresh() drops a mismatched model without loading; ensure_loaded
-            # forces the real load so the download actually runs here.
+            # forces the real load so the first speak is instant.
             provider.refresh(model_id)
-            watcher.set_phase("warming")
-            ok = provider.ensure_loaded(model_id)
-            if not ok:
-                watcher.finish(error="Kokoro model failed to load")
+            if not provider.ensure_loaded(model_id):
+                reporter.finish(error="The Kokoro voice could not be loaded. See the log for details.")
                 return
-            watcher.finish()
+            reporter.finish()
             log("Kokoro preload complete", "OK")
         except Exception as e:
-            friendly = _friendly_download_error(str(e), "Kokoro")
             log(f"Kokoro preload failed: {e}", "ERR")
-            watcher.finish(error=friendly)
+            reporter.finish(error=f"The Kokoro voice could not be prepared: {e}")
         finally:
-            if not downloaded:
-                self._clear_download_cancel("kokoro_tts", cancel_event)
+            self._clear_download_cancel("kokoro_tts", cancel_event)
+            lock.release()
+
+    def _retry_download(self, target_id: str):
+        """Run a failed or canceled download again."""
+        if target_id == "kokoro_tts":
+            if self._tts_processor is None:
+                self._send_state_error("Turn text-to-speech on first.")
+                return
+            self._preload_kokoro_model()
+        elif target_id in ENGINE_REGISTRY:
+            self._switch_engine(target_id)
 
     def _disable_tts(self):
         """Tear down the TTS processor and unbind its shortcut."""

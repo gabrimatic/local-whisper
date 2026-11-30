@@ -150,6 +150,12 @@ class TTSProcessor:
             from .config import get_config
             cfg = get_config()
             provider.refresh(cfg.kokoro_tts.model)
+            # speak() returns quietly when the model cannot load (for example
+            # the voice was never downloaded); say so instead of going idle.
+            if not provider.ensure_loaded(cfg.kokoro_tts.model):
+                self._show_error("Voice not ready")
+                terminal_status_sent = True
+                return
             if self._stop_event.is_set():
                 log("TTS: stopped during model preparation", "INFO")
                 return

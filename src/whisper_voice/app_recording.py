@@ -205,6 +205,10 @@ class RecordingMixin:
         with self._state_lock:
             if not self.recorder.recording:
                 return
+            # Recording while busy means `wh listen` owns the microphone; an
+            # Esc typed in any app must not throw away its audio.
+            if self._busy:
+                return
             self.recorder.stop()
             self.recorder.start_monitoring()
         self._current_status = "Ready"
@@ -235,7 +239,19 @@ class RecordingMixin:
                     2.0,
                     lambda: self._reset_to_idle() if not self._busy and not self.recorder.recording else None,
                 ).start()
+                # Recorder.start() stopped the pre-buffer monitor; bring it
+                # back now instead of waiting for the heartbeat.
+                try:
+                    self.recorder.start_monitoring()
+                except Exception:
+                    pass
                 return
+
+        if not self.recorder.recording:
+            # Esc or Space arrived while the microphone was warming up and
+            # already ended this recording. Arming the key interceptor now
+            # would swallow the next Space or Esc.
+            return
 
         if self._key_interceptor:
             self._key_interceptor.set_recording_active(True)

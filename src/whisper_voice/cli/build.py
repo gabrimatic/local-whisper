@@ -86,6 +86,8 @@ _LOCAL_WHISPER_UI_INFO_PLIST = """\
     <true/>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Local Whisper uses Apple's on-device SpeechTranscriber when you select the Apple speech model.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Local Whisper checks grammar and transcription servers you set up on your own network.</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleIconFile</key>

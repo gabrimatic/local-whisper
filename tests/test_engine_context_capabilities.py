@@ -90,7 +90,7 @@ def _transcriber(monkeypatch, engine_id, engine, config):
     return transcriber_mod.Transcriber(engine_id=engine_id)
 
 
-def test_registry_capability_matrix_only_declares_qwen_context():
+def test_registry_capability_matrix_declares_context_engines():
     supporting = {
         engine_id
         for engine_id in ENGINE_REGISTRY
@@ -99,7 +99,7 @@ def test_registry_capability_matrix_only_declares_qwen_context():
             EngineCapability.CONTEXTUAL_PROMPTING,
         )
     }
-    assert supporting == {"qwen3_asr"}
+    assert supporting == {"qwen3_asr", "mlx"}
 
 
 def test_both_catalog_models_declare_context_support():

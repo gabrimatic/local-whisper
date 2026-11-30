@@ -7,7 +7,8 @@ from pathlib import Path
 
 import numpy as np
 
-from .utils import is_hallucination, strip_hallucination_lines
+from .app_pipeline import NO_SPEECH
+from .long_session import gap_marker
 
 
 class CommandsMixin:
@@ -135,6 +136,9 @@ class CommandsMixin:
             "busy": bool(self._busy),
             "recording": bool(self.recorder.recording),
             "engine": self.config.transcription.engine,
+            # Set while the engine cannot transcribe (model missing, load
+            # failed, server unreachable).
+            "problem": getattr(self, "_engine_problem", "") or None,
         })
 
     def _cmd_whisper(self, request: dict, send: callable, stop_event: threading.Event):
@@ -153,13 +157,14 @@ class CommandsMixin:
 
         send({"type": "started", "action": "whisper"})
 
+        own_provider = None
         try:
             # Get or create TTS provider (reuse from TTS processor if available)
             if self._tts_processor:
                 provider = self._tts_processor.get_provider()
             else:
                 from .tts import create_tts_provider
-                provider = create_tts_provider(self.config.tts.provider)
+                provider = own_provider = create_tts_provider(self.config.tts.provider)
                 provider.start()
 
             if provider is None:
@@ -168,11 +173,24 @@ class CommandsMixin:
 
             voice = request.get("voice") or self.config.kokoro_tts.voice
             provider.refresh(self.config.kokoro_tts.model)
+            if not provider.ensure_loaded(self.config.kokoro_tts.model):
+                send({
+                    "type": "error",
+                    "message": "The text-to-speech voice is not ready. Turn text-to-speech on in Settings to download it.",
+                })
+                return
             provider.speak(text, stop_event, speaker=voice)
 
             send({"type": "done", "success": True})
         except Exception as e:
             send({"type": "error", "message": str(e)})
+        finally:
+            # A provider made just for this request holds a loaded model.
+            if own_provider is not None:
+                try:
+                    own_provider.close()
+                except Exception:
+                    pass
 
     def _cmd_listen(self, request: dict, send: callable, stop_event: threading.Event):
         """Record from microphone, transcribe, and return text."""
@@ -219,7 +237,9 @@ class CommandsMixin:
                 return
 
             # Process audio
-            processed = self.audio_processor.process(audio, self.config.audio.sample_rate)
+            processed = self.audio_processor.process(
+                audio, self.config.audio.sample_rate, config=self.config
+            )
             if not processed.has_speech:
                 send({"type": "error", "message": "No speech detected"})
                 return
@@ -233,19 +253,29 @@ class CommandsMixin:
                     segments=processed.segments,
                 )
 
-            # Transcribe
+            # Transcribe under the same watchdog and filter as dictation. A
+            # failed part leaves a visible gap instead of vanishing.
             all_text = []
-            for seg in segments:
+            first_error = None
+            transcribed = 0
+            for i, seg in enumerate(segments):
                 path = self.backup.save_processed_audio(seg)
-                if not path:
+                text, err = (
+                    self._transcribe_and_validate(path, show_status=False)
+                    if path else (None, "Could not save audio")
+                )
+                if err == NO_SPEECH:
                     continue
-                text, err = self.transcriber.transcribe(path)
                 if err or not text:
+                    first_error = first_error or err or "Transcription failed"
+                    all_text.append(gap_marker(i, len(segments)))
                     continue
-                cleaned, _ = strip_hallucination_lines(text)
-                if cleaned and not is_hallucination(cleaned):
-                    all_text.append(cleaned)
+                all_text.append(text)
+                transcribed += 1
 
+            if first_error and not transcribed:
+                send({"type": "error", "message": first_error})
+                return
             raw_text = " ".join(all_text) if all_text else None
             if not raw_text:
                 send({"type": "error", "message": "No speech detected"})
@@ -313,14 +343,10 @@ class CommandsMixin:
         send({"type": "started", "action": "transcribe"})
 
         try:
-            raw_text, err = self.transcriber.transcribe(str(path))
-            if err or not raw_text:
-                send({"type": "error", "message": err or "No speech detected"})
-                return
-
-            cleaned, _ = strip_hallucination_lines(raw_text)
-            if not cleaned or is_hallucination(cleaned):
-                send({"type": "error", "message": "No speech detected"})
+            cleaned, err = self._transcribe_and_validate(str(path), show_status=False)
+            if err or not cleaned:
+                message = "No speech detected" if err in (None, NO_SPEECH) else err
+                send({"type": "error", "message": message})
                 return
 
             # `wh transcribe` points at an arbitrary audio file, so the speaker

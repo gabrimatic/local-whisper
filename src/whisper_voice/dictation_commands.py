@@ -178,22 +178,34 @@ def merge_commands(user_commands: dict[str, str] | None) -> dict[str, str]:
 
 
 def strip_speech_fillers(text: str) -> str:
-    """Remove high-confidence spoken fillers from dictation text.
+    """Remove spoken fillers that cannot be real words.
 
-    This is intentionally deterministic and conservative. It removes isolated
-    disfluencies such as "um", "uh", "ah", "er", and pause-like "oh" while
-    preserving common meaningful phrases such as "uh oh" and "oh no".
+    Tokens such as "uh", "uhm", "umm", "hmm" and "mm-hmm" are never words in
+    any supported language and go everywhere. "um", "er", "erm", "ah" and
+    "oh" ARE words elsewhere (German "er kommt um 5"), so they go only when
+    set off by pauses AND the text reads as English. Nothing next to a number
+    is touched ("5 mm"), and meaningful phrases ("uh oh", "oh no") stay.
     """
     if not text:
         return text
 
+    original = text
     text, protected = _protect_meaningful_oh_phrases(text)
-    text = _remove_contextual_oh(text)
-    text = _remove_filler_words(text, _FILLER_WORD_FRAGMENT)
-    text = _cleanup_filler_spacing(text)
+    text = _remove_filler_words(text, _ALWAYS_FILLER_FRAGMENT)
+    if _looks_english(text):
+        text = _remove_paused_fillers(text, _PAUSED_FILLER_FRAGMENT)
     for marker, value in protected:
         text = text.replace(marker, value)
-    return _collapse_whitespace(text)
+    # A removed filler that opened a sentence ("Um, turn it down") hands its
+    # capital to the word that now opens it.
+    text = re.sub(
+        rf"{_CAP_MARK}([\s,;:]*)([^\W\d_])",
+        lambda m: m.group(1) + m.group(2).upper(),
+        text,
+    ).replace(_CAP_MARK, "")
+    if text == original:
+        return _collapse_whitespace(text)
+    return _collapse_whitespace(_cleanup_filler_spacing(text))
 
 
 # ---------------------------------------------------------------------------
@@ -226,12 +238,72 @@ def _restore_protected(text: str, protected: list) -> str:
     )
 
 
-_FILLER_WORD_FRAGMENT = (
-    r"(?:u+h+|u+h+m+|u+m+|a+h+|e+r+|e+r+m+|h+m+|m+h*m+|m+m+)"
+# Never a word in any supported language: uh, uhh, uhm, umm, hmm, mm-hmm,
+# mhm, mmm, and elongated ahh, aah, ohh, errr. Bare "mm" is excluded (unit).
+_ALWAYS_FILLER_FRAGMENT = (
+    r"(?:u+h+m*|u+m{2,}|h+m{2,}|m+-?h+m+|m{3,}|a+h{2,}|a{2,}h+|o+h{2,}|e+r{3,})"
 )
+# Real words in other languages (German "er", "um"; Dutch "er"), so these
+# are removed only between pauses in English text.
+_PAUSED_FILLER_FRAGMENT = r"(?:um|erm|er|ah|oh)"
+# Left where a capitalized filler was removed, so the next word can take over
+# its capital. Never survives strip_speech_fillers.
+_CAP_MARK = "\x00"
+
+
+def _cap_mark(token: str) -> str:
+    return _CAP_MARK if token[:1].isupper() else ""
+
+
 _WORD_LEFT = r"(?<![\w'-])"
 _WORD_RIGHT = r"(?![\w'-])"
-_OH_RE = re.compile(r"(?i)(?<![\w'-])oh+(?![\w'-])")
+
+# Cheap language check for the paused fillers above: common English function
+# words versus the most frequent words of the other Latin-script languages
+# the engines transcribe.
+_ENGLISH_HINTS = frozenset({
+    "the", "and", "you", "that", "this", "with", "have", "what", "would",
+    "could", "should", "is", "are", "were", "of", "to", "for", "not", "but",
+    "my", "your", "it", "i", "be", "just", "if", "can", "there", "think",
+    "know", "we", "they", "he", "she", "it's", "i'm", "don't", "going",
+    "because", "about", "really", "yeah", "okay",
+})
+_OTHER_LANGUAGE_HINTS = frozenset({
+    # German
+    "und", "der", "die", "das", "ich", "nicht", "ist", "ein", "eine", "mit",
+    "auf", "den", "dem", "sie", "wir", "es", "zu", "du", "auch", "noch",
+    # Dutch
+    "een", "het", "de", "en", "van", "niet", "dat", "zijn", "ik", "je",
+    # French, Spanish, Italian, Portuguese
+    "le", "la", "les", "et", "est", "un", "une", "pas", "el", "los", "que",
+    "y", "es", "il", "di", "che", "non", "per", "da", "do", "não", "por",
+    # Nordic
+    "og", "ikke", "jeg", "det", "att", "och", "inte", "jag",
+    # Polish, Czech
+    "jest", "nie", "się", "na", "ze",
+})
+
+
+def _looks_english(text: str) -> bool:
+    letters = [c for c in text if c.isalpha()]
+    if not letters:
+        return False
+    non_ascii = sum(1 for c in letters if ord(c) > 127)
+    if non_ascii / len(letters) > 0.02:
+        return False
+    words = re.findall(r"[a-z']+", text.lower())
+    english = sum(1 for w in words if w in _ENGLISH_HINTS)
+    other = sum(1 for w in words if w in _OTHER_LANGUAGE_HINTS)
+    return english > 0 and english > other
+
+
+def _touches_number(text: str, start: int, end: int) -> bool:
+    """True when the token sits next to a digit ("5 mm", "uh 5 minutes")."""
+    before = text[:start].rstrip(" \t,")
+    after = text[end:].lstrip(" \t,")
+    return bool(before and before[-1].isdigit()) or bool(after and after[0].isdigit())
+
+
 _KEEP_OH_NEXT_WORDS = {
     "dear",
     "god",
@@ -261,34 +333,75 @@ def _protect_meaningful_oh_phrases(text: str) -> tuple[str, list[tuple[str, str]
     return _MEANINGFUL_OH_PHRASE_RE.sub(replace, text), protected
 
 
-def _remove_contextual_oh(text: str) -> str:
-    def replace(match: re.Match) -> str:
-        tail = text[match.end():]
-        next_word = re.match(r"\s*,?\s*([A-Za-z']+)", tail)
-        if next_word and next_word.group(1).lower() in _KEEP_OH_NEXT_WORDS:
-            return match.group(0)
-        return ""
-
-    return _OH_RE.sub(replace, text)
-
-
 def _remove_filler_words(text: str, word_fragment: str) -> str:
-    word = _WORD_LEFT + word_fragment + _WORD_RIGHT
-    # Remove comma-wrapped fillers as a clause: "I think, um, we go" -> "I think we go".
-    text = re.sub(rf"(?i)(?<=\w)\s*,\s*{word}\s*,\s*(?=\w)", " ", text)
+    word = rf"(?P<tok>{_WORD_LEFT}{word_fragment}{_WORD_RIGHT})"
+
+    def drop(replacement: str):
+        def _sub(m: re.Match) -> str:
+            if _touches_number(m.string, m.start("tok"), m.end("tok")):
+                return m.group(0)
+            return replacement + _cap_mark(m.group("tok"))
+        return _sub
+
+    # Remove comma-wrapped fillers as a clause: "I think, uh, we go" -> "I think we go".
+    text = re.sub(rf"(?i)(?<=\w)\s*,\s*{word}\s*,\s*(?=\w)", drop(" "), text)
     # Remove leading fillers and their pause punctuation.
-    text = re.sub(rf"(?i)^\s*{word}\s*[,;:.!?-]*\s*", "", text)
+    text = re.sub(rf"(?i)^\s*{word}\s*[,;:.!?-]*\s*", drop(""), text)
     # Remove remaining standalone fillers, plus lightweight trailing pause punctuation.
-    text = re.sub(rf"(?i){word}\s*[,;:]*", "", text)
+    text = re.sub(rf"(?i){word}\s*[,;:]*", drop(""), text)
+    return text
+
+
+def _remove_paused_fillers(text: str, word_fragment: str) -> str:
+    """Remove ambiguous fillers only where a pause sets them off on both sides.
+
+    Left edge: start of text or , ; : . ! ?  Right edge: one of those or end
+    of text. "I think, um, we go" and "Um, okay" lose the filler; "um 5 Uhr"
+    or "Ich glaube er kommt" never match.
+    """
+    pattern = re.compile(
+        rf"(?i)(?P<left>^|[,;:.!?\n])[ \t]*(?P<tok>{_WORD_LEFT}{word_fragment}{_WORD_RIGHT})"
+        rf"[ \t]*(?P<right>[,;:.!?]|$)"
+    )
+
+    def _sub(m: re.Match) -> str:
+        if _touches_number(m.string, m.start("tok"), m.end("tok")):
+            return m.group(0)
+        left, right = m.group("left"), m.group("right")
+        mark = _cap_mark(m.group("tok"))
+        if left == "":
+            return mark
+        if left in (".", "!", "?", "\n"):
+            # Sentence edge on the left: drop the filler and its pause.
+            return left if not right else left + " " + mark
+        if left == ",":
+            if right in (".", "!", "?", ";", ":"):
+                return right
+            return " " if right == "," else ""
+        # left is ; or :
+        if right in (".", "!", "?"):
+            return right
+        return left + " "
+
+    # Adjacent fillers share a pause ("Um, er, so"), so repeat until stable.
+    for _ in range(4):
+        new_text = pattern.sub(_sub, text)
+        if new_text == text:
+            break
+        text = new_text
     return text
 
 
 def _cleanup_filler_spacing(text: str) -> str:
-    # Deleting a filler can leave orphaned comma/colon separators.
+    # Deleting a filler can leave orphaned comma/colon separators. The
+    # lookaheads keep ".env" or "v .5" style tokens untouched.
     text = re.sub(r"^\s*[,;:]\s*", "", text)
-    text = re.sub(r"\s+([.!?])", r"\1", text)
-    text = re.sub(r"\s*,\s*([.!?])", r"\1", text)
+    text = re.sub(r"\s+([.!?])(?=\s|$)", r"\1", text)
+    text = re.sub(r"\s*,\s*([.!?])(?=\s|$)", r"\1", text)
     text = re.sub(r"([,;:])\s*([,;:])", r"\2", text)
+    # A filler that was a sentence of its own ("We go. Umm. Then done.")
+    # leaves two full stops behind. A real ellipsis has three and is kept.
+    text = re.sub(r"(?<![.])([.!?])[ \t]*\.(?![.])", r"\1", text)
     return text
 
 

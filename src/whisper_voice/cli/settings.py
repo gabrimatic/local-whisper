@@ -56,20 +56,52 @@ def _ensure_engine_ready_for_cli(engine_id: str, model_id: str | None = None) ->
         from whisper_voice.engines.whisperkit_runtime import require_whisperkit_cli
 
         require_whisperkit_cli()
+
+    if engine_id == "remote":
+        from whisper_voice.engines.remote import RemoteEngine
+
+        engine = RemoteEngine()
+        try:
+            result = engine.probe()
+        finally:
+            engine.close()
+        if not result.ok:
+            raise RuntimeError(f"{result.message} Set it up with: wh remote")
         return
 
-    from whisper_voice.engines.status import engine_model_status, ensure_engine_model_cached
+    from whisper_voice.engines.status import engine_model_spec
 
-    status = engine_model_status(engine_id, hf_repo=model_id)
-    if status.get("cache_dir") is None:
+    from .models import download_with_progress
+
+    try:
+        spec = engine_model_spec(engine_id, model_id)
+    except ValueError as exc:
+        raise RuntimeError(str(exc)) from None
+    if spec is None or spec.load_path is not None:
         return
-    if status.get("downloaded", False):
-        return
-    repo = status.get("hf_repo") or engine_id
-    download_status = status.get("download_status") or "missing"
-    verb = "Resuming" if download_status == "partial" else "Downloading"
-    print(f"{C_DIM}{verb} model:{C_RESET} {repo}")
-    ensure_engine_model_cached(engine_id, hf_repo=model_id)
+    if spec.ref.is_folder:
+        raise RuntimeError(f"No usable model in the folder {spec.storage_path}.")
+    print(f"{C_DIM}Downloading {spec.label}{C_RESET}")
+    ok, error = download_with_progress(spec)
+    if not ok:
+        raise RuntimeError(error)
+
+
+def _read_mlx_model() -> str:
+    try:
+        import tomllib
+
+        with _get_config_path().open("rb") as config_file:
+            data = tomllib.load(config_file)
+        return str(data.get("mlx", {}).get("model", "fluid-speech-pro"))
+    except Exception:
+        return "fluid-speech-pro"
+
+
+def _write_mlx_model(model: str) -> bool:
+    from whisper_voice.config import update_config_field
+
+    return update_config_field("mlx", "model", model)
 
 
 def cmd_backend(args: list):
@@ -140,47 +172,75 @@ def cmd_engine(args: list):
         sys.exit(1)
 
     requested_qwen_model = None
+    requested_mlx_model = None
     if len(args) > 1:
-        if len(args) != 2 or new_engine != "qwen3_asr":
+        if len(args) != 2 or new_engine not in ("qwen3_asr", "mlx"):
             print(
-                f"{C_RED}Usage: wh engine qwen3_asr [1.7b|0.6b]{C_RESET}",
+                f"{C_RED}Usage: wh engine qwen3_asr [1.7b|0.6b]  or  wh engine mlx [model]{C_RESET}",
                 file=sys.stderr,
             )
             sys.exit(1)
-        from whisper_voice.engines.qwen3_models import resolve_qwen3_asr_model
+        if new_engine == "qwen3_asr":
+            from whisper_voice.engines.qwen3_models import resolve_qwen3_asr_model
 
-        try:
-            requested_qwen_model = resolve_qwen3_asr_model(args[1])
-        except ValueError as exc:
-            print(f"{C_RED}{exc}{C_RESET}", file=sys.stderr)
-            sys.exit(1)
+            try:
+                requested_qwen_model = resolve_qwen3_asr_model(args[1])
+            except ValueError as exc:
+                print(f"{C_RED}{exc}{C_RESET}", file=sys.stderr)
+                sys.exit(1)
+        else:
+            from whisper_voice.engines.mlx_catalog import find_mlx_model, mlx_model_ids
+            from whisper_voice.engines.model_store import parse_model_ref
+
+            catalog = find_mlx_model(args[1])
+            if catalog is not None:
+                requested_mlx_model = catalog.id
+            else:
+                try:
+                    parse_model_ref(args[1])
+                except ValueError as exc:
+                    print(f"{C_RED}{exc}{C_RESET}", file=sys.stderr)
+                    print(f"{C_DIM}Library models: {', '.join(mlx_model_ids())}{C_RESET}", file=sys.stderr)
+                    sys.exit(1)
+                requested_mlx_model = args[1].strip()
 
     previous_engine = _read_config_engine()
     previous_qwen_model = _read_qwen_model()
+    previous_mlx_model = _read_mlx_model()
 
     try:
-        if requested_qwen_model is None:
-            _ensure_engine_ready_for_cli(new_engine)
-        else:
-            _ensure_engine_ready_for_cli(new_engine, requested_qwen_model)
+        _ensure_engine_ready_for_cli(new_engine, requested_qwen_model or requested_mlx_model)
     except Exception as exc:
-        print(f"{C_RED}Could not prepare engine model:{C_RESET} {exc}", file=sys.stderr)
+        label = "Could not use the remote server:" if new_engine == "remote" else "Could not prepare engine model:"
+        print(f"{C_RED}{label}{C_RESET} {exc}", file=sys.stderr)
         sys.exit(1)
 
     qwen_model_changed = bool(
         requested_qwen_model and requested_qwen_model != previous_qwen_model
     )
+    mlx_model_changed = bool(
+        requested_mlx_model and requested_mlx_model != previous_mlx_model
+    )
     if qwen_model_changed and not _write_qwen_model(requested_qwen_model):
         sys.exit(1)
+    if mlx_model_changed and not _write_mlx_model(requested_mlx_model):
+        sys.exit(1)
 
-    if not _write_config_engine(new_engine):
+    def _restore_models() -> None:
         if qwen_model_changed:
             _write_qwen_model(previous_qwen_model)
+        if mlx_model_changed:
+            _write_mlx_model(previous_mlx_model)
+
+    if not _write_config_engine(new_engine):
+        _restore_models()
         sys.exit(1)
 
     print(f"{C_GREEN}Engine set to:{C_RESET} {new_engine}")
     if requested_qwen_model:
         print(f"{C_GREEN}Qwen3-ASR model:{C_RESET} {requested_qwen_model}")
+    if requested_mlx_model:
+        print(f"{C_GREEN}Model:{C_RESET} {requested_mlx_model}")
 
     running, _ = _is_running()
     if running:

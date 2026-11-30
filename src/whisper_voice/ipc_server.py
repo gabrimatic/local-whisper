@@ -192,6 +192,17 @@ class IPCServer:
             with self._client_lock:
                 self._client = None
 
+    def _run_handler(self, msg):
+        """Run the message handler, logging what an executor future would hide."""
+        handler = self._message_handler
+        if handler is None:
+            return
+        try:
+            handler(msg)
+        except Exception as e:
+            msg_type = msg.get("type") if isinstance(msg, dict) else type(msg).__name__
+            log(f"IPC handler error ({msg_type}): {type(e).__name__}: {e}", "ERR")
+
     _MAX_BUF_SIZE = 1_048_576  # 1MB
 
     def _read_loop(self, client: socket.socket):
@@ -220,7 +231,7 @@ class IPCServer:
                     continue
                 if self._message_handler is not None:
                     try:
-                        self._dispatch_pool.submit(self._message_handler, msg)
+                        self._dispatch_pool.submit(self._run_handler, msg)
                     except RuntimeError:
                         pass  # pool shut down, drop message silently
                     except Exception as e:

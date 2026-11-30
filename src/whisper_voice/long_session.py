@@ -128,11 +128,32 @@ def discard_pending_session() -> None:
         pass
 
 
+def gap_marker(index: int, total: int, last_index: int | None = None) -> str:
+    """Visible placeholder for part(s) of a recording that failed to transcribe."""
+    of_total = f" of {total}" if total > 0 else ""
+    if last_index is None or last_index <= index:
+        return f"[Part {index + 1}{of_total} missing: transcription failed]"
+    return f"[Parts {index + 1} to {last_index + 1}{of_total} missing: transcription failed]"
+
+
 def format_interrupted_session(chunks: Iterable[SessionChunk], total: int) -> tuple[str, str]:
-    """Return (raw, final) for an interrupted session. Marker on final only."""
+    """Return (raw, final) for an interrupted session. Markers on final only.
+
+    A chunk index missing before the last recovered one failed during the
+    session; it gets a gap marker so the recovered text never reads as
+    continuous. Chunks after the crash are covered by the header note.
+    """
     completed = sorted(chunks, key=lambda c: c.index)
     raw = " ".join(c.raw for c in completed if c.raw).strip()
-    final = " ".join(c.text for c in completed if c.text).strip()
+    final_parts: list[str] = []
+    expected = 0
+    for chunk in completed:
+        if chunk.index > expected:
+            final_parts.append(gap_marker(expected, total, chunk.index - 1))
+        if chunk.text:
+            final_parts.append(chunk.text)
+        expected = max(expected, chunk.index + 1)
+    final = " ".join(final_parts).strip()
     note = (
         f"[Interrupted: recovered {len(completed)} of {total} chunks]"
         if total > 0

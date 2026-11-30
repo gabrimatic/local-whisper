@@ -135,7 +135,7 @@ echo -e "  ${DIM}1. Installs the local app dependencies.${NC}"
 echo -e "  ${DIM}2. Downloads and warms the default speech model once.${NC}"
 echo -e "  ${DIM}3. Adds the menu bar service and asks for macOS permissions.${NC}"
 echo ""
-echo -e "  ${DIM}After setup, speech processing stays on-device or localhost.${NC}"
+echo -e "  ${DIM}Speech is processed on this Mac. Nothing is uploaded unless you set up a remote server yourself.${NC}"
 
 # ============================================================================
 # System requirements
@@ -232,14 +232,40 @@ fi
 
 source "$VENV_DIR/bin/activate" || fail "Failed to activate virtual environment"
 
-pip install --upgrade pip -q || fail "Failed to upgrade pip"
+# Install the exact dependency versions this release was tested with
+# (uv.lock), not whatever is newest today. A model runtime that changed
+# under the app is the hardest kind of breakage to diagnose.
+if ! command -v uv &> /dev/null; then
+    log_info "Installing uv (reads the dependency lock)..."
+    brew install uv -q || log_warn "uv install failed. Falling back to pip without the lock."
+fi
+
 # Apple Intelligence Foundation Models SDK support is public on macOS 26+.
 # Earlier systems skip the optional extra and fall back to Ollama or LM Studio.
+EXTRA_ARGS=()
+PIP_TARGET="$SCRIPT_DIR"
 if [[ "$MACOS_MAJOR" -ge 26 ]]; then
-    pip install -e "$SCRIPT_DIR[apple-intelligence]" -q || fail "Failed to install package"
+    EXTRA_ARGS=(--extra apple-intelligence)
+    PIP_TARGET="$SCRIPT_DIR[apple-intelligence]"
+fi
+
+INSTALLED_WITH_LOCK=false
+if command -v uv &> /dev/null && [[ -f "$SCRIPT_DIR/uv.lock" ]]; then
+    if (cd "$SCRIPT_DIR" && UV_PROJECT_ENVIRONMENT="$VENV_DIR" uv sync --locked --no-dev "${EXTRA_ARGS[@]}" --python "$VENV_DIR/bin/python3" -q); then
+        INSTALLED_WITH_LOCK=true
+    else
+        log_warn "Locked install failed. Falling back to pip without the lock."
+    fi
+fi
+if [[ "$INSTALLED_WITH_LOCK" != true ]]; then
+    "$VENV_DIR/bin/python3" -m ensurepip -q 2>/dev/null || true
+    "$VENV_DIR/bin/python3" -m pip install --upgrade pip -q || fail "Failed to upgrade pip"
+    "$VENV_DIR/bin/python3" -m pip install -e "$PIP_TARGET" -q || fail "Failed to install package"
+fi
+[[ -x "$VENV_DIR/bin/wh" ]] || fail "Install finished, but the wh command is missing"
+if [[ "$MACOS_MAJOR" -ge 26 ]]; then
     log_ok "Package installed (with Apple Intelligence)"
 else
-    pip install -e "$SCRIPT_DIR" -q || fail "Failed to install package"
     log_ok "Package installed"
 fi
 
@@ -301,171 +327,55 @@ else:
         print('current')
 " 2>/dev/null && log_ok "Config at ~/.whisper/config.toml" || log_warn "Could not write config"
 
-MODEL_DIR="$HOME/.whisper/models"
-mkdir -p "$MODEL_DIR"
+mkdir -p "$HOME/.whisper/models"
 
 # ============================================================================
 # Models
 # ============================================================================
 
-log_step "Getting the local speech model ready..."
+log_step "Getting the speech model ready..."
 
-# Transcription engine: only prepare the currently-selected one. Users who
-# switch engines later pay the download + warm-up on that switch's first call
-# (engines lazy-load). Warm-up compiles the MLX graph (kernels cached to disk);
-# it does not keep the model in RAM.
-ACTIVE_ENGINE=$("$VENV_DIR/bin/python3" -c "
-from whisper_voice.config import load_config
-print(load_config().transcription.engine)
-" 2>/dev/null || echo "parakeet_v3")
+# ffmpeg is a hard requirement for Parakeet-TDT (the default engine): its
+# audio loader shells out to `ffmpeg` for every transcribe call. Install
+# before anything is loaded so a fresh machine can transcribe immediately.
+if ! command -v ffmpeg &>/dev/null; then
+    brew install ffmpeg -q 2>/dev/null || log_warn "ffmpeg install failed (transcription will not work)"
+fi
 
-case "$ACTIVE_ENGINE" in
-    parakeet_v3)
-        if run_with_timeout "$MODEL_PREP_TIMEOUT_SECONDS" env HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 "$VENV_DIR/bin/python3" -c "
-from parakeet_mlx import from_pretrained
-from_pretrained('mlx-community/parakeet-tdt-0.6b-v3')
-" 2>/dev/null; then
-            log_ok "Parakeet-TDT v3 model"
-        elif [[ "$?" -eq 124 ]]; then
-            log_warn "Parakeet model check timed out (will retry on first use)"
-        else
-            log_warn "Parakeet download failed (will retry on first use)"
-        fi
+# One code path for every engine and model: the same downloader the app
+# uses, with progress, no time limit, and a download that continues where it
+# stopped if this is interrupted. Only the selected engine's model is
+# fetched; others download from Settings when you switch to them.
+if HF_HUB_DISABLE_TELEMETRY=1 "$VENV_DIR/bin/wh" _prepare_models; then
+    log_ok "Model ready"
+else
+    log_warn "The model is not ready yet. It downloads when the service starts, or run: wh doctor --fix"
+fi
 
-        PARAKEET_WARM_SENTINEL="$MODEL_DIR/.parakeet_v3_warmed"
-        if [[ -f "$PARAKEET_WARM_SENTINEL" ]]; then
-            log_ok "Parakeet already warmed up"
-        else
-            log_info "Warming up Parakeet (compiling MLX graph, ~30s, one-time)..."
-            if run_with_timeout "$MODEL_PREP_TIMEOUT_SECONDS" env HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 "$VENV_DIR/bin/python3" -c "
-import numpy as np, tempfile, wave, os
-from parakeet_mlx import from_pretrained
-model = from_pretrained('mlx-community/parakeet-tdt-0.6b-v3')
-sr = int(model.preprocessor_config.sample_rate)
-silence = np.zeros(int(sr * 0.5), dtype=np.int16)
-with tempfile.NamedTemporaryFile(suffix='.wav', delete=False) as f:
-    path = f.name
-try:
-    with wave.open(path, 'wb') as w:
-        w.setnchannels(1); w.setsampwidth(2); w.setframerate(sr); w.writeframes(silence.tobytes())
-    model.transcribe(path)
-finally:
-    try: os.unlink(path)
-    except OSError: pass
-" 2>/dev/null; then
-                touch "$PARAKEET_WARM_SENTINEL"
-                log_ok "Parakeet warmed up"
-            elif [[ "$?" -eq 124 ]]; then
-                log_warn "Parakeet warm-up timed out (first transcription may be slower)"
-            else
-                log_warn "Parakeet warm-up failed (first transcription may be slower)"
-            fi
-        fi
-        ;;
-
-    qwen3_asr)
-        QWEN_MODEL=$("$VENV_DIR/bin/python3" -c "
-from whisper_voice.config import load_config
-print(load_config().qwen3_asr.model)
-" 2>/dev/null || echo "mlx-community/Qwen3-ASR-1.7B-bf16")
-
-        if run_with_timeout "$MODEL_PREP_TIMEOUT_SECONDS" env HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 QWEN_MODEL="$QWEN_MODEL" "$VENV_DIR/bin/python3" -c "
-import os
-from qwen3_asr_mlx import Qwen3ASR
-Qwen3ASR.from_pretrained(os.environ['QWEN_MODEL'])
-" 2>/dev/null; then
-            log_ok "Qwen3-ASR model ($QWEN_MODEL)"
-        elif [[ "$?" -eq 124 ]]; then
-            log_warn "Qwen3-ASR model check timed out (will retry on first use)"
-        else
-            log_warn "Qwen3-ASR download failed (will retry on first use)"
-        fi
-
-        QWEN_WARM_SENTINEL_NAME=$(QWEN_MODEL="$QWEN_MODEL" "$VENV_DIR/bin/python3" -c "
-import os
-from whisper_voice.engines.qwen3_models import qwen3_warm_sentinel_name
-print(qwen3_warm_sentinel_name(os.environ['QWEN_MODEL']))
-")
-        QWEN_WARM_SENTINEL="$MODEL_DIR/$QWEN_WARM_SENTINEL_NAME"
-        QWEN_LEGACY_WARMED=false
-        if [[ "$QWEN_MODEL" == "mlx-community/Qwen3-ASR-1.7B-bf16" && -f "$MODEL_DIR/.qwen3_warmed" ]]; then
-            QWEN_LEGACY_WARMED=true
-        fi
-        if [[ -f "$QWEN_WARM_SENTINEL" || "$QWEN_LEGACY_WARMED" == true ]]; then
-            log_ok "Qwen3-ASR already warmed up"
-        else
-            log_info "Warming up Qwen3-ASR (compiling MLX graph, 60-120s, one-time)..."
-            if run_with_timeout "$MODEL_PREP_TIMEOUT_SECONDS" env HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 QWEN_MODEL="$QWEN_MODEL" "$VENV_DIR/bin/python3" -c "
-import os
-from qwen3_asr_mlx import Qwen3ASR
-model = Qwen3ASR.from_pretrained(os.environ['QWEN_MODEL'])
-model.warm_up()
-" 2>/dev/null; then
-                touch "$QWEN_WARM_SENTINEL"
-                log_ok "Qwen3-ASR warmed up"
-            elif [[ "$?" -eq 124 ]]; then
-                log_warn "Qwen3-ASR warm-up timed out (first transcription may be slower)"
-            else
-                log_warn "Warm-up failed (first transcription may be slower)"
-            fi
-        fi
-        ;;
-
-    whisperkit)
-        log_info "WhisperKit engine selected. Install 'whisperkit-cli' with Homebrew; models download on first run."
-        ;;
-
-    *)
-        log_warn "Unknown engine '$ACTIVE_ENGINE'. Model download skipped."
-        ;;
-esac
-
-# Text-to-Speech (Kokoro): only prepare when TTS is enabled. Off by
-# default to keep fresh installs lean (~170 MB model + spaCy dict). Run
-# `./setup.sh` again after enabling TTS in Settings to download the assets.
+# Text-to-speech needs espeak-ng (tiny) and, when it is on, a spaCy model.
+# The Kokoro voice itself is downloaded by the step above when TTS is on.
 TTS_ENABLED=$("$VENV_DIR/bin/python3" -c "
 from whisper_voice.config import load_config
 print('true' if load_config().tts.enabled else 'false')
 " 2>/dev/null || echo "false")
 
-# ffmpeg is a hard requirement for Parakeet-TDT (the default engine): its
-# audio loader shells out to `ffmpeg` for every transcribe call. Install
-# unconditionally so a fresh machine can transcribe immediately.
-if ! command -v ffmpeg &>/dev/null; then
-    brew install ffmpeg -q 2>/dev/null || log_warn "ffmpeg install failed (transcription will not work)"
-fi
-
-# espeak-ng is tiny and useful beyond TTS; install regardless so enabling TTS
-# later does not require another Homebrew run.
 if ! brew list espeak-ng &>/dev/null 2>&1; then
-    brew install espeak-ng -q 2>/dev/null || log_warn "espeak-ng install failed (TTS may not work)"
+    brew install espeak-ng -q 2>/dev/null || log_warn "espeak-ng install failed (text-to-speech may not work)"
 fi
 
 if [ "$TTS_ENABLED" = "true" ]; then
-    # Skip the spaCy download when the model is already available; on re-runs it
-    # otherwise re-downloads unconditionally even though pip already has it.
+    # Skip the spaCy download when the model is already available.
     if ! "$VENV_DIR/bin/python3" -c "import en_core_web_sm" 2>/dev/null; then
         if run_with_timeout "$MODEL_PREP_TIMEOUT_SECONDS" "$VENV_DIR/bin/python3" -m spacy download en_core_web_sm -q 2>/dev/null; then
             true
         elif [[ "$?" -eq 124 ]]; then
-            log_warn "spacy model download timed out (TTS may not work)"
+            log_warn "spacy model download timed out (text-to-speech may not work)"
         else
-            log_warn "spacy model download failed (TTS may not work)"
+            log_warn "spacy model download failed (text-to-speech may not work)"
         fi
     fi
-
-    if run_with_timeout "$MODEL_PREP_TIMEOUT_SECONDS" env HF_HUB_CACHE="$MODEL_DIR" HF_HUB_DISABLE_TELEMETRY=1 "$VENV_DIR/bin/python3" -c "
-from kokoro_mlx import KokoroTTS
-KokoroTTS.from_pretrained('mlx-community/Kokoro-82M-bf16')
-" 2>/dev/null; then
-        log_ok "Kokoro TTS model"
-    elif [[ "$?" -eq 124 ]]; then
-        log_warn "Kokoro model check timed out (will retry on first use)"
-    else
-        log_warn "Kokoro download failed (will retry on first use)"
-    fi
 else
-    log_info "Text-to-speech is off. Turn it on in Settings -> Voice to download Kokoro (~170 MB)."
+    log_info "Text-to-speech is off. Turn it on in Settings -> Voice to download the Kokoro voice (~360 MB)."
 fi
 
 # ============================================================================
@@ -524,6 +434,8 @@ if [[ -d "$SWIFT_UI_DIR" ]]; then
     <true/>
     <key>NSSpeechRecognitionUsageDescription</key>
     <string>Local Whisper uses Apple's on-device SpeechTranscriber when you select the Apple speech model.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Local Whisper checks grammar and transcription servers you set up on your own network.</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleIconFile</key>

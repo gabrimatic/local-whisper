@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "local-whisper"
 version = "1.11.3"
-description = "Local macOS dictation with local transcription and grammar cleanup"
+description = "macOS dictation that transcribes on your Mac, with optional remote models and grammar cleanup"
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0"
 requires-python = ">=3.11,<3.13"
@@ -33,8 +33,10 @@ dependencies = [
     "pyobjc-framework-ApplicationServices>=12.2",
     "pyobjc-framework-Cocoa>=12.2",
     "pyobjc-framework-Quartz>=12.2",
-    "parakeet-mlx>=0.5.2",
+    "parakeet-mlx>=0.8.0",
     "qwen3-asr-mlx==0.3.0",
+    # Runtime for the Model library engine only; imported when it is selected.
+    "mlx-audio>=0.6.8",
     "kokoro-mlx>=0.1.2",
     "soundfile>=0.14.0",
     "misaki[en]>=0.9.4",

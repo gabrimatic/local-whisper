@@ -2,7 +2,6 @@
 # Copyright (c) 2025-2026 Soroush Yousefpour
 """Update command behavior."""
 
-import subprocess
 from types import SimpleNamespace
 
 from whisper_voice.cli import doctor
@@ -99,20 +98,42 @@ def test_update_fails_before_restart_when_active_model_cannot_prepare(monkeypatc
     assert ["/opt/homebrew/bin/brew", "services", "restart", doctor.FORMULA_NAME] not in calls
 
 
-def test_active_model_prepare_has_timeout(monkeypatch, tmp_path):
-    def fake_run(cmd, **kwargs):
-        assert kwargs.get("timeout") == doctor.MODEL_PREP_TIMEOUT_SECONDS
-        raise subprocess.TimeoutExpired(cmd, kwargs["timeout"])
+def test_active_model_prepare_has_no_fixed_time_limit(monkeypatch, tmp_path):
+    """A multi-gigabyte model must never be cut off by a clock: the download
+    runs in-process with progress and cancel only, and a failure still fails
+    a required prepare."""
+    from whisper_voice.engines import status as status_mod
+    from whisper_voice.engines.model_store import DownloadError
 
-    monkeypatch.setattr(doctor, "_get_venv_python", lambda: "/tmp/python")
-    monkeypatch.setattr(doctor, "MODEL_DIR", tmp_path)
-    monkeypatch.setattr(doctor.subprocess, "run", fake_run)
+    download_calls = []
+
+    def fake_ensure(spec, **kwargs):
+        download_calls.append(kwargs)
+        raise DownloadError("network down", "network")
+
+    def no_subprocess(*args, **kwargs):
+        raise AssertionError("model preparation must not run a timed subprocess")
+
+    spec = SimpleNamespace(
+        label="Parakeet-TDT v3",
+        load_path=None,
+        ref=SimpleNamespace(is_folder=False),
+        storage_path=tmp_path,
+    )
+    monkeypatch.setattr(status_mod, "engine_model_spec", lambda engine_id: spec)
+    monkeypatch.setattr(status_mod, "ensure_model_spec_cached", fake_ensure)
+    monkeypatch.setattr(doctor.subprocess, "run", no_subprocess)
     monkeypatch.setattr(
         "whisper_voice.config.load_config",
         lambda: SimpleNamespace(
             transcription=SimpleNamespace(engine="parakeet_v3"),
             tts=SimpleNamespace(enabled=False),
+            kokoro_tts=SimpleNamespace(model="mlx-community/Kokoro-82M-bf16"),
         ),
     )
 
     assert not doctor._update_models(required=True)
+    assert len(download_calls) == 1
+    assert "timeout" not in download_calls[0]
+    assert set(download_calls[0]) <= {"cancel_event", "on_progress"}
+    assert not hasattr(doctor, "MODEL_PREP_TIMEOUT_SECONDS")

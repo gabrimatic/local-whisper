@@ -35,6 +35,8 @@ class Grammar:
 
     def __init__(self):
         config = get_config()
+        # Which backend this instance wraps, independent of later config edits.
+        self.backend_id = config.grammar.backend
         try:
             self._backend: GrammarBackend = create_backend(config.grammar.backend)
             log(f"Grammar backend: {self._backend.name}", "INFO")

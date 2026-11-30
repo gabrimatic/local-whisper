@@ -131,15 +131,18 @@ class TestWhitespaceHygiene:
 class TestSpeechFillerFilter:
     def test_removes_leading_fillers(self):
         _, _, strip_fillers = _import_module()
-        assert strip_fillers("Um, this should be clean.") == "this should be clean."
+        # The word that now opens the sentence takes over the capital.
+        assert strip_fillers("Um, this should be clean.") == "This should be clean."
 
     def test_removes_mid_sentence_fillers(self):
         _, _, strip_fillers = _import_module()
         assert strip_fillers("I think, uh, we should ship this.") == "I think we should ship this."
 
     def test_removes_ah_and_contextual_oh(self):
+        # "ah" and "oh" are words in other languages, so they go only when
+        # pauses set them off.
         _, _, strip_fillers = _import_module()
-        assert strip_fillers("Oh I think ah we should try again.") == "I think we should try again."
+        assert strip_fillers("Oh, I think, ah, we should try again.") == "I think we should try again."
 
     def test_preserves_meaningful_oh_phrases(self):
         _, _, strip_fillers = _import_module()
@@ -151,7 +154,7 @@ class TestSpeechFillerFilter:
 
     def test_filler_filter_runs_before_punctuation_commands(self):
         apply, _, _ = _import_module()
-        assert apply("Um, hello period uh we are done", {"period": "."}) == "hello. we are done"
+        assert apply("Um, hello period uh we are done", {"period": "."}) == "Hello. we are done"
 
 
 class TestProtectedSubstitution:
