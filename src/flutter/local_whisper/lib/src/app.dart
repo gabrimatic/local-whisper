@@ -1,38 +1,49 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
-// The move to package:material_ui is a separate change.
-// ignore: deprecated_member_use
-import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
 
 import 'history_store.dart';
 import 'model_store.dart';
 import 'models.dart';
 import 'native_speech_service.dart';
+import 'remote_engine.dart';
 import 'setup_service.dart';
 import 'text_polisher.dart';
+
+part 'app_onboarding.dart';
+part 'app_pages.dart';
+part 'app_remote.dart';
 
 const _qaSeedEnabled = bool.fromEnvironment('LOCAL_WHISPER_QA_SEED');
 
 bool get _androidQaRuntimeEnabled =>
     !kReleaseMode && Platform.isAndroid && _qaSeedEnabled;
 
-String get _deviceLabel => Platform.isAndroid ? 'Android device' : 'iPhone';
+String get _deviceLabel => Platform.isAndroid ? 'phone' : 'iPhone';
+
+ModelPlatform get _currentPlatform =>
+    Platform.isAndroid ? ModelPlatform.android : ModelPlatform.ios;
+
+int _currentIosMajor() {
+  if (!Platform.isIOS) return 99;
+  final match = RegExp(
+    r'(?:Version |OS )(\d+)',
+  ).firstMatch(Platform.operatingSystemVersion);
+  return int.tryParse(match?.group(1) ?? '') ?? 16;
+}
 
 /// Applies a change against whatever the current settings are, rather than
-/// a snapshot captured when the callback was built. Every settings control
-/// receives this instead of a full `AppSettings`, so two controls changed in
-/// quick succession each apply their own delta on top of the latest state
-/// instead of one silently overwriting the other's already-saved change.
+/// a snapshot captured when the callback was built, so two controls changed
+/// in quick succession each apply their own change.
 typedef AppSettingsMutator =
-    void Function(AppSettings Function(AppSettings current) mutate);
+    Future<void> Function(AppSettings Function(AppSettings current) mutate);
 
-/// Serializes async operations so overlapping calls apply in order instead
-/// of racing (mirrors the same-shaped queue in history_store.dart, which
-/// lives in a different library and so can't be shared directly).
+/// Serializes async operations so overlapping calls apply in order.
 class _AsyncQueue {
   Future<void> _tail = Future<void>.value();
 
@@ -44,18 +55,16 @@ class _AsyncQueue {
 }
 
 bool _canRecordWithModelOnCurrentPlatform(LocalModel model, int iosMajor) {
-  if (Platform.isAndroid) {
-    return model.kind == ModelKind.transcription &&
-        model.state == ModelInstallState.installed &&
-        model.runtime == ModelRuntime.sherpaOnnx &&
-        (model.localPath?.isNotEmpty ?? false);
-  }
-  return model.kind == ModelKind.transcription &&
-      model.state == ModelInstallState.installed &&
-      model.supportsIosMajor(iosMajor) &&
-      ((model.runtime == ModelRuntime.whisperKit &&
-              (model.localPath?.isNotEmpty ?? false)) ||
-          model.runtime == ModelRuntime.appleSpeech);
+  if (model.kind != ModelKind.transcription) return false;
+  if (model.state != ModelInstallState.installed) return false;
+  if (!model.platforms.contains(_currentPlatform)) return false;
+  if (!Platform.isAndroid && !model.supportsIosMajor(iosMajor)) return false;
+  return switch (model.runtime) {
+    ModelRuntime.whisperKit ||
+    ModelRuntime.sherpaOnnx => model.localPath?.isNotEmpty ?? false,
+    ModelRuntime.appleSpeech || ModelRuntime.remote => true,
+    ModelRuntime.bundled => false,
+  };
 }
 
 class AppPalette {
@@ -72,10 +81,18 @@ class AppPalette {
 }
 
 class LocalWhisperApp extends StatelessWidget {
-  const LocalWhisperApp({super.key, this.initialModels, this.initialModes});
+  const LocalWhisperApp({
+    super.key,
+    this.initialModels,
+    this.initialModes,
+    this.storageDirectory,
+  });
 
   final List<LocalModel>? initialModels;
   final List<DictationMode>? initialModes;
+
+  /// Replaces the app's private storage folder; used by tests.
+  final Directory? storageDirectory;
 
   @override
   Widget build(BuildContext context) {
@@ -86,27 +103,59 @@ class LocalWhisperApp extends StatelessWidget {
       home: AppController(
         initialModels: initialModels,
         initialModes: initialModes,
+        storageDirectory: storageDirectory,
       ),
     );
   }
 }
 
 class AppController extends StatefulWidget {
-  const AppController({super.key, this.initialModels, this.initialModes});
+  const AppController({
+    super.key,
+    this.initialModels,
+    this.initialModes,
+    this.storageDirectory,
+  });
 
   final List<LocalModel>? initialModels;
   final List<DictationMode>? initialModes;
+  final Directory? storageDirectory;
 
   @override
   State<AppController> createState() => _AppControllerState();
+}
+
+/// The recording that is being transcribed, kept until the text is saved.
+class _PendingRecording {
+  const _PendingRecording({
+    required this.audio,
+    required this.model,
+    required this.language,
+  });
+
+  final RecordedAudio audio;
+  final LocalModel model;
+  final TranscriptionLanguage language;
 }
 
 class _AppControllerState extends State<AppController>
     with WidgetsBindingObserver {
   final _speech = NativeSpeechService();
   final _setup = NativeSetupService();
-  final _historyStore = HistoryStore();
-  late final _modelStore = ModelStore(_historyStore);
+  late final HistoryStore _historyStore = HistoryStore(
+    directory: widget.storageDirectory,
+    excludeFromBackup: _setup.excludeFromBackup,
+  );
+  late final ModelStore _modelStore = ModelStore(
+    _historyStore,
+    modelDirectory: widget.storageDirectory == null
+        ? null
+        : Directory('${widget.storageDirectory!.path}/models'),
+    freeBytes: _setup.freeDiskBytes,
+    excludeFromBackup: _setup.excludeFromBackup,
+  );
+  late final RemoteKeyStore _remoteKeys = RemoteKeyStore(_setup);
+  late final RemoteEngine _remote = RemoteEngine(_remoteKeys);
   final _settingsQueue = _AsyncQueue();
   final _polisher = TextPolisher();
   final _searchController = TextEditingController();
@@ -114,23 +163,33 @@ class _AppControllerState extends State<AppController>
   AppSettings _settings = const AppSettings();
   List<TranscriptEntry> _history = [];
   List<DictationMode> _modes = DictationMode.defaults;
+  List<LocalModel> _storedModels = ModelStore.catalog;
   List<LocalModel> _models = ModelStore.catalog;
+  NativeAppleSpeechModelStatus? _appleStatus;
   DictationMode _selectedMode = DictationMode.defaults.first;
   RecorderPhase _phase = RecorderPhase.idle;
   NativeSpeechStatus _nativeStatus = const NativeSpeechStatus.unknown();
   NativeSpeechResult? _lastResult;
   KeyboardSetupStatus _keyboardStatus = const KeyboardSetupStatus.unknown();
-  String _partialText = '';
   String? _error;
   double _level = 0;
   int _tabIndex = 0;
   bool _bootstrapped = false;
+  String? _bootstrapError;
   bool _showOnboarding = false;
-  final Set<String> _downloadingModels = {};
+  int _modelStorageBytes = 0;
   final Map<String, ModelDownloadCancelToken> _downloadCancelTokens = {};
+  final Map<String, ValueNotifier<DownloadProgress?>> _downloadProgress = {};
+  final Map<String, String> _modelErrors = {};
+  final Set<String> _preparingModels = {};
+  final Map<String, String> _prepareErrors = {};
+  _PendingRecording? _pending;
+  String? _recordingModelId;
+  int _transcriptionRun = 0;
   Timer? _maxDurationTimer;
   Timer? _recordingTicker;
   StreamSubscription<double>? _levelSubscription;
+  StreamSubscription<String>? _interruptionSubscription;
   DateTime? _recordingStartedAt;
   Duration _recordingElapsed = Duration.zero;
 
@@ -147,6 +206,15 @@ class _AppControllerState extends State<AppController>
     ),
   );
 
+  TranscriptionLanguage get _language =>
+      TranscriptionLanguage.byId(_settings.localeId);
+
+  RemoteEndpoint? get _remoteEndpoint =>
+      tryResolveEndpoint(_settings.remoteAddress).$1;
+
+  bool get _remoteConfigured =>
+      _remoteEndpoint != null && _settings.remoteModel.trim().isNotEmpty;
+
   List<TranscriptEntry> get _filteredHistory {
     final query = _searchController.text.trim().toLowerCase();
     if (query.isEmpty) return _history;
@@ -160,35 +228,21 @@ class _AppControllerState extends State<AppController>
         .toList(growable: false);
   }
 
-  int get _iosMajorVersion {
-    if (!Platform.isIOS) return 99;
-    final match = RegExp(
-      r'(?:Version |OS )(\d+)',
-    ).firstMatch(Platform.operatingSystemVersion);
-    return int.tryParse(match?.group(1) ?? '') ?? 14;
-  }
-
-  bool _hasNativeRuntime(LocalModel model) {
-    if (Platform.isAndroid) {
-      return model.kind == ModelKind.transcription &&
-          model.runtime == ModelRuntime.sherpaOnnx;
-    }
-    return model.runtime == ModelRuntime.whisperKit ||
-        model.runtime == ModelRuntime.appleSpeech ||
-        model.runtime == ModelRuntime.bundled;
-  }
-
-  bool _canRecordWithModel(LocalModel model) {
-    return _canRecordWithModelOnCurrentPlatform(model, _iosMajorVersion);
-  }
+  bool _canRecordWithModel(LocalModel model) =>
+      _canRecordWithModelOnCurrentPlatform(model, _currentIosMajor());
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _levelSubscription = _speech.levelStream.listen((level) {
-      if (mounted) {
+      if (mounted && _phase == RecorderPhase.recording) {
         setState(() => _level = level);
+      }
+    }, onError: (Object _) {});
+    _interruptionSubscription = _speech.interruptions.listen((message) {
+      if (_phase == RecorderPhase.recording) {
+        _stopRecording(interruption: message);
       }
     });
     _bootstrap();
@@ -200,166 +254,221 @@ class _AppControllerState extends State<AppController>
     _maxDurationTimer?.cancel();
     _recordingTicker?.cancel();
     _levelSubscription?.cancel();
+    _interruptionSubscription?.cancel();
     _searchController.dispose();
+    for (final token in _downloadCancelTokens.values) {
+      token.cancel();
+    }
+    for (final notifier in _downloadProgress.values) {
+      notifier.dispose();
+    }
     _speech.dispose();
     super.dispose();
   }
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    // `inactive` fires for transient system overlays too (Control Center,
-    // notification/call banners, the App Switcher preview) while the app is
-    // still effectively in the foreground and the user typically returns
-    // within a second or two. Only `paused`/`detached` mean the app has
-    // actually left the foreground, so only those should discard an
-    // in-progress recording.
+    // `inactive` also fires for Control Center and call banners while the
+    // app is still on screen; only `paused` and `detached` mean it left.
+    // Leaving stops the recording and transcribes what was captured
+    // instead of throwing it away.
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.detached) {
       if (_phase == RecorderPhase.recording) {
-        _cancelRecording(
-          message:
-              'Recording stopped because Local Whisper left the foreground.',
+        _stopRecording(
+          interruption:
+              'Recording stopped when Local Whisper left the screen. The text so far is ready.',
         );
       }
     }
   }
 
   Future<void> _bootstrap() async {
-    if (!kReleaseMode &&
-        (_qaSeedEnabled ||
-            Platform.environment['LOCAL_WHISPER_QA_SEED'] == '1')) {
-      await _seedInteractionData();
+    if (mounted && _bootstrapError != null) {
+      setState(() => _bootstrapError = null);
     }
-    final modelsFuture = widget.initialModels == null
-        ? _modelStore.loadModels()
-        : Future<List<LocalModel>>.value(widget.initialModels);
-    final modesFuture = widget.initialModes == null
-        ? _historyStore.loadModes()
-        : Future<List<DictationMode>>.value(widget.initialModes);
-    final (settings, history, modes, models) = await (
-      _historyStore.loadSettings(),
-      _historyStore.loadHistory(),
-      modesFuture,
-      modelsFuture,
-    ).wait;
-    var effectiveModels = models;
-    if (Platform.isIOS) {
+    try {
+      if (!kReleaseMode &&
+          (_qaSeedEnabled ||
+              Platform.environment['LOCAL_WHISPER_QA_SEED'] == '1')) {
+        await _seedInteractionData();
+      }
+      final modelsFuture = widget.initialModels == null
+          ? _modelStore.loadModels()
+          : Future<List<LocalModel>>.value(widget.initialModels);
+      final modesFuture = widget.initialModes == null
+          ? _historyStore.loadModes()
+          : Future<List<DictationMode>>.value(widget.initialModes);
+      final (settings, history, modes, models) = await (
+        _historyStore.loadSettings(),
+        _historyStore.loadHistory(),
+        modesFuture,
+        modelsFuture,
+      ).wait;
+      NativeAppleSpeechModelStatus? appleStatus;
+      if (Platform.isIOS) {
+        appleStatus = await _loadAppleStatus(settings.localeId);
+      }
+      final stored = _androidQaRuntimeEnabled
+          ? _seedAndroidQaModel(models)
+          : models;
+      final normalizedSettings = _normalizeSettingsForCurrentPlatform(
+        settings,
+        stored,
+      );
+      final onboardingComplete = await _historyStore.loadOnboardingComplete();
+      NativeSpeechStatus nativeStatus;
       try {
-        final appleStatus = await _speech.appleSpeechModelStatus(
-          locale: settings.localeId,
-        );
-        effectiveModels = _withAppleSpeechStatus(effectiveModels, appleStatus);
-      } catch (_) {
-        effectiveModels = _withAppleSpeechStatus(
-          effectiveModels,
-          NativeAppleSpeechModelStatus(
-            availability: 'unavailable',
-            installed: false,
-            localeId: settings.localeId,
-            message: 'Apple SpeechTranscriber is unavailable on this device.',
-          ),
+        nativeStatus = await _speech.status(locale: settings.localeId);
+      } catch (error) {
+        nativeStatus = NativeSpeechStatus(
+          permissionsGranted: false,
+          onDeviceAvailable: false,
+          recognitionAvailable: false,
+          localeId: settings.localeId,
+          message: _friendlyError(error),
         );
       }
-    }
-    final visibleModels = _modelsForCurrentPlatform(
-      _androidQaRuntimeEnabled
-          ? _seedAndroidQaModel(effectiveModels)
-          : effectiveModels,
-    );
-    final normalizedSettings = _normalizeSettingsForCurrentPlatform(
-      settings,
-      visibleModels,
-    );
-    final onboardingComplete = await _historyStore.loadOnboardingComplete();
-    NativeSpeechStatus nativeStatus;
-    KeyboardSetupStatus keyboardStatus;
-    try {
-      nativeStatus = await _speech.status(locale: settings.localeId);
+      final keyboardStatus = await _refreshKeyboardStatus();
+      var storageBytes = 0;
+      if (widget.initialModels == null) {
+        try {
+          storageBytes = await _modelStore.storageBytes();
+        } catch (_) {}
+      }
+      if (!mounted) return;
+      setState(() {
+        _settings = normalizedSettings;
+        _history = history;
+        _modes = modes.isEmpty ? DictationMode.defaults : modes;
+        _appleStatus = appleStatus;
+        _storedModels = stored;
+        _models = _composeModels(stored);
+        _modelStorageBytes = storageBytes;
+        _selectedMode = _modes.firstWhere(
+          (mode) => mode.id == normalizedSettings.selectedModeId,
+          orElse: () => _modes.first,
+        );
+        _nativeStatus = nativeStatus;
+        _keyboardStatus = keyboardStatus;
+        _bootstrapped = true;
+        _showOnboarding = !onboardingComplete;
+      });
+      await _syncKeyboardSettings(normalizedSettings);
+      unawaited(_prepareModel(_selectedModel, atLaunch: true));
     } catch (error) {
-      nativeStatus = NativeSpeechStatus(
-        permissionsGranted: false,
-        onDeviceAvailable: false,
-        recognitionAvailable: false,
-        localeId: settings.localeId,
-        message: _friendlyError(error),
+      if (!mounted) return;
+      setState(() {
+        _bootstrapError = _friendlyError(
+          error is ParallelWaitError ? _firstParallelError(error) : error,
+        );
+      });
+    }
+  }
+
+  Object _firstParallelError(ParallelWaitError error) {
+    return const LocalWhisperException(
+      'Local Whisper could not read its saved settings, history or model list.',
+    );
+  }
+
+  Future<NativeAppleSpeechModelStatus> _loadAppleStatus(String localeId) async {
+    if (localeId == TranscriptionLanguage.autoId) {
+      return NativeAppleSpeechModelStatus(
+        availability: 'supported',
+        installed: false,
+        localeId: localeId,
+        message: 'Apple speech recognition needs a chosen language.',
       );
     }
     try {
-      keyboardStatus = await _setup.keyboardStatus();
+      return await _speech.appleSpeechModelStatus(locale: localeId);
     } catch (_) {
-      keyboardStatus = const KeyboardSetupStatus.unknown();
-    }
-    if (!mounted) return;
-    setState(() {
-      _settings = normalizedSettings;
-      _history = history;
-      _modes = modes.isEmpty ? DictationMode.defaults : modes;
-      _models = visibleModels;
-      _selectedMode = _modes.firstWhere(
-        (mode) => mode.id == normalizedSettings.selectedModeId,
-        orElse: () => _modes.first,
+      return NativeAppleSpeechModelStatus(
+        availability: 'unavailable',
+        installed: false,
+        localeId: localeId,
+        message: 'Apple speech recognition is not available on this iPhone.',
       );
-      _nativeStatus = nativeStatus;
-      _keyboardStatus = keyboardStatus;
-      _bootstrapped = true;
-      _showOnboarding = !onboardingComplete;
-    });
-    await _syncKeyboardSettings(normalizedSettings);
+    }
   }
 
-  List<LocalModel> _modelsForCurrentPlatform(List<LocalModel> models) {
-    // Sherpa ONNX transcription packs are Android-only (see
-    // _hasNativeRuntime); the reverse used to be unfiltered, so iOS users
-    // could download the Android Parakeet-TDT/Qwen3-ASR sherpa packs
-    // (~640-940MB) from the Models tab only to find they can never be
-    // selected for recording ("its native iOS runtime is not wired yet").
-    return models
-        .where(
-          (model) =>
-              model.kind != ModelKind.transcription ||
-              (Platform.isAndroid
-                  ? model.runtime == ModelRuntime.sherpaOnnx
-                  : model.runtime != ModelRuntime.sherpaOnnx),
-        )
-        .toList(growable: false);
-  }
-
-  List<LocalModel> _withAppleSpeechStatus(
-    List<LocalModel> models,
-    NativeAppleSpeechModelStatus status,
-  ) {
-    return models
+  /// One place that turns stored pack state into what the screens show, so
+  /// every refresh keeps the platform filter, the Apple speech status and
+  /// the remote server state.
+  List<LocalModel> _composeModels(List<LocalModel> stored) {
+    final apple = _appleStatus;
+    return stored
+        .where((model) => model.platforms.contains(_currentPlatform))
         .map((model) {
-          if (model.runtime != ModelRuntime.appleSpeech) return model;
-          return model.copyWith(
-            state: status.installed
-                ? ModelInstallState.installed
-                : status.available
-                ? ModelInstallState.notInstalled
-                : ModelInstallState.unavailable,
-            progress: status.installed ? 1 : 0,
-          );
+          switch (model.runtime) {
+            case ModelRuntime.appleSpeech:
+              if (apple == null) return model;
+              return model.copyWith(
+                state: apple.installed
+                    ? ModelInstallState.installed
+                    : apple.available
+                    ? ModelInstallState.notInstalled
+                    : ModelInstallState.unavailable,
+                progress: apple.installed ? 1 : 0,
+              );
+            case ModelRuntime.remote:
+              return model.copyWith(
+                state: _remoteConfigured
+                    ? ModelInstallState.installed
+                    : ModelInstallState.notInstalled,
+              );
+            default:
+              return model;
+          }
         })
         .toList(growable: false);
+  }
+
+  void _recompose() {
+    if (!mounted) return;
+    setState(() => _models = _composeModels(_storedModels));
+  }
+
+  Future<void> _refreshModels() async {
+    if (widget.initialModels != null && widget.storageDirectory == null) {
+      _recompose();
+      return;
+    }
+    try {
+      final stored = await _modelStore.loadModels();
+      final bytes = await _modelStore.storageBytes();
+      if (!mounted) return;
+      setState(() {
+        _storedModels = _androidQaRuntimeEnabled
+            ? _seedAndroidQaModel(stored)
+            : stored;
+        _models = _composeModels(_storedModels);
+        _modelStorageBytes = bytes;
+      });
+    } catch (_) {
+      _recompose();
+    }
   }
 
   AppSettings _normalizeSettingsForCurrentPlatform(
     AppSettings settings,
     List<LocalModel> models,
   ) {
-    if (!Platform.isAndroid) return settings;
-    final selectedExists = models.any(
-      (model) => model.id == settings.selectedModelId,
-    );
-    if (selectedExists) return settings;
-    final androidDefault = models.firstWhere(
+    final usable = models.where(
       (model) =>
           model.kind == ModelKind.transcription &&
-          model.runtime == ModelRuntime.sherpaOnnx,
-      orElse: () => models.first,
+          model.platforms.contains(_currentPlatform),
     );
-    final normalized = settings.copyWith(selectedModelId: androidDefault.id);
-    unawaited(_historyStore.saveSettings(normalized));
+    if (usable.any((model) => model.id == settings.selectedModelId)) {
+      return settings;
+    }
+    final fallback = usable.firstWhere(
+      (model) => model.state == ModelInstallState.installed,
+      orElse: () => usable.first,
+    );
+    final normalized = settings.copyWith(selectedModelId: fallback.id);
+    unawaited(_historyStore.saveSettings(normalized).catchError((_) {}));
     return normalized;
   }
 
@@ -398,58 +507,134 @@ class _AppControllerState extends State<AppController>
     ]);
   }
 
+  String? _languageWarning(LocalModel model) {
+    if (model.kind != ModelKind.transcription) return null;
+    final language = _language;
+    if (model.runtime == ModelRuntime.appleSpeech) {
+      if (language.isAuto) {
+        return 'Apple SpeechTranscriber needs a chosen language. Pick one in Settings.';
+      }
+      final apple = _appleStatus;
+      if (apple != null && !apple.available) return apple.message;
+      return null;
+    }
+    if (model.supportsLanguage(language) != false) return null;
+    final alternative = _models
+        .where(
+          (candidate) =>
+              candidate.id != model.id &&
+              candidate.kind == ModelKind.transcription &&
+              candidate.runtime != ModelRuntime.remote &&
+              candidate.supportsLanguage(language) == true,
+        )
+        .map((candidate) => candidate.name)
+        .firstOrNull;
+    final next = alternative == null
+        ? 'Choose another language in Settings.'
+        : 'Use $alternative or choose another language.';
+    return '${model.name} does not support ${language.label}. $next';
+  }
+
+  String _destinationLabel(LocalModel model) {
+    if (model.runtime != ModelRuntime.remote) {
+      return 'Audio stays on this $_deviceLabel.';
+    }
+    final endpoint = _remoteEndpoint;
+    if (endpoint == null) return 'Set up the remote server first.';
+    return switch (endpoint.location) {
+      RemoteLocation.thisDevice =>
+        'Audio goes to the server at ${endpoint.host} on this $_deviceLabel.',
+      RemoteLocation.localNetwork =>
+        'Audio is sent to ${endpoint.host} on your local network.',
+      RemoteLocation.internet =>
+        'Audio is sent to ${endpoint.host} over the internet.',
+    };
+  }
+
+  Future<bool> _confirmRemoteUse(RemoteEndpoint endpoint) async {
+    if (endpoint.location != RemoteLocation.internet) return true;
+    if (_settings.remoteConfirmedAccounts.contains(endpoint.account)) {
+      return true;
+    }
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Send audio to ${endpoint.host}?'),
+        content: Text(
+          'Your recordings will be uploaded to ${endpoint.host} and transcribed there. That service\'s privacy terms apply to the audio. The text is saved on this $_deviceLabel. You can switch back to an on-device model at any time in Models.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Not now'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Send audio'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return false;
+    await _saveSettings(
+      (current) => current.copyWith(
+        remoteConfirmedAccounts: {
+          ...current.remoteConfirmedAccounts,
+          endpoint.account,
+        }.toList(),
+      ),
+    );
+    return true;
+  }
+
   Future<void> _startRecording() async {
     if (_isBusy) return;
+    final selectedModel = _selectedModel;
+    if (selectedModel.runtime == ModelRuntime.remote) {
+      final endpoint = _remoteEndpoint;
+      if (endpoint == null || !_remoteConfigured) {
+        _openRemoteSettings();
+        return;
+      }
+      if (!await _confirmRemoteUse(endpoint)) return;
+      if (!mounted || _isBusy) return;
+    }
+    _discardPendingAudio();
     setState(() {
       _phase = RecorderPhase.checking;
       _error = null;
       _lastResult = null;
-      _partialText = '';
       _level = 0;
       _recordingElapsed = Duration.zero;
     });
 
     try {
-      var status = await _speech.status(locale: _settings.localeId);
-      if (!mounted) return;
-      setState(() => _nativeStatus = status);
-
-      final selectedModel = _selectedModel;
       if (selectedModel.kind != ModelKind.transcription) {
         throw const LocalWhisperException(
           'Choose a transcription model before recording.',
         );
       }
-      if (selectedModel.state == ModelInstallState.notInstalled ||
-          selectedModel.state == ModelInstallState.unavailable) {
+      if (!_canRecordWithModel(selectedModel)) {
         throw LocalWhisperException(
-          'Download ${selectedModel.name} before recording.',
+          selectedModel.runtime == ModelRuntime.remote
+              ? 'Set up the remote server in Settings before recording.'
+              : 'Download ${selectedModel.name} in Models before recording.',
         );
       }
-      if (!selectedModel.supportsIosMajor(_iosMajorVersion)) {
-        throw LocalWhisperException(
-          '${selectedModel.name} requires iOS ${selectedModel.minimumIosMajor}+.',
+      if (selectedModel.runtime == ModelRuntime.appleSpeech &&
+          _language.isAuto) {
+        throw const LocalWhisperException(
+          'Apple SpeechTranscriber needs a chosen language. Pick one in Settings.',
         );
       }
-      if (!_hasNativeRuntime(selectedModel)) {
-        throw LocalWhisperException(
-          Platform.isAndroid
-              ? '${selectedModel.name} is not an Android transcription runtime. Choose Parakeet-TDT v3 or Qwen3-ASR 0.6B for on-device Android transcription.'
-              : '${selectedModel.name} is installed as the Local Whisper model family, but its native iOS runtime is not wired yet.',
-        );
-      }
-      if ((selectedModel.runtime == ModelRuntime.whisperKit ||
-              selectedModel.runtime == ModelRuntime.sherpaOnnx) &&
-          (selectedModel.localPath?.isEmpty ?? true)) {
-        throw LocalWhisperException(
-          '${selectedModel.name} needs a verified local model folder before recording.',
-        );
-      }
+      var status = await _speech.status(locale: _settings.localeId);
+      if (!mounted) return;
+      setState(() => _nativeStatus = status);
       if (!status.permissionsGranted) {
         final granted = await _speech.requestPermissions();
         if (!granted) {
           throw const LocalWhisperException(
-            'Microphone permission is required for local recording.',
+            'Local Whisper needs the microphone. Allow it in Settings, then try again.',
           );
         }
         status = await _speech.status(locale: _settings.localeId);
@@ -463,15 +648,14 @@ class _AppControllerState extends State<AppController>
         modelPath: selectedModel.localPath,
       );
       _maxDurationTimer?.cancel();
-      if (_settings.maxRecordingSeconds > 0) {
-        _maxDurationTimer = Timer(
-          Duration(seconds: _settings.maxRecordingSeconds),
-          () => _stopRecording(autoStopped: true),
-        );
-      }
+      _maxDurationTimer = Timer(
+        Duration(seconds: _settings.maxRecordingSeconds),
+        () => _stopRecording(autoStopped: true),
+      );
       if (!mounted) return;
       setState(() {
         _phase = RecorderPhase.recording;
+        _recordingModelId = selectedModel.id;
         _recordingStartedAt = DateTime.now();
         _recordingElapsed = Duration.zero;
       });
@@ -492,26 +676,103 @@ class _AppControllerState extends State<AppController>
     });
   }
 
-  Future<void> _stopRecording({bool autoStopped = false}) async {
+  Future<void> _stopRecording({
+    bool autoStopped = false,
+    String? interruption,
+  }) async {
     if (_phase != RecorderPhase.recording) return;
     _maxDurationTimer?.cancel();
     _recordingTicker?.cancel();
-    setState(() => _phase = RecorderPhase.processing);
+    final model = _models.firstWhere(
+      (item) => item.id == _recordingModelId,
+      orElse: () => _selectedModel,
+    );
+    final language = _language;
+    setState(() {
+      _phase = RecorderPhase.processing;
+      _level = 0;
+    });
 
+    RecordedAudio audio;
     try {
-      final result = await _speech.stop();
-      if (!mounted) return;
+      audio = await _speech.stop(locale: _settings.localeId);
+    } on Object catch (error) {
+      _showError(_friendlyError(error));
+      return;
+    }
+    if (!mounted) return;
+    if (audio.duration < _settings.minRecordingSeconds) {
+      unawaited(_deleteFile(audio.path));
+      _showError(
+        'Recording was too short. Speak for at least ${_settings.minRecordingSeconds.toStringAsFixed(1)} seconds.',
+      );
+      return;
+    }
+    _pending = _PendingRecording(
+      audio: audio,
+      model: model,
+      language: language,
+    );
+    await _transcribePending(
+      notice: autoStopped
+          ? 'Max duration reached. The text is ready.'
+          : interruption,
+      switchToRecordTab: !autoStopped && interruption == null,
+    );
+  }
+
+  Future<void> _transcribePending({
+    String? notice,
+    bool switchToRecordTab = false,
+  }) async {
+    final pending = _pending;
+    if (pending == null) return;
+    final run = ++_transcriptionRun;
+    setState(() {
+      _phase = RecorderPhase.processing;
+      _error = null;
+    });
+    final isRemote = pending.model.runtime == ModelRuntime.remote;
+    final background = isRemote
+        ? await _setup.beginBackgroundWork('Sending the recording')
+        : null;
+    try {
+      NativeSpeechResult result;
+      if (isRemote) {
+        final (text, endpoint) = await _remote.transcribe(
+          audioPath: pending.audio.path,
+          address: _settings.remoteAddress,
+          model: _settings.remoteModel,
+          languageCode: pending.language.code,
+        );
+        result = NativeSpeechResult(
+          transcript: text,
+          rawTranscript: text,
+          duration: pending.audio.duration,
+          localeId: pending.language.id,
+          onDevice: endpoint.location == RemoteLocation.thisDevice,
+          engine: 'Remote server',
+          modelId: _settings.remoteModel.trim(),
+          host: endpoint.host,
+        );
+      } else {
+        result = await _speech.transcribeLocal(
+          audio: pending.audio,
+          model: pending.model,
+          language: pending.language,
+        );
+        // The model loaded and ran, so a launch preload is safe again.
+        unawaited(_historyStore.savePendingPreload(null).catchError((_) {}));
+        if (_prepareErrors.containsKey(pending.model.id) && mounted) {
+          setState(() => _prepareErrors.remove(pending.model.id));
+        }
+      }
+      if (!mounted || run != _transcriptionRun) return;
 
       final raw = result.transcript.trim();
-      if (result.duration < _settings.minRecordingSeconds) {
-        throw LocalWhisperException(
-          'Recording was too short. Speak for at least ${_settings.minRecordingSeconds.toStringAsFixed(1)} seconds.',
-        );
-      }
       if (raw.isEmpty) {
         throw const LocalWhisperException('No speech was detected.');
       }
-
       final polished = _polisher.polish(
         raw,
         mode: _selectedMode,
@@ -522,66 +783,105 @@ class _AppControllerState extends State<AppController>
         rawText: raw,
         finalText: polished,
         modeName: _selectedMode.name,
-        // The locale the native engine actually used for this recording
-        // (captured at start time), not `_settings.localeId`, which can
-        // have changed since — Record and Settings share one IndexedStack
-        // so both stay mounted and nothing blocks changing the language
-        // mid-recording.
-        localeId: result.localeId,
-        duration: result.duration,
+        localeId: result.localeId.isEmpty
+            ? pending.language.id
+            : result.localeId,
+        duration: pending.audio.duration,
+        engine: result.engine ?? pending.model.name,
+        host: isRemote ? result.host : null,
+        onDevice: !isRemote,
       );
-      final history = [entry, ..._history].take(200).toList(growable: false);
+      final history = [
+        entry,
+        ..._history,
+      ].take(HistoryStore.maxEntries).toList(growable: false);
       await _historyStore.saveHistory(history);
+      unawaited(_setup.setLatestTranscript(polished));
       if (_settings.autoCopy) {
-        await Clipboard.setData(ClipboardData(text: polished));
+        await _setup.copyText(polished);
       }
-
-      if (!mounted) return;
+      unawaited(_deleteFile(pending.audio.path));
+      if (!mounted || run != _transcriptionRun) return;
       setState(() {
+        _pending = null;
         _phase = RecorderPhase.result;
         _history = history;
         _lastResult = result.copyWith(transcript: polished, rawTranscript: raw);
-        _partialText = '';
-        // A manual stop happens from the Record tab's own button, so
-        // jumping to tab 0 is a no-op there. An auto-stop can land after
-        // the user has already navigated elsewhere while dictating in the
-        // background — don't yank them back; the max-duration toast below
-        // still tells them the text is ready.
-        if (!autoStopped) _tabIndex = 0;
+        // A stop from the Record button happens on the Record tab. An
+        // automatic stop can land after the person moved to another tab;
+        // the notice below tells them the text is ready.
+        if (switchToRecordTab) _tabIndex = 0;
       });
-      if (autoStopped) {
-        _toast('Max duration reached. Text is ready.');
-      }
+      if (notice != null) _toast(notice);
     } on Object catch (error) {
-      _showError(_friendlyError(error));
+      if (!mounted || run != _transcriptionRun) return;
+      final canceled =
+          error is TranscriptionCanceled ||
+          error is RemoteTranscriptionCanceled;
+      // The error panel adds the Try again and Delete actions while the
+      // recording is still kept.
+      _showError(canceled ? 'Transcription canceled.' : _friendlyError(error));
+    } finally {
+      await _setup.endBackgroundWork(background);
     }
+  }
+
+  void _cancelProcessing() {
+    if (_phase != RecorderPhase.processing || _pending == null) return;
+    final pending = _pending!;
+    _transcriptionRun += 1;
+    if (pending.model.runtime == ModelRuntime.remote) {
+      _remote.cancel();
+    } else {
+      unawaited(_speech.cancelTranscription());
+    }
+    _showError('Transcription canceled.');
+  }
+
+  void _retryPending() {
+    if (_pending == null || _isBusy) return;
+    unawaited(_transcribePending(switchToRecordTab: true));
+  }
+
+  void _discardPendingAudio({bool updateUi = false}) {
+    final pending = _pending;
+    _pending = null;
+    if (pending != null) unawaited(_deleteFile(pending.audio.path));
+    if (updateUi && mounted) {
+      setState(() {
+        _phase = RecorderPhase.idle;
+        _error = null;
+      });
+    }
+  }
+
+  Future<void> _deleteFile(String path) async {
+    if (path.isEmpty) return;
+    try {
+      final file = File(path);
+      if (await file.exists()) await file.delete();
+    } catch (_) {}
   }
 
   Future<void> _cancelRecording({String? message}) async {
     _maxDurationTimer?.cancel();
     _recordingTicker?.cancel();
-    await _speech.cancel();
+    try {
+      await _speech.cancel();
+    } catch (_) {}
     if (!mounted) return;
     setState(() {
       _phase = RecorderPhase.idle;
-      _partialText = '';
       _level = 0;
       _recordingStartedAt = null;
       _recordingElapsed = Duration.zero;
     });
-    // `phase` goes to idle, not error, on a cancel — the error panel only
-    // renders for RecorderPhase.error, so a message stashed in `_error`
-    // here would never be shown (and a stale prior result panel would keep
-    // displaying, making the interruption invisible). Surface it as a toast
-    // instead, which works regardless of phase.
     if (message != null) _toast(message);
   }
 
   Future<void> _retryPolish(TranscriptEntry entry) async {
-    // Use the mode the entry was actually recorded with, not whichever
-    // mode happens to be active in the app right now — history entries
-    // only persist the mode's name (not a stable id), so match on that,
-    // falling back to the current mode if it was since renamed/deleted.
+    // Use the mode the entry was recorded with. Entries store the mode's
+    // name, so match on that and fall back to the current mode.
     final entryMode = _modes.firstWhere(
       (mode) => mode.name == entry.modeName,
       orElse: () => _selectedMode,
@@ -592,15 +892,18 @@ class _AppControllerState extends State<AppController>
       removeFillers: _settings.removeFillers,
       smartPunctuation: _settings.smartPunctuation,
     );
-    await Clipboard.setData(ClipboardData(text: polished));
+    await _setup.copyText(polished);
     _toast('Re-polished and copied');
+  }
+
+  Future<void> _copyText(String text) async {
+    await _setup.copyText(text);
+    _toast('Copied');
   }
 
   Future<void> _exportHistory() async {
     if (_history.isEmpty) return;
-    await Clipboard.setData(
-      ClipboardData(text: HistoryStore.exportMarkdown(_history)),
-    );
+    await _setup.copyText(HistoryStore.exportMarkdown(_history));
     _toast('History exported to clipboard');
   }
 
@@ -610,8 +913,8 @@ class _AppControllerState extends State<AppController>
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('Clear history?'),
-        content: const Text(
-          'Remove all local transcript entries from this device.',
+        content: Text(
+          'Remove all transcripts from this $_deviceLabel. This cannot be undone.',
         ),
         actions: [
           TextButton(
@@ -626,7 +929,13 @@ class _AppControllerState extends State<AppController>
       ),
     );
     if (confirmed != true) return;
-    await _historyStore.clearHistory();
+    try {
+      await _historyStore.clearHistory();
+    } catch (error) {
+      _toast('History could not be cleared: ${_friendlyError(error)}');
+      return;
+    }
+    unawaited(_setup.setLatestTranscript(''));
     if (!mounted) return;
     setState(() => _history = const []);
     _toast('History cleared');
@@ -638,7 +947,7 @@ class _AppControllerState extends State<AppController>
       builder: (context) => AlertDialog(
         title: const Text('Delete transcript?'),
         content: Text(
-          'Remove the ${entry.modeName} transcript from this device.',
+          'Remove the ${entry.modeName} transcript from this $_deviceLabel.',
         ),
         actions: [
           TextButton(
@@ -653,92 +962,100 @@ class _AppControllerState extends State<AppController>
       ),
     );
     if (confirmed != true) return;
-    await _historyStore.deleteHistoryEntry(entry.id);
+    try {
+      await _historyStore.deleteHistoryEntry(entry.id);
+    } catch (error) {
+      _toast('The transcript could not be deleted: ${_friendlyError(error)}');
+      return;
+    }
     if (!mounted) return;
+    final wasLatest = _history.isNotEmpty && _history.first.id == entry.id;
     setState(() {
       _history = _history
           .where((candidate) => candidate.id != entry.id)
           .toList(growable: false);
     });
+    if (wasLatest) {
+      unawaited(
+        _setup.setLatestTranscript(
+          _history.isEmpty ? '' : _history.first.finalText,
+        ),
+      );
+    }
     _toast('Transcript deleted');
   }
 
-  Future<void> _saveSettings(
-    AppSettings Function(AppSettings current) mutate,
-  ) {
-    // The whole read-mutate-persist-refresh sequence runs as one queued
-    // unit: `mutate(_settings)` reads the CURRENT settings only once it's
-    // this call's turn, not when the callback was constructed, and no two
-    // calls' async chains (each doing real await work below) can interleave
-    // and race on the final `setState`. Without this, two settings changes
-    // fired close together (a fast double-tap, or a slider's onChanged
-    // firing many times per drag) would both build their new AppSettings
-    // from the same stale `_settings`, and whichever finished last would
-    // silently discard the other's change.
+  Future<void> _saveSettings(AppSettings Function(AppSettings current) mutate) {
+    // The read-mutate-persist sequence runs as one queued unit, so two
+    // quick changes (or a slider firing many times per drag) each build on
+    // the latest settings instead of overwriting each other.
     return _settingsQueue.run(() async {
-      final settings = mutate(_settings);
-      await _historyStore.saveSettings(settings);
+      final previous = _settings;
+      final settings = mutate(previous);
+      if (mounted) {
+        setState(() {
+          _settings = settings;
+          _models = _composeModels(_storedModels);
+          _selectedMode = _modes.firstWhere(
+            (mode) => mode.id == settings.selectedModeId,
+            orElse: () => _modes.first,
+          );
+        });
+      }
+      try {
+        await _historyStore.saveSettings(settings);
+      } catch (error) {
+        _toast('Settings could not be saved: ${_friendlyError(error)}');
+      }
       await _syncKeyboardSettings(settings);
-      final status = await _speech.status(locale: settings.localeId);
-      var models = _models;
-      if (Platform.isIOS && settings.localeId != _settings.localeId) {
+      if (settings.localeId != previous.localeId) {
         try {
-          final appleStatus = await _speech.appleSpeechModelStatus(
-            locale: settings.localeId,
-          );
-          models = _withAppleSpeechStatus(models, appleStatus);
-        } catch (_) {
-          models = _withAppleSpeechStatus(
-            models,
-            NativeAppleSpeechModelStatus(
-              availability: 'unavailable',
-              installed: false,
-              localeId: settings.localeId,
-              message:
-                  'Apple SpeechTranscriber is unavailable for this language.',
-            ),
-          );
+          final status = await _speech.status(locale: settings.localeId);
+          if (mounted) setState(() => _nativeStatus = status);
+        } catch (_) {}
+        if (Platform.isIOS) {
+          final apple = await _loadAppleStatus(settings.localeId);
+          if (mounted) {
+            setState(() {
+              _appleStatus = apple;
+              _models = _composeModels(_storedModels);
+            });
+          }
         }
       }
-      if (!mounted) return;
-      setState(() {
-        _settings = settings;
-        _nativeStatus = status;
-        _models = models;
-        _selectedMode = _modes.firstWhere(
-          (mode) => mode.id == settings.selectedModeId,
-          orElse: () => _modes.first,
-        );
-      });
+      if (settings.selectedModelId != previous.selectedModelId) {
+        unawaited(_prepareModel(_selectedModel));
+      }
     });
   }
 
   Future<void> _syncKeyboardSettings(AppSettings settings) async {
+    if (!Platform.isAndroid) return;
     try {
       await _setup.syncKeyboardSettings(
         haptics: settings.keyboardHaptics,
         quickInsert: settings.keyboardQuickInsert,
       );
     } catch (_) {
-      // The keyboard keeps safe defaults if the app group bridge is unavailable.
+      // The keyboard keeps its defaults if the settings bridge fails.
     }
   }
 
   Future<void> _completeOnboarding() async {
-    await _historyStore.saveOnboardingComplete(true);
+    try {
+      await _historyStore.saveOnboardingComplete(true);
+    } catch (_) {}
     if (!mounted) return;
     setState(() => _showOnboarding = false);
   }
 
   Future<void> _replayOnboarding() async {
-    // OnboardingFlow replaces the whole visible tree and has no Stop/Cancel
-    // controls, so entering it mid-recording would strand an active native
-    // recording running invisibly in the background with no way to reach it
-    // short of clicking through the entire onboarding flow again. Cancel it
-    // first so nothing is orphaned.
+    // Onboarding replaces the whole screen and has no Stop control, so a
+    // running recording is stopped and transcribed first.
     if (_phase == RecorderPhase.recording) {
-      await _cancelRecording(
-        message: 'Recording stopped to run setup again.',
+      await _stopRecording(
+        interruption:
+            'Recording stopped to run setup again. The text is ready.',
       );
     }
     final keyboardStatus = await _refreshKeyboardStatus();
@@ -794,6 +1111,15 @@ class _AppControllerState extends State<AppController>
     }
   }
 
+  Future<void> _refreshStatus() async {
+    try {
+      final status = await _speech.status(locale: _settings.localeId);
+      if (mounted) setState(() => _nativeStatus = status);
+    } catch (error) {
+      _toast(_friendlyError(error));
+    }
+  }
+
   Future<void> _requestMicrophoneFromOnboarding() async {
     try {
       final granted = await _speech.requestPermissions();
@@ -801,7 +1127,9 @@ class _AppControllerState extends State<AppController>
       if (!mounted) return;
       setState(() => _nativeStatus = status);
       _toast(
-        granted ? 'Microphone ready' : 'Microphone permission was not granted.',
+        granted
+            ? 'Microphone ready'
+            : 'Microphone access was not allowed. Tap Open Settings to allow it.',
       );
     } on Object catch (error) {
       _toast(_friendlyError(error));
@@ -809,101 +1137,177 @@ class _AppControllerState extends State<AppController>
   }
 
   Future<void> _saveModes(List<DictationMode> modes) async {
-    await _historyStore.saveModes(modes);
+    try {
+      await _historyStore.saveModes(modes);
+    } catch (error) {
+      _toast('Modes could not be saved: ${_friendlyError(error)}');
+      return;
+    }
     if (!mounted) return;
+    // Re-resolve the selected mode from the new list so an edit to the
+    // selected mode takes effect right away.
+    final stillExists = modes.any((mode) => mode.id == _selectedMode.id);
     setState(() {
       _modes = modes;
-      // Re-resolve `_selectedMode` by id from the new list unconditionally,
-      // not only when the id disappeared: editing the *currently selected*
-      // mode's name/instruction keeps its id, so the old branch (which only
-      // fired when the id was gone) left `_selectedMode` pointing at the
-      // stale pre-edit object until the user reselected it or relaunched.
-      final stillExists = modes.any((mode) => mode.id == _selectedMode.id);
       _selectedMode = stillExists
           ? modes.firstWhere((mode) => mode.id == _selectedMode.id)
           : modes.first;
-      if (!stillExists) {
-        _settings = _settings.copyWith(selectedModeId: _selectedMode.id);
-        _historyStore.saveSettings(_settings);
-      }
     });
+    if (!stillExists) {
+      await _saveSettings(
+        (current) => current.copyWith(selectedModeId: modes.first.id),
+      );
+    }
+  }
+
+  Future<bool> _confirmDownload(LocalModel model) async {
+    final remaining = math.max(0, model.downloadBytes - model.partialBytes);
+    if (remaining < 200 * 1000 * 1000) return true;
+    final path = await _modelStore.modelDirectoryPath().catchError((_) => '');
+    final free = path.isEmpty ? null : await _setup.freeDiskBytes(path);
+    final network = await _setup.networkStatus();
+    if (!mounted) return false;
+    if (free != null && free < remaining + 64 * 1000 * 1000) {
+      setState(() {
+        _modelErrors[model.id] =
+            'Not enough free space. ${model.name} needs ${formatBytes(remaining)} and only ${formatBytes(free)} is free. Free up space, then try again.';
+      });
+      return false;
+    }
+    final resuming = model.partialBytes > 0;
+    final lines = <String>[
+      resuming
+          ? '${formatBytes(remaining)} left to download (${formatBytes(model.downloadBytes)} in total).'
+          : 'This downloads ${formatBytes(model.downloadBytes)}.',
+      if (free != null) '${formatBytes(free)} is free on this $_deviceLabel.',
+      if (!network.connected) 'You are offline right now.',
+      if (network.metered)
+        'You are on mobile data. This can use ${formatBytes(remaining)} of your data plan.',
+      if (network.constrained) 'Low Data Mode is on.',
+    ];
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(
+          resuming ? 'Resume ${model.name}?' : 'Download ${model.name}?',
+        ),
+        content: Text(lines.join('\n\n')),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(network.metered ? 'Use mobile data' : 'Download'),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
   }
 
   Future<void> _downloadModel(LocalModel model) async {
-    if (!model.canDownload ||
-        !model.supportsIosMajor(_iosMajorVersion) ||
-        _downloadingModels.contains(model.id)) {
+    if (model.runtime == ModelRuntime.remote) {
+      _openRemoteSettings();
       return;
     }
+    if (!model.canDownload ||
+        !model.supportsIosMajor(_currentIosMajor()) ||
+        _downloadCancelTokens.containsKey(model.id)) {
+      return;
+    }
+    if (model.runtime == ModelRuntime.appleSpeech) {
+      await _installAppleSpeech(model);
+      return;
+    }
+    if (!await _confirmDownload(model)) return;
+    if (!mounted || _downloadCancelTokens.containsKey(model.id)) return;
     final cancelToken = ModelDownloadCancelToken();
+    final progress = ValueNotifier<DownloadProgress?>(null);
     setState(() {
-      _downloadingModels.add(model.id);
       _downloadCancelTokens[model.id] = cancelToken;
+      _downloadProgress[model.id] = progress;
+      _modelErrors.remove(model.id);
     });
+    final background = await _setup.beginBackgroundWork('Model download');
+    var stopped = false;
     try {
-      if (model.runtime == ModelRuntime.appleSpeech) {
-        final status = await _speech.installAppleSpeechModel(
-          locale: _settings.localeId,
-        );
-        if (!status.installed) {
-          throw LocalWhisperException(status.message);
-        }
-        if (!mounted) return;
-        setState(() {
-          _models = _withAppleSpeechStatus(_models, status);
-          _settings = _settings.copyWith(selectedModelId: model.id);
-        });
-        await _historyStore.saveSettings(_settings);
-        _toast('${model.name} installed');
-        return;
-      }
-      final models = await _modelStore.downloadModel(
+      await _modelStore.downloadModel(
         model,
         cancelToken: cancelToken,
-        onProgress: (progressModel) {
-          if (!mounted) return;
-          setState(() {
-            _models = _models
-                .map(
-                  (item) => item.id == progressModel.id ? progressModel : item,
-                )
-                .toList(growable: false);
-          });
-        },
+        onProgress: (value) => progress.value = value,
       );
-      if (!mounted) return;
-      setState(() {
-        _models = _modelsForCurrentPlatform(models);
-        if (((Platform.isAndroid && model.runtime == ModelRuntime.sherpaOnnx) ||
-                (!Platform.isAndroid &&
-                    model.runtime == ModelRuntime.whisperKit)) &&
-            model.kind == ModelKind.transcription) {
-          _settings = _settings.copyWith(selectedModelId: model.id);
-          _historyStore.saveSettings(_settings);
-        }
-      });
-      _toast('${model.name} installed');
     } on ModelDownloadCanceledException {
-      final models = await _modelStore.loadModels();
-      if (!mounted) return;
-      setState(() => _models = models);
-      _toast('${model.name} download canceled');
+      stopped = true;
+    } on ModelDownloadException catch (error) {
+      if (mounted) setState(() => _modelErrors[model.id] = error.message);
     } on Object catch (error) {
-      // Reload authoritative disk state so a failed download doesn't leave
-      // the model card frozen showing ModelInstallState.downloading with no
-      // way to retry (the Cancel button's token was already removed below).
-      final models = await _modelStore.loadModels();
       if (mounted) {
-        setState(() => _models = _modelsForCurrentPlatform(models));
+        setState(
+          () => _modelErrors[model.id] =
+              'The download stopped: ${_friendlyError(error)}',
+        );
       }
-      _showError(_friendlyError(error));
     } finally {
+      await _setup.endBackgroundWork(background);
       if (mounted) {
         setState(() {
-          _downloadingModels.remove(model.id);
           _downloadCancelTokens.remove(model.id);
+          _downloadProgress.remove(model.id);
         });
       }
+      progress.dispose();
+    }
+    await _refreshModels();
+    if (!mounted) return;
+    final installed = _models.firstWhere(
+      (item) => item.id == model.id,
+      orElse: () => model,
+    );
+    if (installed.state == ModelInstallState.installed) {
+      _toast('${model.name} is installed');
+      // Switch only when the current choice cannot record, so a second
+      // download never silently replaces the person's choice.
+      // Preloading happens for the selected model only; loading another
+      // pack would push the selected one out of memory.
+      if (!_canRecordWithModel(_selectedModel)) {
+        await _saveSettings(
+          (current) => current.copyWith(selectedModelId: model.id),
+        );
+      }
+    } else if (stopped) {
+      _toast('Download stopped. The part already downloaded is kept.');
+    }
+  }
+
+  Future<void> _installAppleSpeech(LocalModel model) async {
+    setState(() {
+      _downloadCancelTokens[model.id] = ModelDownloadCancelToken();
+      _modelErrors.remove(model.id);
+    });
+    try {
+      final status = await _speech.installAppleSpeechModel(
+        locale: _settings.localeId,
+      );
+      if (!status.installed) throw LocalWhisperException(status.message);
+      if (!mounted) return;
+      setState(() {
+        _appleStatus = status;
+        _models = _composeModels(_storedModels);
+      });
+      _toast('${model.name} is installed');
+      if (!_canRecordWithModel(_selectedModel)) {
+        await _saveSettings(
+          (current) => current.copyWith(selectedModelId: model.id),
+        );
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(() => _modelErrors[model.id] = _friendlyError(error));
+      }
+    } finally {
+      if (mounted) setState(() => _downloadCancelTokens.remove(model.id));
     }
   }
 
@@ -911,56 +1315,159 @@ class _AppControllerState extends State<AppController>
     _downloadCancelTokens[model.id]?.cancel();
   }
 
+  Future<void> _discardPartialDownload(LocalModel model) async {
+    try {
+      await _modelStore.discardPartialDownload(model);
+    } catch (error) {
+      _toast(_friendlyError(error));
+    }
+    if (mounted) setState(() => _modelErrors.remove(model.id));
+    await _refreshModels();
+  }
+
+  Future<void> _prepareModel(LocalModel model, {bool atLaunch = false}) async {
+    if (!_canRecordWithModel(model)) return;
+    final needsPreparation =
+        (Platform.isAndroid && model.runtime == ModelRuntime.sherpaOnnx) ||
+        (Platform.isIOS && model.runtime == ModelRuntime.whisperKit);
+    if (!needsPreparation || _preparingModels.contains(model.id)) return;
+    if (atLaunch &&
+        await _historyStore.loadPendingPreload().catchError((_) => null) ==
+            model.id) {
+      // Loading this pack ended the app last time; do not repeat that on
+      // every launch.
+      if (mounted) {
+        setState(
+          () => _prepareErrors[model.id] =
+              'Loading it closed the app last time. If recording fails, remove ${model.name} in Models and download it again.',
+        );
+      }
+      return;
+    }
+    if (!mounted) return;
+    setState(() {
+      _preparingModels.add(model.id);
+      _prepareErrors.remove(model.id);
+    });
+    await _historyStore.savePendingPreload(model.id).catchError((_) {});
+    try {
+      await _speech.prepareModel(model);
+      await _historyStore.savePendingPreload(null).catchError((_) {});
+    } on Object catch (error) {
+      await _historyStore.savePendingPreload(null).catchError((_) {});
+      if (mounted) {
+        setState(() => _prepareErrors[model.id] = _friendlyError(error));
+      }
+    } finally {
+      if (mounted) setState(() => _preparingModels.remove(model.id));
+    }
+  }
+
   Future<void> _removeModel(LocalModel model) async {
-    if (model.runtime == ModelRuntime.appleSpeech) {
-      try {
+    final busyWithModel =
+        _isBusy &&
+        (_recordingModelId == model.id || _pending?.model.id == model.id);
+    if (busyWithModel || _preparingModels.contains(model.id)) {
+      _toast('${model.name} is in use. Wait until the recording is done.');
+      return;
+    }
+    final isApple = model.runtime == ModelRuntime.appleSpeech;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Remove ${model.name}?'),
+        content: Text(
+          isApple
+              ? 'Local Whisper stops using this language model. iOS may keep it for other apps.'
+              : 'This deletes ${formatBytes(model.installedBytes)} from this $_deviceLabel. You can download it again later.',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(context, true),
+            child: const Text('Remove'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted) return;
+    setState(() => _modelErrors.remove(model.id));
+    try {
+      if (isApple) {
         final status = await _speech.releaseAppleSpeechModel(
           locale: _settings.localeId,
         );
         if (!mounted) return;
         setState(() {
-          _models = _withAppleSpeechStatus(_models, status);
-          _reassignSelectionAwayFrom(model.id);
+          _appleStatus = status;
+          _models = _composeModels(_storedModels);
         });
-        _toast('${model.name} reservation released');
-      } on Object catch (error) {
-        _showError(_friendlyError(error));
+      } else {
+        await _speech.releaseModel(model);
+        await _modelStore.removeModel(model);
+        await _historyStore.savePendingPreload(null).catchError((_) {});
+        _prepareErrors.remove(model.id);
+        await _refreshModels();
+      }
+    } on Object catch (error) {
+      if (mounted) {
+        setState(
+          () => _modelErrors[model.id] =
+              '${model.name} could not be removed: ${_friendlyError(error)}',
+        );
       }
       return;
     }
-    final models = await _modelStore.removeModel(model);
     if (!mounted) return;
-    setState(() {
-      _models = _modelsForCurrentPlatform(models);
-      _reassignSelectionAwayFrom(model.id);
-    });
+    await _reassignSelectionAwayFrom(model.id);
     _toast('${model.name} removed');
   }
 
-  /// If the currently-selected model is [modelId], picks a usable fallback
-  /// from `_models` and persists it. Must run inside a `setState` after
-  /// `_models` has already been updated to reflect the removal, so the
-  /// removed model isn't the one it falls back to. Applies uniformly to
-  /// every removal path (Apple Speech's own branch previously skipped this,
-  /// leaving `_settings.selectedModelId` pointing at a model that no longer
-  /// exists and never self-healing on relaunch).
-  void _reassignSelectionAwayFrom(String modelId) {
+  /// If the removed model was selected, picks one that can record now.
+  Future<void> _reassignSelectionAwayFrom(String modelId) async {
     if (_settings.selectedModelId != modelId) return;
     final fallback = _models.firstWhere(
-      _canRecordWithModel,
+      (item) => item.id != modelId && _canRecordWithModel(item),
       orElse: () => _models.firstWhere(
         (item) =>
             item.kind == ModelKind.transcription &&
-            item.runtime ==
-                (Platform.isAndroid
-                    ? ModelRuntime.sherpaOnnx
-                    : ModelRuntime.whisperKit),
-        orElse: () =>
-            _models.firstWhere((item) => item.kind == ModelKind.transcription),
+            item.runtime != ModelRuntime.remote,
+        orElse: () => _models.first,
       ),
     );
-    _settings = _settings.copyWith(selectedModelId: fallback.id);
-    _historyStore.saveSettings(_settings);
+    await _saveSettings(
+      (current) => current.copyWith(selectedModelId: fallback.id),
+    );
+  }
+
+  void _selectModel(LocalModel model) {
+    if (model.runtime == ModelRuntime.remote && !_remoteConfigured) {
+      _openRemoteSettings();
+      return;
+    }
+    unawaited(
+      _saveSettings((current) => current.copyWith(selectedModelId: model.id)),
+    );
+  }
+
+  void _openRemoteSettings() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (context) => RemoteServerPage(
+          initialSettings: _settings,
+          keys: _remoteKeys,
+          engine: _remote,
+          onChanged: _saveSettings,
+          onUse: () => _saveSettings(
+            (current) =>
+                current.copyWith(selectedModelId: ModelStore.remoteModelId),
+          ),
+        ),
+      ),
+    );
   }
 
   void _showError(String message) {
@@ -977,13 +1484,25 @@ class _AppControllerState extends State<AppController>
 
   String _friendlyError(Object error) {
     if (error is LocalWhisperException) return error.message;
+    if (error is ModelDownloadException) return error.message;
+    if (error is RemoteTranscriptionException) return error.message;
+    if (error is RemoteConfigException) return error.message;
+    if (error is MissingPluginException) {
+      return 'This feature is not available on this device.';
+    }
     if (error is PlatformException) {
       return error.message ?? error.code;
+    }
+    if (error is FileSystemException) {
+      return error.osError?.errorCode == 28
+          ? 'This $_deviceLabel is out of storage space.'
+          : 'A file could not be read or saved.';
     }
     return error.toString();
   }
 
   void _toast(String message) {
+    if (!mounted) return;
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(content: Text(message), behavior: SnackBarBehavior.floating),
     );
@@ -991,37 +1510,75 @@ class _AppControllerState extends State<AppController>
 
   @override
   Widget build(BuildContext context) {
+    if (_bootstrapError != null) {
+      return _LaunchError(message: _bootstrapError!, onRetry: _bootstrap);
+    }
+    if (!_bootstrapped) {
+      return const _LaunchHold();
+    }
+    final selectedModel = _selectedModel;
+    if (_showOnboarding) {
+      return OnboardingFlow(
+        settings: _settings,
+        status: _nativeStatus,
+        keyboardStatus: _keyboardStatus,
+        models: _models,
+        selectedModel: selectedModel,
+        downloadingModelIds: _downloadCancelTokens.keys.toSet(),
+        downloadProgress: _downloadProgress,
+        modelErrors: _modelErrors,
+        destinationLabel: _destinationLabel(selectedModel),
+        onOpenKeyboardSettings: _openKeyboardSettings,
+        onRefreshKeyboardStatus: _checkKeyboardStatus,
+        onRequestMicrophone: _requestMicrophoneFromOnboarding,
+        onOpenAppSettings: _openAppSettings,
+        onDownloadModel: _downloadModel,
+        onCancelDownload: _cancelModelDownload,
+        onDiscardPartial: _discardPartialDownload,
+        onKeyboardPracticeVerified: _markKeyboardSeenFromPractice,
+        onFinish: _completeOnboarding,
+      );
+    }
     final pages = [
       RecordPage(
         phase: _phase,
         level: _level,
         elapsed: _recordingElapsed,
-        recordReady: _canRecordWithModel(_selectedModel),
-        partialText: _partialText,
+        recordReady: _canRecordWithModel(selectedModel),
         result: _lastResult,
         error: _error,
         status: _nativeStatus,
         selectedMode: _selectedMode,
-        selectedModel: _selectedModel,
-        settings: _settings,
+        selectedModel: selectedModel,
+        languageLabel: _language.label,
+        destinationLabel: _destinationLabel(selectedModel),
+        audioLeavesDevice:
+            selectedModel.runtime == ModelRuntime.remote &&
+            (_remoteEndpoint?.isOffDevice ?? true),
+        remoteHost: selectedModel.runtime == ModelRuntime.remote
+            ? _remoteEndpoint?.host
+            : null,
+        languageWarning: _languageWarning(selectedModel),
+        preparing: _preparingModels.contains(selectedModel.id),
+        prepareError: _prepareErrors[selectedModel.id],
+        hasPendingAudio: _pending != null,
         onStart: _startRecording,
-        onOpenModels: () => setState(() => _tabIndex = 3),
-        onStop: _stopRecording,
+        onOpenModels: selectedModel.runtime == ModelRuntime.remote
+            ? _openRemoteSettings
+            : () => setState(() => _tabIndex = 3),
+        onStop: () => _stopRecording(),
         onCancel: () => _cancelRecording(),
-        onCopy: (text) async {
-          await Clipboard.setData(ClipboardData(text: text));
-          _toast('Copied');
-        },
+        onCancelProcessing: _cancelProcessing,
+        onRetry: _retryPending,
+        onDiscard: () => _discardPendingAudio(updateUi: true),
+        onCopy: _copyText,
       ),
       HistoryPage(
         searchController: _searchController,
         entries: _filteredHistory,
         allEntries: _history,
         onChangedSearch: () => setState(() {}),
-        onCopy: (text) async {
-          await Clipboard.setData(ClipboardData(text: text));
-          _toast('Copied');
-        },
+        onCopy: _copyText,
         onRetry: _retryPolish,
         onExport: _exportHistory,
         onClearAll: _confirmAndClearHistory,
@@ -1037,29 +1594,34 @@ class _AppControllerState extends State<AppController>
       ),
       ModelsPage(
         models: _models,
-        downloadingModelIds: _downloadingModels,
+        downloadingModelIds: _downloadCancelTokens.keys.toSet(),
+        downloadProgress: _downloadProgress,
+        modelErrors: _modelErrors,
+        preparingModelIds: _preparingModels,
         selectedModelId: _settings.selectedModelId,
+        storageBytes: _modelStorageBytes,
+        remoteSummary: _remoteSummary(),
         onDownload: _downloadModel,
         onCancelDownload: _cancelModelDownload,
+        onDiscardPartial: _discardPartialDownload,
         onRemove: _removeModel,
-        onSelect: (model) => _saveSettings(
-          (current) => current.copyWith(selectedModelId: model.id),
-        ),
+        onSelect: _selectModel,
+        onOpenRemote: _openRemoteSettings,
       ),
       SettingsPage(
         settings: _settings,
         status: _nativeStatus,
         keyboardStatus: _keyboardStatus,
+        languageWarning: _languageWarning(selectedModel),
+        remoteSummary: _remoteSummary(),
         onChanged: _saveSettings,
-        onRefreshStatus: () async {
-          final status = await _speech.status(locale: _settings.localeId);
-          if (mounted) setState(() => _nativeStatus = status);
-        },
+        onRefreshStatus: _refreshStatus,
         onRunSetup: _replayOnboarding,
+        onOpenRemote: _openRemoteSettings,
       ),
     ];
 
-    final shell = Scaffold(
+    return Scaffold(
       body: SafeArea(
         child: IndexedStack(index: _tabIndex, children: pages),
       ),
@@ -1087,2605 +1649,15 @@ class _AppControllerState extends State<AppController>
         ],
       ),
     );
-
-    if (!_bootstrapped) {
-      return const _LaunchHold();
-    }
-    if (_showOnboarding) {
-      return OnboardingFlow(
-        settings: _settings,
-        status: _nativeStatus,
-        keyboardStatus: _keyboardStatus,
-        models: _models,
-        selectedModel: _selectedModel,
-        onOpenKeyboardSettings: _openKeyboardSettings,
-        onRefreshKeyboardStatus: _checkKeyboardStatus,
-        onRequestMicrophone: _requestMicrophoneFromOnboarding,
-        onOpenAppSettings: _openAppSettings,
-        onDownloadModel: _downloadModel,
-        onKeyboardPracticeVerified: _markKeyboardSeenFromPractice,
-        onFinish: _completeOnboarding,
-      );
-    }
-    return shell;
-  }
-}
-
-class OnboardingFlow extends StatefulWidget {
-  const OnboardingFlow({
-    required this.settings,
-    required this.status,
-    required this.keyboardStatus,
-    required this.models,
-    required this.selectedModel,
-    required this.onOpenKeyboardSettings,
-    required this.onRefreshKeyboardStatus,
-    required this.onRequestMicrophone,
-    required this.onOpenAppSettings,
-    required this.onDownloadModel,
-    required this.onKeyboardPracticeVerified,
-    required this.onFinish,
-    super.key,
-  });
-
-  final AppSettings settings;
-  final NativeSpeechStatus status;
-  final KeyboardSetupStatus keyboardStatus;
-  final List<LocalModel> models;
-  final LocalModel selectedModel;
-  final VoidCallback onOpenKeyboardSettings;
-  final VoidCallback onRefreshKeyboardStatus;
-  final VoidCallback onRequestMicrophone;
-  final VoidCallback onOpenAppSettings;
-  final ValueChanged<LocalModel> onDownloadModel;
-  final VoidCallback onKeyboardPracticeVerified;
-  final VoidCallback onFinish;
-
-  @override
-  State<OnboardingFlow> createState() => _OnboardingFlowState();
-}
-
-class _OnboardingFlowState extends State<OnboardingFlow> {
-  final _controller = PageController();
-  final _practiceController = TextEditingController();
-  bool _handlingPracticeVerification = false;
-  int _index = 0;
-
-  bool get _modelReady =>
-      widget.selectedModel.state == ModelInstallState.installed ||
-      widget.selectedModel.state == ModelInstallState.bundled;
-
-  bool get _modelDownloading =>
-      widget.selectedModel.state == ModelInstallState.downloading;
-
-  @override
-  void initState() {
-    super.initState();
-    _practiceController.addListener(_handlePracticeTextChanged);
   }
 
-  @override
-  void dispose() {
-    _practiceController.removeListener(_handlePracticeTextChanged);
-    _practiceController.dispose();
-    _controller.dispose();
-    super.dispose();
-  }
-
-  void _handlePracticeTextChanged() {
-    if (_handlingPracticeVerification ||
-        !_practiceController.text.contains(keyboardVerificationToken)) {
-      return;
-    }
-    _handlingPracticeVerification = true;
-    final cleaned = _practiceController.text
-        .replaceAll(keyboardVerificationToken, '')
-        .trimLeft();
-    _practiceController.value = TextEditingValue(
-      text: cleaned,
-      selection: TextSelection.collapsed(offset: cleaned.length),
-    );
-    widget.onKeyboardPracticeVerified();
-    _handlingPracticeVerification = false;
-  }
-
-  void _goTo(int index) {
-    _controller.animateToPage(
-      index,
-      duration: const Duration(milliseconds: 320),
-      curve: Curves.easeOutCubic,
-    );
-  }
-
-  void _showModelChoices() {
-    showModalBottomSheet<void>(
-      context: context,
-      showDragHandle: true,
-      isScrollControlled: true,
-      backgroundColor: AppPalette.surface,
-      builder: (context) => _SetupModelChoicesSheet(
-        models: widget.models,
-        selectedModelId: widget.selectedModel.id,
-        onDownloadModel: widget.onDownloadModel,
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final steps = [
-      _SetupPageData(
-        label: 'Welcome',
-        icon: Icons.graphic_eq_rounded,
-        title: 'Private voice, ready everywhere.',
-        body:
-            'Local Whisper records on this $_deviceLabel, formats your words locally, and keeps finished text ready to paste.',
-        action: _SetupActions(
-          primaryLabel: 'Start setup',
-          primaryIcon: Icons.arrow_forward_rounded,
-          onPrimary: () => _goTo(1),
-        ),
-      ),
-      _SetupPageData(
-        label: 'Model',
-        icon: _modelReady
-            ? Icons.check_circle_rounded
-            : _modelDownloading
-            ? Icons.downloading_rounded
-            : Icons.download_for_offline_rounded,
-        title: _modelReady ? 'Model pack ready' : 'Install a model pack',
-        body: _modelReady
-            ? '${widget.selectedModel.name} is ready for offline transcription.'
-            : 'Use the recommended local pack for the first offline transcription path. You can add more model families later.',
-        action: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            if (!_modelReady) ...[
-              _SetupModelChoice(
-                model: widget.selectedModel,
-                downloading: _modelDownloading,
-                onDownload: () => widget.onDownloadModel(widget.selectedModel),
-                onOpenModels: _showModelChoices,
-              ),
-              const SizedBox(height: 16),
-            ],
-            _SetupActions(
-              primaryLabel: 'Continue',
-              primaryIcon: Icons.arrow_forward_rounded,
-              onPrimary: () => _goTo(2),
-              onBack: () => _goTo(0),
-            ),
-          ],
-        ),
-      ),
-      _SetupPageData(
-        label: 'Microphone',
-        icon: widget.status.permissionsGranted
-            ? Icons.mic_rounded
-            : Icons.mic_off_rounded,
-        title: widget.status.permissionsGranted
-            ? 'Microphone ready'
-            : 'Allow microphone access',
-        body: widget.status.permissionsGranted
-            ? widget.status.message
-            : 'Local recording needs microphone permission. Audio stays on-device and is not sent to cloud speech services.',
-        action: _SetupActions(
-          primaryLabel: widget.status.permissionsGranted ? 'Continue' : 'Allow',
-          primaryIcon: widget.status.permissionsGranted
-              ? Icons.arrow_forward_rounded
-              : Icons.mic_rounded,
-          onPrimary: widget.status.permissionsGranted
-              ? () => _goTo(3)
-              : widget.onRequestMicrophone,
-          onBack: () => _goTo(1),
-          secondaryLabel: widget.status.permissionsGranted
-              ? null
-              : 'Open Settings',
-          secondaryIcon: Icons.settings_rounded,
-          onSecondary: widget.status.permissionsGranted
-              ? null
-              : widget.onOpenAppSettings,
-        ),
-      ),
-      _SetupPageData(
-        label: 'Keyboard',
-        icon: Icons.keyboard_rounded,
-        title: 'Enable Local Whisper Keyboard',
-        body:
-            'Open Settings, add Local Whisper Keyboard, then return here. In the practice field, switch to Local Whisper Keyboard and tap Verify on the keyboard.\n\n${widget.keyboardStatus.message}',
-        action: _SetupActions(
-          primaryLabel: 'Open Settings',
-          primaryIcon: Icons.settings_rounded,
-          onPrimary: widget.onOpenKeyboardSettings,
-          onBack: () => _goTo(2),
-          secondaryLabel: 'Check',
-          secondaryIcon: Icons.fact_check_rounded,
-          onSecondary: widget.onRefreshKeyboardStatus,
-          tertiaryLabel: 'Continue',
-          tertiaryIcon: Icons.arrow_forward_rounded,
-          onTertiary: () => _goTo(4),
-        ),
-      ),
-      _SetupPageData(
-        label: 'Practice',
-        icon: Icons.edit_note_rounded,
-        title: widget.keyboardStatus.keyboardSeen
-            ? 'Keyboard verified'
-            : 'Waiting for keyboard',
-        body: widget.keyboardStatus.message,
-        action: _SetupActions(
-          primaryLabel: widget.keyboardStatus.keyboardSeen
-              ? 'Finish setup'
-              : 'Use without keyboard',
-          primaryIcon: widget.keyboardStatus.keyboardSeen
-              ? Icons.check_rounded
-              : Icons.keyboard_hide_rounded,
-          onPrimary: widget.onFinish,
-          onBack: () => _goTo(3),
-          secondaryLabel: 'Check',
-          secondaryIcon: Icons.fact_check_rounded,
-          onSecondary: widget.onRefreshKeyboardStatus,
-        ),
-      ),
-    ];
-
-    return Scaffold(
-      backgroundColor: AppPalette.background,
-      resizeToAvoidBottomInset: true,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Set up Local Whisper', style: theme.textTheme.displaySmall),
-              const SizedBox(height: 8),
-              Text(
-                'Step ${_index + 1} of ${steps.length}: ${steps[_index].label}',
-                style: theme.textTheme.bodyLarge,
-              ),
-              const SizedBox(height: 12),
-              LinearProgressIndicator(
-                value: (_index + 1) / steps.length,
-                minHeight: 8,
-                borderRadius: BorderRadius.circular(99),
-              ),
-              const SizedBox(height: 16),
-              Expanded(
-                child: PageView.builder(
-                  controller: _controller,
-                  physics: const NeverScrollableScrollPhysics(),
-                  onPageChanged: (value) => setState(() => _index = value),
-                  itemCount: steps.length,
-                  itemBuilder: (context, index) => _SetupPage(
-                    data: steps[index],
-                    keyboardStatus: widget.keyboardStatus,
-                    practiceController: _practiceController,
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _SetupPageData {
-  const _SetupPageData({
-    required this.label,
-    required this.icon,
-    required this.title,
-    required this.body,
-    required this.action,
-  });
-
-  final String label;
-  final IconData icon;
-  final String title;
-  final String body;
-  final Widget action;
-}
-
-class _SetupActions extends StatelessWidget {
-  const _SetupActions({
-    required this.primaryLabel,
-    required this.primaryIcon,
-    required this.onPrimary,
-    this.onBack,
-    this.secondaryLabel,
-    this.secondaryIcon,
-    this.onSecondary,
-    this.tertiaryLabel,
-    this.tertiaryIcon,
-    this.onTertiary,
-  });
-
-  final String primaryLabel;
-  final IconData primaryIcon;
-  final VoidCallback onPrimary;
-  final VoidCallback? onBack;
-  final String? secondaryLabel;
-  final IconData? secondaryIcon;
-  final VoidCallback? onSecondary;
-  final String? tertiaryLabel;
-  final IconData? tertiaryIcon;
-  final VoidCallback? onTertiary;
-
-  @override
-  Widget build(BuildContext context) {
-    return Wrap(
-      spacing: 10,
-      runSpacing: 10,
-      crossAxisAlignment: WrapCrossAlignment.center,
-      children: [
-        if (onBack != null)
-          TextButton.icon(
-            onPressed: onBack,
-            icon: const Icon(Icons.arrow_back_rounded),
-            label: const Text('Back'),
-          ),
-        FilledButton.icon(
-          onPressed: onPrimary,
-          icon: Icon(primaryIcon),
-          label: Text(primaryLabel),
-        ),
-        if (secondaryLabel != null &&
-            secondaryIcon != null &&
-            onSecondary != null)
-          OutlinedButton.icon(
-            onPressed: onSecondary,
-            icon: Icon(secondaryIcon),
-            label: Text(secondaryLabel!),
-          ),
-        if (tertiaryLabel != null && tertiaryIcon != null && onTertiary != null)
-          TextButton.icon(
-            onPressed: onTertiary,
-            icon: Icon(tertiaryIcon),
-            label: Text(tertiaryLabel!),
-          ),
-      ],
-    );
-  }
-}
-
-class _SetupModelChoice extends StatelessWidget {
-  const _SetupModelChoice({
-    required this.model,
-    required this.downloading,
-    required this.onDownload,
-    required this.onOpenModels,
-  });
-
-  final LocalModel model;
-  final bool downloading;
-  final VoidCallback onDownload;
-  final VoidCallback onOpenModels;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white.withValues(alpha: 0.04),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.09)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.offline_bolt_rounded, color: AppPalette.accent),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  model.name,
-                  style: Theme.of(context).textTheme.titleMedium,
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _MetaChip(text: model.sizeLabel),
-              const _MetaChip(text: 'Recommended'),
-              const _MetaChip(text: 'Offline'),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(model.description),
-          if (downloading) ...[
-            const SizedBox(height: 12),
-            LinearProgressIndicator(
-              value: model.progress == 0 ? null : model.progress,
-              semanticsLabel: '${model.name} download progress',
-            ),
-          ],
-          const SizedBox(height: 12),
-          Wrap(
-            spacing: 10,
-            runSpacing: 10,
-            children: [
-              FilledButton.icon(
-                onPressed: downloading ? null : onDownload,
-                icon: Icon(
-                  downloading
-                      ? Icons.downloading_rounded
-                      : Icons.download_rounded,
-                ),
-                label: Text(downloading ? 'Installing' : 'Install'),
-              ),
-              TextButton.icon(
-                onPressed: onOpenModels,
-                icon: const Icon(Icons.tune_rounded),
-                label: const Text('More choices'),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SetupModelChoicesSheet extends StatelessWidget {
-  const _SetupModelChoicesSheet({
-    required this.models,
-    required this.selectedModelId,
-    required this.onDownloadModel,
-  });
-
-  final List<LocalModel> models;
-  final String selectedModelId;
-  final ValueChanged<LocalModel> onDownloadModel;
-
-  @override
-  Widget build(BuildContext context) {
-    final modelPacks = models
-        .where((model) => model.kind != ModelKind.cleanup)
-        .toList(growable: false);
-    final sheetHeight = MediaQuery.sizeOf(context).height * 0.72;
-    return SafeArea(
-      child: SizedBox(
-        height: sheetHeight,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(18, 0, 18, 0),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Model packs',
-                    style: Theme.of(context).textTheme.titleLarge,
-                  ),
-                  const SizedBox(height: 6),
-                  const Text(
-                    'Start with the recommended pack for the first local recorder path. The other packs can be installed for upcoming local engines.',
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 14),
-            Expanded(
-              child: ListView.separated(
-                padding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
-                itemCount: modelPacks.length,
-                separatorBuilder: (_, _) => Divider(
-                  height: 1,
-                  color: Colors.white.withValues(alpha: 0.08),
-                ),
-                itemBuilder: (context, index) {
-                  final model = modelPacks[index];
-                  final isSelected = model.id == selectedModelId;
-                  final isReady =
-                      model.state == ModelInstallState.installed ||
-                      model.state == ModelInstallState.bundled;
-                  final isDownloading =
-                      model.state == ModelInstallState.downloading;
-                  final canInstall =
-                      model.state == ModelInstallState.notInstalled ||
-                      model.state == ModelInstallState.unavailable;
-                  return ListTile(
-                    contentPadding: EdgeInsets.zero,
-                    leading: Icon(
-                      isReady
-                          ? Icons.check_circle_rounded
-                          : isDownloading
-                          ? Icons.downloading_rounded
-                          : Icons.download_for_offline_rounded,
-                      color: isReady ? AppPalette.accent : AppPalette.sky,
-                    ),
-                    title: Text(model.name),
-                    subtitle: Padding(
-                      padding: const EdgeInsets.only(top: 6),
-                      child: Wrap(
-                        spacing: 8,
-                        runSpacing: 6,
-                        children: [
-                          _MetaChip(text: model.sizeLabel),
-                          _MetaChip(text: _runtimeLabel(model.runtime)),
-                          if (isSelected) const _MetaChip(text: 'Selected'),
-                        ],
-                      ),
-                    ),
-                    trailing: canInstall
-                        ? TextButton(
-                            onPressed: isDownloading
-                                ? null
-                                : () {
-                                    Navigator.of(context).pop();
-                                    onDownloadModel(model);
-                                  },
-                            child: Text(
-                              isDownloading ? 'Installing' : 'Install',
-                            ),
-                          )
-                        : null,
-                  );
-                },
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  static String _runtimeLabel(ModelRuntime runtime) {
-    return switch (runtime) {
-      ModelRuntime.mlx => 'MLX',
-      ModelRuntime.coreMl => 'Core ML',
-      ModelRuntime.whisperKit => 'WhisperKit',
-      ModelRuntime.appleSpeech => 'Apple Speech',
-      ModelRuntime.sherpaOnnx => 'Sherpa ONNX',
-      ModelRuntime.bundled => 'Bundled',
-    };
-  }
-}
-
-class _SetupPage extends StatelessWidget {
-  const _SetupPage({
-    required this.data,
-    required this.keyboardStatus,
-    required this.practiceController,
-  });
-
-  final _SetupPageData data;
-  final KeyboardSetupStatus keyboardStatus;
-  final TextEditingController practiceController;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return AnimatedSwitcher(
-      duration: const Duration(milliseconds: 220),
-      child: ListView(
-        padding: EdgeInsets.zero,
-        key: ValueKey(data.label),
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        children: [
-          _Panel(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(data.title, style: theme.textTheme.headlineSmall),
-                const SizedBox(height: 10),
-                Text(data.body, style: theme.textTheme.bodyLarge),
-                const SizedBox(height: 18),
-                data.action,
-                const SizedBox(height: 20),
-                _MiniPhoneFrame(
-                  icon: data.icon,
-                  title: data.label,
-                  verified: keyboardStatus.keyboardSeen,
-                ),
-              ],
-            ),
-          ),
-          if (data.label == 'Keyboard') ...[
-            const SizedBox(height: 14),
-            _InlineNotice(text: keyboardStatus.message),
-            const SizedBox(height: 14),
-            const _KeyboardHelpPanel(),
-          ],
-          if (data.label == 'Practice') ...[
-            const SizedBox(height: 14),
-            TextField(
-              controller: practiceController,
-              minLines: 3,
-              maxLines: 5,
-              scrollPadding: EdgeInsets.only(
-                bottom: MediaQuery.viewInsetsOf(context).bottom + 180,
-              ),
-              decoration: const InputDecoration(
-                prefixIcon: Icon(Icons.keyboard_rounded),
-                labelText: 'Practice field',
-                hintText: 'Switch to Local Whisper Keyboard and tap Verify',
-              ),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-}
-
-class _MiniPhoneFrame extends StatelessWidget {
-  const _MiniPhoneFrame({
-    required this.icon,
-    required this.title,
-    required this.verified,
-  });
-
-  final IconData icon;
-  final String title;
-  final bool verified;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      height: 154,
-      width: double.infinity,
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(28),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [Color(0xFF172C35), Color(0xFF2A2540), Color(0xFF16372D)],
-        ),
-      ),
-      child: Stack(
-        children: [
-          Positioned(
-            left: 24,
-            top: 26,
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 260),
-              width: verified ? 92 : 78,
-              height: verified ? 92 : 78,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                color: AppPalette.accent.withValues(alpha: 0.14),
-                boxShadow: [
-                  BoxShadow(
-                    color: AppPalette.accent.withValues(alpha: 0.28),
-                    blurRadius: 38,
-                    spreadRadius: 4,
-                  ),
-                ],
-              ),
-              child: Icon(icon, color: AppPalette.accent, size: 38),
-            ),
-          ),
-          Positioned(right: 18, top: 20, child: _MetaChip(text: title)),
-          Positioned(
-            left: 22,
-            right: 22,
-            bottom: 22,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Container(
-                  width: 160,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.84),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Container(
-                  width: 230,
-                  height: 12,
-                  decoration: BoxDecoration(
-                    color: AppPalette.sky.withValues(alpha: 0.55),
-                    borderRadius: BorderRadius.circular(99),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _KeyboardHelpPanel extends StatelessWidget {
-  const _KeyboardHelpPanel();
-
-  @override
-  Widget build(BuildContext context) {
-    return const _MessagePanel(
-      icon: Icons.route_rounded,
-      title: 'Keyboard setup path',
-      body:
-          'Settings opens outside the app. Add Local Whisper Keyboard, return here, switch keyboards in the practice field, then tap Verify on the keyboard. Some apps block third-party keyboards in secure fields.',
-      color: AppPalette.sky,
-    );
-  }
-}
-
-class _LaunchHold extends StatelessWidget {
-  const _LaunchHold();
-
-  @override
-  Widget build(BuildContext context) {
-    return const Material(
-      color: AppPalette.background,
-      child: SafeArea(
-        child: Center(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(
-                Icons.graphic_eq_rounded,
-                color: AppPalette.accent,
-                size: 54,
-              ),
-              SizedBox(height: 18),
-              Text(
-                'Local Whisper',
-                style: TextStyle(fontSize: 30, fontWeight: FontWeight.w800),
-              ),
-              SizedBox(height: 8),
-              Text(
-                'Preparing setup',
-                style: TextStyle(color: AppPalette.textSoft, fontSize: 16),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class RecordPage extends StatelessWidget {
-  const RecordPage({
-    required this.phase,
-    required this.level,
-    required this.elapsed,
-    required this.recordReady,
-    required this.partialText,
-    required this.result,
-    required this.error,
-    required this.status,
-    required this.selectedMode,
-    required this.selectedModel,
-    required this.settings,
-    required this.onStart,
-    required this.onOpenModels,
-    required this.onStop,
-    required this.onCancel,
-    required this.onCopy,
-    super.key,
-  });
-
-  final RecorderPhase phase;
-  final double level;
-  final Duration elapsed;
-  final bool recordReady;
-  final String partialText;
-  final NativeSpeechResult? result;
-  final String? error;
-  final NativeSpeechStatus status;
-  final DictationMode selectedMode;
-  final LocalModel selectedModel;
-  final AppSettings settings;
-  final VoidCallback onStart;
-  final VoidCallback onOpenModels;
-  final Future<void> Function({bool autoStopped}) onStop;
-  final VoidCallback onCancel;
-  final ValueChanged<String> onCopy;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final recording = phase == RecorderPhase.recording;
-    final processing = phase == RecorderPhase.processing;
-    final modelBlocked = !recordReady && !recording && !processing;
-    final title = switch (phase) {
-      RecorderPhase.recording => 'Listening',
-      RecorderPhase.processing => 'Polishing locally',
-      RecorderPhase.result => 'Ready',
-      RecorderPhase.error => 'Needs attention',
-      RecorderPhase.checking => 'Checking offline engine',
-      RecorderPhase.idle => modelBlocked ? 'Model needed' : 'Local Whisper',
-    };
-    final subtitle = modelBlocked
-        ? 'Install ${selectedModel.name} before recording on this $_deviceLabel.'
-        : '${selectedModel.name} in ${settings.localeId} using ${selectedMode.name}.';
-
-    return CustomScrollView(
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      slivers: [
-        SliverPadding(
-          padding: const EdgeInsets.fromLTRB(20, 18, 20, 12),
-          sliver: SliverToBoxAdapter(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(title, style: theme.textTheme.displaySmall),
-                          const SizedBox(height: 8),
-                          Text(subtitle, style: theme.textTheme.bodyLarge),
-                        ],
-                      ),
-                    ),
-                    _StatusPill(status: status, recordReady: recordReady),
-                  ],
-                ),
-                const SizedBox(height: 22),
-                _RecorderSurface(
-                  phase: phase,
-                  level: level,
-                  elapsed: elapsed,
-                  recordReady: recordReady,
-                  selectedModelName: selectedModel.name,
-                  onTap: recording
-                      ? () => onStop(autoStopped: false)
-                      : processing
-                      ? null
-                      : recordReady
-                      ? onStart
-                      : onOpenModels,
-                  onCancel: recording ? onCancel : null,
-                ),
-                const SizedBox(height: 18),
-                AnimatedSwitcher(
-                  duration: const Duration(milliseconds: 240),
-                  child: error != null && phase == RecorderPhase.error
-                      ? _MessagePanel(
-                          key: const ValueKey('error'),
-                          icon: Icons.error_outline_rounded,
-                          title: 'Could not finish',
-                          body: error!,
-                          color: AppPalette.danger,
-                        )
-                      : result != null
-                      ? _ResultPanel(
-                          key: const ValueKey('result'),
-                          result: result!,
-                          onCopy: onCopy,
-                        )
-                      : modelBlocked
-                      ? _MessagePanel(
-                          key: const ValueKey('model-needed'),
-                          icon: Icons.download_for_offline_rounded,
-                          title: 'Install model first',
-                          body:
-                              'Recording starts after a verified local model pack is installed on this $_deviceLabel.',
-                          color: AppPalette.warning,
-                        )
-                      : _MessagePanel(
-                          key: const ValueKey('hint'),
-                          icon: Icons.lock_rounded,
-                          title: 'Private by default',
-                          body:
-                              'Audio stays on this $_deviceLabel. Recording requires a selected Local Whisper model pack.',
-                          color: AppPalette.accentSoft,
-                        ),
-                ),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
-  }
-}
-
-class _RecorderSurface extends StatelessWidget {
-  const _RecorderSurface({
-    required this.phase,
-    required this.level,
-    required this.elapsed,
-    required this.recordReady,
-    required this.selectedModelName,
-    required this.onTap,
-    this.onCancel,
-  });
-
-  final RecorderPhase phase;
-  final double level;
-  final Duration elapsed;
-  final bool recordReady;
-  final String selectedModelName;
-  final VoidCallback? onTap;
-  final VoidCallback? onCancel;
-
-  @override
-  Widget build(BuildContext context) {
-    final recording = phase == RecorderPhase.recording;
-    final processing = phase == RecorderPhase.processing;
-    final idle = phase == RecorderPhase.idle || phase == RecorderPhase.error;
-    final blocked = !recordReady && !recording && !processing;
-    final baseSize = recording ? 132.0 + (level.clamp(0, 1) * 28) : 146.0;
-    final primaryLabel = recording
-        ? 'Stop recording'
-        : processing
-        ? 'Processing'
-        : blocked
-        ? 'Install model'
-        : 'Start talking';
-    final helper = recording
-        ? 'Recording ${_formatElapsed(elapsed)}'
-        : processing
-        ? 'Transcribing and formatting offline'
-        : blocked
-        ? 'Install $selectedModelName first. Then tap here and speak.'
-        : 'Tap the microphone and speak naturally.';
-    final actionColor = recording
-        ? AppPalette.danger
-        : blocked
-        ? AppPalette.warning
-        : idle
-        ? AppPalette.accent
-        : AppPalette.sky;
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(32),
-        gradient: const LinearGradient(
-          begin: Alignment.topLeft,
-          end: Alignment.bottomRight,
-          colors: [
-            AppPalette.surfaceRaised,
-            Color(0xFF25283A),
-            Color(0xFF14332B),
-          ],
-        ),
-        border: Border.all(color: Colors.white.withValues(alpha: 0.08)),
-      ),
-      child: Column(
-        children: [
-          AnimatedSwitcher(
-            duration: const Duration(milliseconds: 220),
-            child: Text(
-              recording
-                  ? 'Speak now'
-                  : processing
-                  ? 'Working locally'
-                  : blocked
-                  ? 'One thing first'
-                  : 'Ready when you are',
-              key: ValueKey(phase),
-              style: Theme.of(context).textTheme.headlineSmall,
-              textAlign: TextAlign.center,
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            helper,
-            style: Theme.of(context).textTheme.bodyLarge,
-            textAlign: TextAlign.center,
-          ),
-          const SizedBox(height: 18),
-          Semantics(
-            button: true,
-            label: recording
-                ? 'Stop recording'
-                : processing
-                ? 'Processing recording'
-                : blocked
-                ? 'Open model downloads'
-                : 'Start recording',
-            child: AnimatedContainer(
-              duration: const Duration(milliseconds: 160),
-              width: baseSize,
-              height: baseSize,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                boxShadow: [
-                  BoxShadow(
-                    color: actionColor.withValues(alpha: 0.35),
-                    blurRadius: recording ? 48 : 28,
-                    spreadRadius: recording ? 10 : 2,
-                  ),
-                ],
-              ),
-              child: Stack(
-                alignment: Alignment.center,
-                children: [
-                  if (!recording && !processing)
-                    _BreathingHalo(color: actionColor),
-                  ExcludeSemantics(
-                    child: FilledButton(
-                      onPressed: onTap,
-                      style: FilledButton.styleFrom(
-                        shape: const CircleBorder(),
-                      ),
-                      child: processing
-                          ? const SizedBox.square(
-                              dimension: 38,
-                              child: CircularProgressIndicator(strokeWidth: 4),
-                            )
-                          : Icon(
-                              recording
-                                  ? Icons.stop_rounded
-                                  : blocked
-                                  ? Icons.download_for_offline_rounded
-                                  : Icons.mic_rounded,
-                              size: 64,
-                            ),
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ),
-          const SizedBox(height: 14),
-          Text(primaryLabel, style: Theme.of(context).textTheme.titleLarge),
-          const SizedBox(height: 14),
-          _LevelMeter(level: recording ? level : 0, active: recording),
-          if (onCancel != null) ...[
-            const SizedBox(height: 12),
-            TextButton.icon(
-              onPressed: onCancel,
-              icon: const Icon(Icons.close_rounded),
-              label: const Text('Cancel'),
-            ),
-          ],
-        ],
-      ),
-    );
-  }
-
-  static String _formatElapsed(Duration duration) {
-    final minutes = duration.inMinutes.remainder(60).toString().padLeft(2, '0');
-    final seconds = duration.inSeconds.remainder(60).toString().padLeft(2, '0');
-    return '$minutes:$seconds';
-  }
-}
-
-class _BreathingHalo extends StatefulWidget {
-  const _BreathingHalo({required this.color});
-
-  final Color color;
-
-  @override
-  State<_BreathingHalo> createState() => _BreathingHaloState();
-}
-
-class _BreathingHaloState extends State<_BreathingHalo>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _controller;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 1500),
-    )..repeat(reverse: true);
-  }
-
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return AnimatedBuilder(
-      animation: _controller,
-      builder: (context, child) {
-        final value = Curves.easeInOut.transform(_controller.value);
-        return Container(
-          width: 108 + value * 18,
-          height: 108 + value * 18,
-          decoration: BoxDecoration(
-            shape: BoxShape.circle,
-            border: Border.all(
-              color: widget.color.withValues(alpha: 0.16 + value * 0.14),
-              width: 2,
-            ),
-          ),
-        );
-      },
-    );
-  }
-}
-
-class _LevelMeter extends StatelessWidget {
-  const _LevelMeter({required this.level, required this.active});
-
-  final double level;
-  final bool active;
-
-  @override
-  Widget build(BuildContext context) {
-    final normalized = level.clamp(0, 1);
-    return Semantics(
-      label: active ? 'Recording level' : 'Recording level idle',
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: List.generate(9, (index) {
-          final threshold = (index + 1) / 9;
-          final lit = active && normalized >= threshold * 0.72;
-          final height = 8.0 + (index.isEven ? 10.0 : 18.0);
-          return AnimatedContainer(
-            duration: const Duration(milliseconds: 130),
-            margin: const EdgeInsets.symmetric(horizontal: 3),
-            width: 8,
-            height: lit ? height + normalized * 12 : 8,
-            decoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(99),
-              color: lit
-                  ? AppPalette.accent
-                  : Colors.white.withValues(alpha: active ? 0.18 : 0.1),
-            ),
-          );
-        }),
-      ),
-    );
-  }
-}
-
-class _ResultPanel extends StatelessWidget {
-  const _ResultPanel({required this.result, required this.onCopy, super.key});
-
-  final NativeSpeechResult result;
-  final ValueChanged<String> onCopy;
-
-  @override
-  Widget build(BuildContext context) {
-    return _Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              const Icon(Icons.check_circle_rounded, color: AppPalette.accent),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  'Copied-ready text',
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              IconButton(
-                tooltip: 'Copy',
-                onPressed: () => onCopy(result.transcript),
-                icon: const Icon(Icons.copy_rounded),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          SelectableText(result.transcript),
-          const SizedBox(height: 14),
-          Wrap(
-            spacing: 8,
-            children: [
-              Chip(label: Text('${result.duration.toStringAsFixed(1)}s')),
-              Chip(label: Text(result.localeId)),
-              if (!result.onDevice) const Chip(label: Text('Not offline')),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MessagePanel extends StatelessWidget {
-  const _MessagePanel({
-    required this.icon,
-    required this.title,
-    required this.body,
-    required this.color,
-    super.key,
-  });
-
-  final IconData icon;
-  final String title;
-  final String body;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return _Panel(
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Icon(icon, color: color),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(title, style: Theme.of(context).textTheme.titleMedium),
-                const SizedBox(height: 6),
-                Text(body),
-              ],
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatusPill extends StatelessWidget {
-  const _StatusPill({required this.status, required this.recordReady});
-
-  final NativeSpeechStatus status;
-  final bool recordReady;
-
-  @override
-  Widget build(BuildContext context) {
-    final ok = status.onDeviceAvailable && status.permissionsGranted;
-    final ready = ok && recordReady;
-    final color = ready
-        ? AppPalette.accent
-        : recordReady
-        ? AppPalette.sky
-        : AppPalette.warning;
-    return Tooltip(
-      message: recordReady
-          ? status.message
-          : 'Install the selected model before recording.',
-      child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(99),
-          color: color.withValues(alpha: 0.14),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Icon(
-              ready
-                  ? Icons.offline_bolt_rounded
-                  : recordReady
-                  ? Icons.mic_external_on_rounded
-                  : Icons.download_for_offline_rounded,
-              size: 18,
-              color: color,
-            ),
-            const SizedBox(width: 6),
-            Text(
-              ready
-                  ? 'Ready'
-                  : recordReady
-                  ? 'Check mic'
-                  : 'Model needed',
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class HistoryPage extends StatelessWidget {
-  const HistoryPage({
-    required this.searchController,
-    required this.entries,
-    required this.allEntries,
-    required this.onChangedSearch,
-    required this.onCopy,
-    required this.onRetry,
-    required this.onExport,
-    required this.onClearAll,
-    required this.onDelete,
-    super.key,
-  });
-
-  final TextEditingController searchController;
-  final List<TranscriptEntry> entries;
-  final List<TranscriptEntry> allEntries;
-  final VoidCallback onChangedSearch;
-  final ValueChanged<String> onCopy;
-  final ValueChanged<TranscriptEntry> onRetry;
-  final VoidCallback onExport;
-  final VoidCallback onClearAll;
-  final ValueChanged<TranscriptEntry> onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    final totalDuration = allEntries.fold<double>(
-      0,
-      (total, entry) => total + entry.duration,
-    );
-    final historyBytes = _historyByteEstimate(allEntries);
-
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        20,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'History',
-                style: Theme.of(context).textTheme.displaySmall,
-              ),
-            ),
-            IconButton(
-              tooltip: 'Export history',
-              onPressed: allEntries.isEmpty ? null : onExport,
-              icon: const Icon(Icons.ios_share_rounded),
-            ),
-            IconButton(
-              tooltip: 'Clear history',
-              onPressed: allEntries.isEmpty ? null : onClearAll,
-              icon: const Icon(Icons.delete_sweep_rounded),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        if (allEntries.isNotEmpty) ...[
-          _HistorySummary(
-            entryCount: allEntries.length,
-            totalDuration: totalDuration,
-            storageBytes: historyBytes,
-          ),
-          const SizedBox(height: 14),
-        ],
-        TextField(
-          controller: searchController,
-          onChanged: (_) => onChangedSearch(),
-          decoration: const InputDecoration(
-            prefixIcon: Icon(Icons.search_rounded),
-            hintText: 'Search transcripts, modes, or raw text',
-          ),
-        ),
-        const SizedBox(height: 16),
-        if (entries.isEmpty)
-          _MessagePanel(
-            icon: allEntries.isEmpty
-                ? Icons.history_rounded
-                : Icons.search_off_rounded,
-            title: allEntries.isEmpty
-                ? 'No recordings yet'
-                : 'No matching recordings',
-            body: allEntries.isEmpty
-                ? 'Finished dictations appear here and stay on this device.'
-                : 'Try a different transcript, mode, or raw text search.',
-            color: AppPalette.sky,
-          )
-        else
-          for (final entry in entries) ...[
-            _HistoryCard(
-              entry: entry,
-              onCopy: onCopy,
-              onRetry: onRetry,
-              onDelete: onDelete,
-            ),
-            const SizedBox(height: 12),
-          ],
-      ],
-    );
-  }
-}
-
-class _HistoryCard extends StatelessWidget {
-  const _HistoryCard({
-    required this.entry,
-    required this.onCopy,
-    required this.onRetry,
-    required this.onDelete,
-  });
-
-  final TranscriptEntry entry;
-  final ValueChanged<String> onCopy;
-  final ValueChanged<TranscriptEntry> onRetry;
-  final ValueChanged<TranscriptEntry> onDelete;
-
-  @override
-  Widget build(BuildContext context) {
-    return _Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  entry.modeName,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              Text(entry.prettyDate),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(entry.finalText, maxLines: 4, overflow: TextOverflow.ellipsis),
-          const SizedBox(height: 12),
-          Row(
-            children: [
-              Text('${entry.duration.toStringAsFixed(1)}s'),
-              const Spacer(),
-              IconButton(
-                tooltip: 'Delete transcript',
-                onPressed: () => onDelete(entry),
-                icon: const Icon(Icons.delete_outline_rounded),
-              ),
-              IconButton(
-                tooltip: 'Re-polish',
-                onPressed: () => onRetry(entry),
-                icon: const Icon(Icons.auto_fix_high_rounded),
-              ),
-              IconButton(
-                tooltip: 'Copy',
-                onPressed: () => onCopy(entry.finalText),
-                icon: const Icon(Icons.copy_rounded),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _HistorySummary extends StatelessWidget {
-  const _HistorySummary({
-    required this.entryCount,
-    required this.totalDuration,
-    required this.storageBytes,
-  });
-
-  final int entryCount;
-  final double totalDuration;
-  final int storageBytes;
-
-  @override
-  Widget build(BuildContext context) {
-    final entryLabel = entryCount == 1 ? '1 entry' : '$entryCount entries';
-    return _Panel(
-      child: Row(
-        children: [
-          _SummaryMetric(
-            icon: Icons.receipt_long_rounded,
-            label: 'Saved',
-            value: entryLabel,
-          ),
-          const SizedBox(width: 12),
-          _SummaryMetric(
-            icon: Icons.timer_rounded,
-            label: 'Audio',
-            value: _formatDurationSeconds(totalDuration.round()),
-          ),
-          const SizedBox(width: 12),
-          _SummaryMetric(
-            icon: Icons.sd_storage_rounded,
-            label: 'History',
-            value: storageBytes == 0 ? '0 B' : _formatBytes(storageBytes),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class ModesPage extends StatefulWidget {
-  const ModesPage({
-    required this.modes,
-    required this.selectedMode,
-    required this.onSelect,
-    required this.onSaveModes,
-    super.key,
-  });
-
-  final List<DictationMode> modes;
-  final DictationMode selectedMode;
-  final ValueChanged<DictationMode> onSelect;
-  final ValueChanged<List<DictationMode>> onSaveModes;
-
-  @override
-  State<ModesPage> createState() => _ModesPageState();
-}
-
-class _ModesPageState extends State<ModesPage> {
-  Future<void> _editMode([DictationMode? existing]) async {
-    final name = TextEditingController(text: existing?.name ?? '');
-    final instruction = TextEditingController(
-      text: existing?.instruction ?? '',
-    );
-    final result = await showModalBottomSheet<DictationMode>(
-      context: context,
-      isScrollControlled: true,
-      builder: (context) => SingleChildScrollView(
-        keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-        padding: EdgeInsets.fromLTRB(
-          20,
-          20,
-          20,
-          20 + MediaQuery.viewInsetsOf(context).bottom,
-        ),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              existing == null ? 'New mode' : 'Edit mode',
-              style: Theme.of(context).textTheme.headlineSmall,
-            ),
-            const SizedBox(height: 14),
-            TextField(
-              controller: name,
-              decoration: const InputDecoration(labelText: 'Name'),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: instruction,
-              minLines: 3,
-              maxLines: 6,
-              decoration: const InputDecoration(
-                labelText: 'Offline formatting instruction',
-              ),
-            ),
-            const SizedBox(height: 16),
-            FilledButton.icon(
-              onPressed: () {
-                final trimmedName = name.text.trim();
-                final trimmedInstruction = instruction.text.trim();
-                if (trimmedName.isEmpty || trimmedInstruction.isEmpty) return;
-                Navigator.pop(
-                  context,
-                  DictationMode(
-                    id:
-                        existing?.id ??
-                        DateTime.now().microsecondsSinceEpoch.toString(),
-                    name: trimmedName,
-                    instruction: trimmedInstruction,
-                    builtIn: false,
-                  ),
-                );
-              },
-              icon: const Icon(Icons.save_rounded),
-              label: const Text('Save'),
-            ),
-          ],
-        ),
-      ),
-    );
-    if (result == null) return;
-    final modes = [...widget.modes];
-    final index = modes.indexWhere((mode) => mode.id == result.id);
-    if (index == -1) {
-      modes.add(result);
-    } else {
-      modes[index] = result;
-    }
-    widget.onSaveModes(modes);
-  }
-
-  Future<void> _confirmAndDeleteMode(DictationMode mode) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Delete mode?'),
-        content: Text('Remove the "${mode.name}" custom mode.'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context, false),
-            child: const Text('Cancel'),
-          ),
-          FilledButton(
-            onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
-          ),
-        ],
-      ),
-    );
-    if (confirmed != true) return;
-    final modes = widget.modes
-        .where((candidate) => candidate.id != mode.id)
-        .toList(growable: false);
-    widget.onSaveModes(modes.isEmpty ? DictationMode.defaults : modes);
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        20,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Modes',
-                style: Theme.of(context).textTheme.displaySmall,
-              ),
-            ),
-            IconButton.filled(
-              tooltip: 'Add mode',
-              onPressed: () => _editMode(),
-              icon: const Icon(Icons.add_rounded),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        _Panel(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.tune_rounded, color: AppPalette.accent),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Modes are local formatting presets applied after transcription. They do not download or switch AI models.',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        for (final mode in widget.modes) ...[
-          _Panel(
-            child: ListTile(
-              contentPadding: EdgeInsets.zero,
-              title: Text(mode.name),
-              subtitle: Text(mode.instruction),
-              trailing: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  if (!mode.builtIn) ...[
-                    IconButton(
-                      tooltip: 'Edit ${mode.name}',
-                      onPressed: () => _editMode(mode),
-                      icon: const Icon(Icons.edit_rounded),
-                    ),
-                    IconButton(
-                      tooltip: 'Delete ${mode.name}',
-                      onPressed: () => _confirmAndDeleteMode(mode),
-                      icon: const Icon(Icons.delete_outline_rounded),
-                    ),
-                  ],
-                  IconButton(
-                    tooltip: mode.id == widget.selectedMode.id
-                        ? '${mode.name} selected'
-                        : 'Select ${mode.name}',
-                    onPressed: () => widget.onSelect(mode),
-                    icon: Icon(
-                      mode.id == widget.selectedMode.id
-                          ? Icons.radio_button_checked_rounded
-                          : Icons.radio_button_off_rounded,
-                    ),
-                  ),
-                ],
-              ),
-              onTap: () => widget.onSelect(mode),
-            ),
-          ),
-          const SizedBox(height: 12),
-        ],
-      ],
-    );
-  }
-}
-
-class ModelsPage extends StatelessWidget {
-  const ModelsPage({
-    required this.models,
-    required this.downloadingModelIds,
-    required this.selectedModelId,
-    required this.onDownload,
-    required this.onCancelDownload,
-    required this.onRemove,
-    required this.onSelect,
-    super.key,
-  });
-
-  final List<LocalModel> models;
-  final Set<String> downloadingModelIds;
-  final String selectedModelId;
-  final ValueChanged<LocalModel> onDownload;
-  final ValueChanged<LocalModel> onCancelDownload;
-  final ValueChanged<LocalModel> onRemove;
-  final ValueChanged<LocalModel> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final aiModels = models
-        .where((model) => model.kind != ModelKind.cleanup)
-        .toList(growable: false);
-    final bundled = models
-        .where((model) => model.kind == ModelKind.cleanup)
-        .toList(growable: false);
-    final installedModels = models
-        .where(
-          (model) =>
-              model.state == ModelInstallState.installed ||
-              model.state == ModelInstallState.bundled,
-        )
-        .length;
-    final storageBytes = models.fold<int>(
-      0,
-      (total, model) => total + model.installedBytes,
-    );
-    final recordReady = models.any(
-      (model) =>
-          model.id == selectedModelId &&
-          _canRecordWithModelOnCurrentPlatform(model, _currentIosMajor()),
-    );
-
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        20,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      children: [
-        Text('Models', style: Theme.of(context).textTheme.displaySmall),
-        const SizedBox(height: 8),
-        Text(
-          'Manage offline engines and model packs. Installed packs live on this device and can be removed anytime.',
-          style: Theme.of(context).textTheme.bodyLarge,
-        ),
-        const SizedBox(height: 16),
-        _Panel(
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              const Icon(Icons.memory_rounded, color: AppPalette.accent),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Text(
-                  'Choose the offline AI model pack used for recording. The cleanup engine is bundled rule-based post-processing, not a downloaded AI model.',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 16),
-        _ModelsSummary(
-          installedModels: installedModels,
-          storageBytes: storageBytes,
-          recordReady: recordReady,
-        ),
-        const SizedBox(height: 18),
-        Text('AI model packs', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
-        for (final model in aiModels) ...[
-          _ModelCard(
-            model: model,
-            iosMajorVersion: _currentIosMajor(),
-            isSelected: selectedModelId == model.id,
-            isDownloading: downloadingModelIds.contains(model.id),
-            onDownload: onDownload,
-            onCancelDownload: onCancelDownload,
-            onRemove: onRemove,
-            onSelect: onSelect,
-          ),
-          const SizedBox(height: 12),
-        ],
-        const SizedBox(height: 8),
-        Text('Bundled engines', style: Theme.of(context).textTheme.titleLarge),
-        const SizedBox(height: 12),
-        for (final model in bundled) ...[
-          _ModelCard(
-            model: model,
-            iosMajorVersion: _currentIosMajor(),
-            isSelected: selectedModelId == model.id,
-            isDownloading: downloadingModelIds.contains(model.id),
-            onDownload: onDownload,
-            onCancelDownload: onCancelDownload,
-            onRemove: onRemove,
-            onSelect: onSelect,
-          ),
-          const SizedBox(height: 12),
-        ],
-      ],
-    );
-  }
-}
-
-int _currentIosMajor() {
-  if (!Platform.isIOS) return 99;
-  final match = RegExp(
-    r'(?:Version |OS )(\d+)',
-  ).firstMatch(Platform.operatingSystemVersion);
-  return int.tryParse(match?.group(1) ?? '') ?? 14;
-}
-
-class _ModelsSummary extends StatelessWidget {
-  const _ModelsSummary({
-    required this.installedModels,
-    required this.storageBytes,
-    required this.recordReady,
-  });
-
-  final int installedModels;
-  final int storageBytes;
-  final bool recordReady;
-
-  @override
-  Widget build(BuildContext context) {
-    return _Panel(
-      child: Row(
-        children: [
-          _SummaryMetric(
-            icon: Icons.inventory_2_rounded,
-            label: 'Installed',
-            value: '$installedModels',
-          ),
-          const SizedBox(width: 12),
-          _SummaryMetric(
-            icon: Icons.sd_storage_rounded,
-            label: 'Storage',
-            value: storageBytes == 0 ? '0 MB' : _formatBytes(storageBytes),
-          ),
-          const SizedBox(width: 12),
-          _SummaryMetric(
-            icon: recordReady
-                ? Icons.mic_external_on_rounded
-                : Icons.download_for_offline_rounded,
-            label: 'Recorder',
-            value: recordReady ? 'Ready' : 'Needs pack',
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SummaryMetric extends StatelessWidget {
-  const _SummaryMetric({
-    required this.icon,
-    required this.label,
-    required this.value,
-  });
-
-  final IconData icon;
-  final String label;
-  final String value;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Semantics(
-        label: '$label $value',
-        child: ExcludeSemantics(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Icon(icon, color: AppPalette.accent, size: 20),
-              const SizedBox(height: 8),
-              Text(
-                value,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.titleMedium,
-              ),
-              const SizedBox(height: 2),
-              Text(
-                label,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: Theme.of(context).textTheme.bodySmall,
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-  }
-}
-
-class _ModelCard extends StatelessWidget {
-  const _ModelCard({
-    required this.model,
-    required this.iosMajorVersion,
-    required this.isSelected,
-    required this.isDownloading,
-    required this.onDownload,
-    required this.onCancelDownload,
-    required this.onRemove,
-    required this.onSelect,
-  });
-
-  final LocalModel model;
-  final int iosMajorVersion;
-  final bool isSelected;
-  final bool isDownloading;
-  final ValueChanged<LocalModel> onDownload;
-  final ValueChanged<LocalModel> onCancelDownload;
-  final ValueChanged<LocalModel> onRemove;
-  final ValueChanged<LocalModel> onSelect;
-
-  @override
-  Widget build(BuildContext context) {
-    final stateLabel = switch (model.state) {
-      ModelInstallState.bundled => 'Bundled',
-      ModelInstallState.installed => 'Installed',
-      ModelInstallState.notInstalled => 'Not installed',
-      ModelInstallState.downloading => 'Downloading',
-      ModelInstallState.unavailable => 'Unavailable',
-    };
-    final effectiveLabel =
-        isSelected && model.state != ModelInstallState.notInstalled
-        ? 'Selected'
-        : stateLabel;
-    final canSelect =
-        _canRecordWithModelOnCurrentPlatform(model, iosMajorVersion) &&
-        !isDownloading;
-    final runtimeLabel = switch (model.runtime) {
-      ModelRuntime.mlx => 'MLX',
-      ModelRuntime.coreMl => 'Core ML',
-      ModelRuntime.whisperKit => 'WhisperKit',
-      ModelRuntime.appleSpeech => 'Apple Speech',
-      ModelRuntime.sherpaOnnx => 'Sherpa ONNX',
-      ModelRuntime.bundled => 'Bundled',
-    };
-    final installNote = _platformInstallNote(model);
-    final unavailableReason =
-        Platform.isAndroid &&
-            model.kind == ModelKind.transcription &&
-            model.state == ModelInstallState.installed &&
-            model.runtime != ModelRuntime.sherpaOnnx
-        ? 'Installed pack for another runtime. Choose a Sherpa ONNX pack for Android transcription.'
-        : !model.supportsIosMajor(iosMajorVersion)
-        ? 'Requires iOS ${model.minimumIosMajor}+.'
-        : model.kind == ModelKind.transcription &&
-              model.state == ModelInstallState.installed &&
-              model.runtime != ModelRuntime.whisperKit &&
-              model.runtime != ModelRuntime.appleSpeech
-        ? 'Installed pack. Native iOS runtime adapter still required.'
-        : null;
-    final actions = _modelActionButtons(
-      model: model,
-      iosMajorVersion: iosMajorVersion,
-      isSelected: isSelected,
-      isDownloading: isDownloading,
-      canSelect: canSelect,
-      onDownload: onDownload,
-      onCancelDownload: onCancelDownload,
-      onRemove: onRemove,
-      onSelect: onSelect,
-    );
-
-    return _Panel(
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(switch (model.kind) {
-                ModelKind.transcription => Icons.graphic_eq_rounded,
-                ModelKind.tts => Icons.spatial_audio_off_rounded,
-                ModelKind.cleanup => Icons.offline_bolt_rounded,
-              }),
-              const SizedBox(width: 10),
-              Expanded(
-                child: Text(
-                  model.name,
-                  style: Theme.of(context).textTheme.titleMedium,
-                ),
-              ),
-              Chip(label: Text(effectiveLabel)),
-            ],
-          ),
-          const SizedBox(height: 10),
-          Text(model.description),
-          if (installNote.isNotEmpty && unavailableReason == null) ...[
-            const SizedBox(height: 8),
-            Text(installNote, style: Theme.of(context).textTheme.bodySmall),
-          ],
-          if (unavailableReason != null) ...[
-            const SizedBox(height: 8),
-            _InlineNotice(text: unavailableReason),
-          ],
-          const SizedBox(height: 12),
-          if (isDownloading ||
-              model.state == ModelInstallState.downloading) ...[
-            LinearProgressIndicator(
-              value: model.progress == 0 ? null : model.progress,
-              semanticsLabel: '${model.name} download progress',
-            ),
-            const SizedBox(height: 10),
-          ],
-          Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            children: [
-              _MetaChip(text: model.sizeLabel),
-              _MetaChip(text: runtimeLabel),
-              _MetaChip(text: _platformRequirementLabel(model)),
-              if (model.installedFiles > 0)
-                _MetaChip(text: '${model.installedFiles} files'),
-              if (model.installedBytes > 0)
-                _MetaChip(text: _formatBytes(model.installedBytes)),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Align(
-            alignment: Alignment.centerRight,
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              alignment: WrapAlignment.end,
-              children: actions,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _MetaChip extends StatelessWidget {
-  const _MetaChip({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Chip(
-      visualDensity: VisualDensity.compact,
-      label: Text(text),
-      side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-      backgroundColor: Colors.white.withValues(alpha: 0.04),
-    );
-  }
-}
-
-List<Widget> _modelActionButtons({
-  required LocalModel model,
-  required int iosMajorVersion,
-  required bool isSelected,
-  required bool isDownloading,
-  required bool canSelect,
-  required ValueChanged<LocalModel> onDownload,
-  required ValueChanged<LocalModel> onCancelDownload,
-  required ValueChanged<LocalModel> onRemove,
-  required ValueChanged<LocalModel> onSelect,
-}) {
-  if (isDownloading || model.state == ModelInstallState.downloading) {
-    return [
-      _ActionSemantics(
-        label: 'Cancel ${model.name} download',
-        child: OutlinedButton.icon(
-          onPressed: () => onCancelDownload(model),
-          icon: const Icon(Icons.close_rounded),
-          label: const Text('Cancel'),
-        ),
-      ),
-    ];
-  }
-
-  if (model.canDownload && model.supportsIosMajor(iosMajorVersion)) {
-    return [
-      _ActionSemantics(
-        label: 'Download ${model.name}',
-        child: FilledButton.icon(
-          onPressed: () => onDownload(model),
-          icon: const Icon(Icons.download_rounded),
-          label: const Text('Download'),
-        ),
-      ),
-    ];
-  }
-
-  final actions = <Widget>[];
-  if (canSelect) {
-    actions.add(
-      _ActionSemantics(
-        label: isSelected ? '${model.name} selected' : 'Use ${model.name}',
-        child: FilledButton.icon(
-          onPressed: isSelected ? null : () => onSelect(model),
-          icon: const Icon(Icons.check_circle_rounded),
-          label: Text(isSelected ? 'Selected' : 'Use'),
-        ),
-      ),
-    );
-  }
-  if (model.canRemove) {
-    actions.add(
-      _ActionSemantics(
-        label: 'Remove ${model.name}',
-        child: OutlinedButton.icon(
-          onPressed: () => onRemove(model),
-          icon: const Icon(Icons.delete_outline_rounded),
-          label: const Text('Remove'),
-        ),
-      ),
-    );
-  }
-  if (actions.isEmpty) {
-    actions.add(const Text('Always available'));
-  }
-  return actions;
-}
-
-class _ActionSemantics extends StatelessWidget {
-  const _ActionSemantics({required this.label, required this.child});
-
-  final String label;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Semantics(
-      container: true,
-      button: true,
-      label: label,
-      child: Tooltip(
-        message: label,
-        excludeFromSemantics: true,
-        child: ExcludeSemantics(child: child),
-      ),
-    );
-  }
-}
-
-class SettingsPage extends StatelessWidget {
-  const SettingsPage({
-    required this.settings,
-    required this.status,
-    required this.keyboardStatus,
-    required this.onChanged,
-    required this.onRefreshStatus,
-    required this.onRunSetup,
-    super.key,
-  });
-
-  final AppSettings settings;
-  final NativeSpeechStatus status;
-  final KeyboardSetupStatus keyboardStatus;
-  final AppSettingsMutator onChanged;
-  final VoidCallback onRefreshStatus;
-  final VoidCallback onRunSetup;
-
-  @override
-  Widget build(BuildContext context) {
-    return ListView(
-      padding: EdgeInsets.fromLTRB(
-        20,
-        20,
-        20,
-        20 + MediaQuery.viewInsetsOf(context).bottom,
-      ),
-      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: Text(
-                'Settings',
-                style: Theme.of(context).textTheme.displaySmall,
-              ),
-            ),
-            IconButton(
-              tooltip: 'Refresh status',
-              onPressed: onRefreshStatus,
-              icon: const Icon(Icons.refresh_rounded),
-            ),
-          ],
-        ),
-        const SizedBox(height: 14),
-        _Panel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                'Setup guide',
-                style: Theme.of(context).textTheme.titleLarge,
-              ),
-              const SizedBox(height: 8),
-              Text(
-                'Replay the first-run guide for model, microphone, and keyboard setup.',
-                style: Theme.of(context).textTheme.bodyMedium,
-              ),
-              const SizedBox(height: 14),
-              FilledButton.icon(
-                onPressed: onRunSetup,
-                icon: const Icon(Icons.play_circle_rounded),
-                label: const Text('Run setup again'),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        _Panel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Privacy', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 10),
-              _PresetSelector(settings: settings, onChanged: onChanged),
-              const Divider(height: 28),
-              DropdownButtonFormField<String>(
-                initialValue: settings.localeId,
-                decoration: const InputDecoration(
-                  labelText: 'Transcription language',
-                ),
-                items: const [
-                  DropdownMenuItem(value: 'en-US', child: Text('English US')),
-                  DropdownMenuItem(value: 'en-GB', child: Text('English UK')),
-                  DropdownMenuItem(value: 'de-DE', child: Text('German')),
-                  DropdownMenuItem(value: 'fa-IR', child: Text('Persian')),
-                  DropdownMenuItem(value: 'fr-FR', child: Text('French')),
-                  DropdownMenuItem(value: 'es-ES', child: Text('Spanish')),
-                ],
-                onChanged: (value) {
-                  if (value != null) {
-                    onChanged((current) => current.copyWith(localeId: value));
-                  }
-                },
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        _Panel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Output', style: Theme.of(context).textTheme.titleLarge),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                secondary: const Icon(Icons.copy_rounded),
-                title: const Text('Auto-copy result'),
-                subtitle: const Text('Copy finished text after every run.'),
-                value: settings.autoCopy,
-                onChanged: (value) =>
-                    onChanged((current) => current.copyWith(autoCopy: value)),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                secondary: const Icon(Icons.auto_fix_high_rounded),
-                title: const Text('Smart punctuation cleanup'),
-                subtitle: const Text('Turn spoken punctuation into symbols.'),
-                value: settings.smartPunctuation,
-                onChanged: (value) => onChanged(
-                  (current) => current.copyWith(smartPunctuation: value),
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                secondary: const Icon(Icons.cleaning_services_rounded),
-                title: const Text('Remove filler words'),
-                subtitle: const Text('Drop ums and uhs during local cleanup.'),
-                value: settings.removeFillers,
-                onChanged: (value) => onChanged(
-                  (current) => current.copyWith(removeFillers: value),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        _Panel(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text('Keyboard', style: Theme.of(context).textTheme.titleLarge),
-              const SizedBox(height: 8),
-              _InlineNotice(text: keyboardStatus.message),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                secondary: const Icon(Icons.vibration_rounded),
-                title: const Text('Keyboard haptics'),
-                subtitle: const Text('Used by the Local Whisper keyboard.'),
-                value: settings.keyboardHaptics,
-                onChanged: (value) => onChanged(
-                  (current) => current.copyWith(keyboardHaptics: value),
-                ),
-              ),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                secondary: const Icon(Icons.bolt_rounded),
-                title: const Text('Keyboard quick insert'),
-                subtitle: const Text('Show punctuation and mode shortcuts.'),
-                value: settings.keyboardQuickInsert,
-                onChanged: (value) => onChanged(
-                  (current) => current.copyWith(keyboardQuickInsert: value),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        _Panel(
-          child: ExpansionTile(
-            tilePadding: EdgeInsets.zero,
-            childrenPadding: EdgeInsets.zero,
-            leading: const Icon(Icons.timer_rounded),
-            title: Text(
-              'Recording limits',
-              style: Theme.of(context).textTheme.titleLarge,
-            ),
-            subtitle: const Text('Tune short clip rejection and auto-stop.'),
-            children: [
-              const SizedBox(height: 8),
-              _NumberSetting(
-                label: 'Min seconds',
-                value: settings.minRecordingSeconds,
-                onChanged: (value) => onChanged(
-                  (current) => current.copyWith(minRecordingSeconds: value),
-                ),
-              ),
-              _NumberSetting(
-                label: 'Max seconds',
-                value: settings.maxRecordingSeconds.toDouble(),
-                onChanged: (value) => onChanged(
-                  (current) =>
-                      current.copyWith(maxRecordingSeconds: value.round()),
-                ),
-              ),
-            ],
-          ),
-        ),
-        const SizedBox(height: 14),
-        _MessagePanel(
-          icon: status.onDeviceAvailable
-              ? Icons.offline_bolt_rounded
-              : Icons.warning_amber_rounded,
-          title: status.onDeviceAvailable
-              ? 'Offline engine available'
-              : 'Offline engine unavailable',
-          body: status.message,
-          color: status.onDeviceAvailable
-              ? AppPalette.accent
-              : AppPalette.warning,
-        ),
-      ],
-    );
-  }
-}
-
-class _PresetSelector extends StatelessWidget {
-  const _PresetSelector({required this.settings, required this.onChanged});
-
-  final AppSettings settings;
-  final AppSettingsMutator onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final compact = !settings.autoCopy && !settings.removeFillers;
-    final balanced =
-        settings.autoCopy &&
-        settings.smartPunctuation &&
-        settings.removeFillers;
-    final active = compact
-        ? 'Manual'
-        : balanced
-        ? 'Balanced'
-        : 'Custom';
-
-    return SegmentedButton<String>(
-      segments: const [
-        ButtonSegment(
-          value: 'Balanced',
-          icon: Icon(Icons.auto_awesome_rounded),
-          label: Text('Auto'),
-        ),
-        ButtonSegment(
-          value: 'Manual',
-          icon: Icon(Icons.back_hand_rounded),
-          label: Text('Manual'),
-        ),
-        ButtonSegment(
-          value: 'Custom',
-          icon: Icon(Icons.tune_rounded),
-          label: Text('Custom'),
-        ),
-      ],
-      selected: {active},
-      onSelectionChanged: (selection) {
-        final value = selection.single;
-        if (value == 'Balanced') {
-          onChanged(
-            (current) => current.copyWith(
-              autoCopy: true,
-              smartPunctuation: true,
-              removeFillers: true,
-            ),
-          );
-        } else if (value == 'Manual') {
-          onChanged(
-            (current) => current.copyWith(
-              autoCopy: false,
-              smartPunctuation: true,
-              removeFillers: false,
-            ),
-          );
-        }
-      },
-    );
-  }
-}
-
-class _NumberSetting extends StatelessWidget {
-  const _NumberSetting({
-    required this.label,
-    required this.value,
-    required this.onChanged,
-  });
-
-  final String label;
-  final double value;
-  final ValueChanged<double> onChanged;
-
-  @override
-  Widget build(BuildContext context) {
-    final displayValue = label.startsWith('Max')
-        ? _formatDurationSeconds(value.round())
-        : '${value.toStringAsFixed(1)}s';
-    return Row(
-      children: [
-        SizedBox(width: 112, child: Text(label)),
-        Expanded(
-          child: Semantics(
-            label: label,
-            value: displayValue,
-            child: Slider(
-              min: label.startsWith('Min') ? 0.3 : 10,
-              max: label.startsWith('Min') ? 5 : 1200,
-              divisions: label.startsWith('Min') ? 47 : 119,
-              value: value,
-              onChanged: onChanged,
-            ),
-          ),
-        ),
-        SizedBox(
-          width: 72,
-          child: Text(displayValue, textAlign: TextAlign.end),
-        ),
-      ],
-    );
-  }
-}
-
-String _formatDurationSeconds(int seconds) {
-  if (seconds < 60) return '${seconds}s';
-  final minutes = seconds ~/ 60;
-  final remainder = seconds % 60;
-  if (remainder == 0) return '${minutes}m';
-  return '${minutes}m ${remainder}s';
-}
-
-String _platformRequirementLabel(LocalModel model) {
-  if (Platform.isAndroid) {
-    return model.runtime == ModelRuntime.bundled
-        ? 'Bundled'
-        : model.runtime == ModelRuntime.sherpaOnnx
-        ? 'Android offline'
-        : 'Other platform';
-  }
-  return 'iOS ${model.minimumIosMajor}+';
-}
-
-String _platformInstallNote(LocalModel model) {
-  if (!Platform.isAndroid) return model.installNote;
-  if (model.runtime == ModelRuntime.bundled) return model.installNote;
-  if (model.kind == ModelKind.tts) {
-    return 'Same model family as desktop Local Whisper TTS. Requires a native Android playback synthesis adapter before it can speak.';
-  }
-  if (model.runtime == ModelRuntime.sherpaOnnx) {
-    return model.installNote;
-  }
-  return 'Model pack for another Local Whisper runtime. Android transcription uses Sherpa ONNX packs.';
-}
-
-int _historyByteEstimate(List<TranscriptEntry> entries) {
-  if (entries.isEmpty) return 0;
-  return utf8
-      .encode(jsonEncode(entries.map((entry) => entry.toJson()).toList()))
-      .length;
-}
-
-class _InlineNotice extends StatelessWidget {
-  const _InlineNotice({required this.text});
-
-  final String text;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-      decoration: BoxDecoration(
-        color: const Color(0xFF211A12),
-        borderRadius: BorderRadius.circular(8),
-        border: Border.all(
-          color: const Color(0xFFE0A445).withValues(alpha: 0.35),
-        ),
-      ),
-      child: Text(text, style: Theme.of(context).textTheme.bodySmall),
-    );
-  }
-}
-
-String _formatBytes(int bytes) {
-  const units = ['B', 'KB', 'MB', 'GB'];
-  var size = bytes.toDouble();
-  var unit = 0;
-  while (size >= 1024 && unit < units.length - 1) {
-    size /= 1024;
-    unit += 1;
-  }
-  final decimals = unit == 0 || size >= 10 ? 0 : 1;
-  return '${size.toStringAsFixed(decimals)} ${units[unit]}';
-}
-
-class _Panel extends StatelessWidget {
-  const _Panel({required this.child});
-
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: AppPalette.surface,
-      shape: RoundedRectangleBorder(
-        side: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-        borderRadius: BorderRadius.circular(8),
-      ),
-      child: SizedBox(
-        width: double.infinity,
-        child: Padding(padding: const EdgeInsets.all(16), child: child),
-      ),
-    );
-  }
-}
-
-class AppTheme {
-  static ThemeData dark() {
-    final scheme = ColorScheme.fromSeed(
-      seedColor: AppPalette.accent,
-      brightness: Brightness.dark,
-      surface: AppPalette.background,
-    );
-    return ThemeData(
-      colorScheme: scheme,
-      useMaterial3: true,
-      scaffoldBackgroundColor: AppPalette.background,
-      navigationBarTheme: const NavigationBarThemeData(
-        backgroundColor: AppPalette.nav,
-        indicatorColor: Color(0xFF254237),
-      ),
-      inputDecorationTheme: InputDecorationTheme(
-        filled: true,
-        fillColor: AppPalette.surface,
-        border: OutlineInputBorder(
-          borderRadius: BorderRadius.circular(16),
-          borderSide: BorderSide(color: Colors.white.withValues(alpha: 0.08)),
-        ),
-      ),
-      textTheme: const TextTheme(
-        displaySmall: TextStyle(fontSize: 34, fontWeight: FontWeight.w800),
-        headlineSmall: TextStyle(fontSize: 24, fontWeight: FontWeight.w700),
-        titleLarge: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
-        titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
-        bodyLarge: TextStyle(fontSize: 16, color: AppPalette.textSoft),
-      ),
-    );
+  String _remoteSummary() {
+    final endpoint = _remoteEndpoint;
+    if (endpoint == null) return 'Not set up';
+    final model = _settings.remoteModel.trim();
+    final where = remoteLocationLabel(endpoint.location).toLowerCase();
+    return model.isEmpty
+        ? '${endpoint.host} ($where). Add a model name.'
+        : '${endpoint.host} ($where), model $model';
   }
 }

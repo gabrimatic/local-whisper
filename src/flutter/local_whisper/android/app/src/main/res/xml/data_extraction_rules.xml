@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12 and newer. Same rules as backup_rules.xml, for both cloud
+     backup and transfer to a new phone. Saved keys are encrypted with a
+     Keystore key that never leaves this phone, so a copy would be unreadable
+     anyway. -->
+<data-extraction-rules>
+    <cloud-backup>
+        <exclude domain="file" path="models/" />
+        <exclude domain="file" path="history.json" />
+        <exclude domain="file" path="history.json.tmp" />
+        <exclude domain="root" path="app_flutter/" />
+        <exclude domain="sharedpref" path="local_whisper_setup.xml" />
+        <exclude domain="sharedpref" path="local_whisper_secrets.xml" />
+    </cloud-backup>
+    <device-transfer>
+        <exclude domain="file" path="models/" />
+        <exclude domain="file" path="history.json" />
+        <exclude domain="file" path="history.json.tmp" />
+        <exclude domain="root" path="app_flutter/" />
+        <exclude domain="sharedpref" path="local_whisper_setup.xml" />
+        <exclude domain="sharedpref" path="local_whisper_secrets.xml" />
+    </device-transfer>
+</data-extraction-rules>

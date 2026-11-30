@@ -1,10 +1,52 @@
 import 'models.dart';
 
 class TextPolisher {
+  // Only sounds that are never words. "like", "you know" and "I mean" carry
+  // meaning too often ("I like it") to be deleted by a rule.
   static final _fillerPattern = RegExp(
-    r'\b(um+|uh+|erm+|ah+|like|you know|i mean)\b[,]?\s*',
+    r'(?<![\p{L}\p{N}])(?:um+|uh+|erm+|ah+)(?![\p{L}\p{N}])[,]?[ \t]*',
     caseSensitive: false,
+    unicode: true,
   );
+
+  static final _spokenCommands = <RegExp, String>{
+    _command('new paragraph'): '\n\n',
+    _command('new line'): '\n',
+    _command('question mark'): '?',
+    _command('exclamation mark'): '!',
+    _command('semicolon'): ';',
+    _command('colon'): ':',
+    _command('comma'): ',',
+    _command('period'): '.',
+  };
+
+  static RegExp _command(String words) => RegExp(
+    '(?<![\\p{L}\\p{N}])${words.replaceAll(' ', r'\s+')}(?![\\p{L}\\p{N}])',
+    caseSensitive: false,
+    unicode: true,
+  );
+
+  static const _terminalMarks = '.!?…。！？؟۔';
+  static const _closingMarks = '"\'”’)]}»';
+  static final _noFinalPeriodScript = RegExp(
+    r'[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]',
+    unicode: true,
+  );
+  static const _abbreviations = {
+    'e.g',
+    'i.e',
+    'etc',
+    'vs',
+    'mr',
+    'mrs',
+    'ms',
+    'dr',
+    'prof',
+    'approx',
+    'z.b',
+    'd.h',
+    'u.a',
+  };
 
   String polish(
     String input, {
@@ -15,7 +57,9 @@ class TextPolisher {
     var text = input.trim();
     if (text.isEmpty) return text;
 
-    text = _applyDictationCommands(text);
+    if (smartPunctuation) {
+      text = _applyDictationCommands(text);
+    }
     if (removeFillers) {
       text = text.replaceAll(_fillerPattern, '');
     }
@@ -25,6 +69,7 @@ class TextPolisher {
         .join('\n')
         .replaceAll(RegExp(r'\n{3,}'), '\n\n')
         .trim();
+    if (text.isEmpty) return text;
     if (smartPunctuation) {
       text = _fixPunctuation(text);
     }
@@ -33,18 +78,8 @@ class TextPolisher {
   }
 
   String _applyDictationCommands(String text) {
-    final replacements = <RegExp, String>{
-      RegExp(r'\bnew paragraph\b', caseSensitive: false): '\n\n',
-      RegExp(r'\bnew line\b', caseSensitive: false): '\n',
-      RegExp(r'\bperiod\b', caseSensitive: false): '.',
-      RegExp(r'\bcomma\b', caseSensitive: false): ',',
-      RegExp(r'\bquestion mark\b', caseSensitive: false): '?',
-      RegExp(r'\bexclamation mark\b', caseSensitive: false): '!',
-      RegExp(r'\bcolon\b', caseSensitive: false): ':',
-      RegExp(r'\bsemicolon\b', caseSensitive: false): ';',
-    };
     var output = text;
-    for (final entry in replacements.entries) {
+    for (final entry in _spokenCommands.entries) {
       output = output.replaceAll(entry.key, entry.value);
     }
     return output;
@@ -52,36 +87,90 @@ class TextPolisher {
 
   String _fixPunctuation(String text) {
     var output = text
-        .replaceAllMapped(RegExp(r'\s+([,.!?;:])'), (match) => match.group(1)!)
         .replaceAllMapped(
-          RegExp(r'([,.!?;:])([^\s\n])'),
-          (match) => '${match.group(1)!} ${match.group(2)!}',
+          RegExp(r'[ \t]+([,.!?;:…؟،])'),
+          (match) => match.group(1)!,
         )
-        .replaceAll(RegExp(r'\s+\n'), '\n')
-        .replaceAll(RegExp(r'\n\s+'), '\n')
+        // A comma or sentence mark glued to the next word gets its space.
+        // Digits are left alone so 1,000 and 3.5 stay intact.
+        .replaceAllMapped(
+          RegExp(r'([,;!?؟،])(?=\p{L})', unicode: true),
+          (match) => '${match.group(1)!} ',
+        )
+        // A full stop or colon only splits a lowercase word from a capital,
+        // which keeps domains (example.com), times (10:30) and decimals.
+        .replaceAllMapped(
+          RegExp(r'(?<=\p{Ll})([.:])(?=\p{Lu})', unicode: true),
+          (match) => '${match.group(1)!} ',
+        )
+        .replaceAll(RegExp(r'[ \t]+\n'), '\n')
+        .replaceAll(RegExp(r'\n[ \t]+'), '\n')
         .trim();
-    if (!RegExp(r'[.!?]$').hasMatch(output)) {
+    if (!_endsWithTerminalMark(output)) {
       output = '$output.';
     }
     return _capitalizeSentences(output);
   }
 
+  bool _endsWithTerminalMark(String text) {
+    var index = text.length - 1;
+    while (index >= 0 && _closingMarks.contains(text[index])) {
+      index -= 1;
+    }
+    if (index < 0) return true;
+    final last = text[index];
+    if (_terminalMarks.contains(last) || last == ':' || last == ';') {
+      return true;
+    }
+    return _noFinalPeriodScript.hasMatch(last);
+  }
+
   String _capitalizeSentences(String text) {
     final buffer = StringBuffer();
-    var shouldCapitalize = true;
-    for (final rune in text.runes) {
-      final char = String.fromCharCode(rune);
-      if (shouldCapitalize && RegExp(r'[A-Za-z]').hasMatch(char)) {
+    var capitalizeNext = true;
+    var afterTerminal = false;
+    final lowercase = RegExp(r'\p{Ll}', unicode: true);
+    for (var index = 0; index < text.length; index += 1) {
+      final char = text[index];
+      final isSpace = char == ' ' || char == '\t';
+      if (afterTerminal) {
+        if (isSpace) {
+          capitalizeNext = true;
+          afterTerminal = false;
+        } else if (!_closingMarks.contains(char)) {
+          afterTerminal = false;
+        }
+      }
+      if (capitalizeNext && lowercase.hasMatch(char)) {
         buffer.write(char.toUpperCase());
-        shouldCapitalize = false;
+        capitalizeNext = false;
       } else {
+        if (capitalizeNext && !isSpace && !_openingMark(char)) {
+          capitalizeNext = false;
+        }
         buffer.write(char);
       }
-      if ('.!?\n'.contains(char)) {
-        shouldCapitalize = true;
+      if (char == '\n') {
+        capitalizeNext = true;
+        afterTerminal = false;
+      } else if (_terminalMarks.contains(char) &&
+          !_endsWithAbbreviation(text, index)) {
+        afterTerminal = true;
       }
     }
     return buffer.toString();
+  }
+
+  bool _openingMark(String char) => '"\'“‘([{«-'.contains(char);
+
+  bool _endsWithAbbreviation(String text, int dotIndex) {
+    if (text[dotIndex] != '.') return false;
+    var start = dotIndex;
+    while (start > 0 && RegExp(r'[A-Za-z.]').hasMatch(text[start - 1])) {
+      start -= 1;
+    }
+    final token = text.substring(start, dotIndex).toLowerCase();
+    return _abbreviations.contains(token);
   }
 
   String _applyMode(String text, DictationMode mode) {
@@ -111,12 +200,9 @@ class TextPolisher {
     caseSensitive: false,
   );
 
-  /// Custom dictation modes have no built-in id to switch on, but their
-  /// "Offline formatting instruction" text promises to shape the output —
-  /// this app is fully local/offline with no LLM to interpret free-form
-  /// instructions, so this matches the same deterministic keyword families
-  /// covered by the built-in modes rather than leaving custom instructions
-  /// with no effect at all.
+  /// Custom modes have no built-in id to switch on, but their instruction
+  /// promises to shape the output. Cleanup is rule-based, so the same keyword
+  /// families the built-in modes cover pick the formatting.
   String _applyCustomInstruction(String text, String instruction) {
     if (_bulletInstructionPattern.hasMatch(instruction)) return _notes(text);
     if (_conciseInstructionPattern.hasMatch(instruction)) {
@@ -130,7 +216,7 @@ class TextPolisher {
 
   String _notes(String text) {
     final sentences = text
-        .split(RegExp(r'(?<=[.!?])\s+'))
+        .split(RegExp(r'(?<=[.!?…。！？؟])\s+'))
         .map((line) => line.trim())
         .where((line) => line.isNotEmpty);
     return sentences.map((line) => '- $line').join('\n');

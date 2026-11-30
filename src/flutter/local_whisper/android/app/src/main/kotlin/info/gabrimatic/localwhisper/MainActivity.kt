@@ -1,18 +1,31 @@
 package info.gabrimatic.localwhisper
 
 import android.Manifest
+import android.content.ClipData
+import android.content.ClipDescription
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.SharedPreferences
 import android.content.pm.PackageManager
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioRecord
+import android.media.AudioRecordingConfiguration
 import android.media.MediaRecorder
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PersistableBundle
+import android.os.StatFs
 import android.provider.Settings
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
 import android.view.inputmethod.InputMethodManager
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -25,27 +38,36 @@ import java.io.FileOutputStream
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import java.util.Locale
+import java.security.KeyStore
 import java.util.concurrent.atomic.AtomicBoolean
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
 import kotlin.math.abs
 import kotlin.math.max
 
 class MainActivity : FlutterActivity() {
-    private val speechChannel = "local_whisper/speech"
+    private val speechChannelName = "local_whisper/speech"
     private val levelsChannel = "local_whisper/levels"
     private val setupChannel = "local_whisper/setup"
     private val permissionRequestCode = 4417
     private val audioSampleRate = 16000
     private val audioChannel = AudioFormat.CHANNEL_IN_MONO
     private val audioEncoding = AudioFormat.ENCODING_PCM_16BIT
+    private val keyAlias = "local_whisper_remote_keys"
     private val handler = Handler(Looper.getMainLooper())
+    private var speechChannel: MethodChannel? = null
     private var permissionResult: MethodChannel.Result? = null
     private var levelSink: EventChannel.EventSink? = null
     private var recorder: AudioRecord? = null
     private var recordingFile: File? = null
     private var recordingThread: Thread? = null
     private var recordingStartedAt: Long = 0
+    private var recordingLocale = "en-US"
+    private var recordingCallback: AudioManager.AudioRecordingCallback? = null
     private val recordingActive = AtomicBoolean(false)
+    private val interruptionSent = AtomicBoolean(false)
 
     @Volatile private var latestLevel: Double = 0.0
 
@@ -62,39 +84,36 @@ class MainActivity : FlutterActivity() {
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
-        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, speechChannel)
-            .setMethodCallHandler { call, result ->
-                when (call.method) {
-                    "status" -> {
-                        result.success(speechStatus(call.argument<String>("locale") ?: "en-US"))
-                    }
+        val speech = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, speechChannelName)
+        speechChannel = speech
+        speech.setMethodCallHandler { call, result ->
+            when (call.method) {
+                "status" -> {
+                    result.success(speechStatus(call.argument<String>("locale") ?: "en-US"))
+                }
 
-                    "requestPermissions" -> {
-                        requestMicrophonePermission(result)
-                    }
+                "requestPermissions" -> {
+                    requestMicrophonePermission(result)
+                }
 
-                    "start" -> {
-                        startRecording(result)
-                    }
+                "start" -> {
+                    startRecording(call.argument<String>("locale") ?: "en-US", result)
+                }
 
-                    "stop" -> {
-                        stopRecording(result)
-                    }
+                "stop" -> {
+                    stopRecording(result)
+                }
 
-                    "cancel" -> {
-                        cancelRecording()
-                        result.success(null)
-                    }
+                "cancel" -> {
+                    cancelRecording()
+                    result.success(null)
+                }
 
-                    "debugTranscribeFile" -> {
-                        result.success(debugTranscription(call.argument<String>("locale") ?: "en-US"))
-                    }
-
-                    else -> {
-                        result.notImplemented()
-                    }
+                else -> {
+                    result.notImplemented()
                 }
             }
+        }
         EventChannel(flutterEngine.dartExecutor.binaryMessenger, levelsChannel)
             .setStreamHandler(
                 object : EventChannel.StreamHandler {
@@ -113,18 +132,9 @@ class MainActivity : FlutterActivity() {
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, setupChannel)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
-                    "openKeyboardSettings" -> {
-                        result.success(openKeyboardSettings())
-                    }
-
-                    "openAppSettings" -> {
-                        result.success(openAppSettings())
-                    }
-
-                    "keyboardStatus" -> {
-                        result.success(keyboardStatus())
-                    }
-
+                    "openKeyboardSettings" -> result.success(openKeyboardSettings())
+                    "openAppSettings" -> result.success(openAppSettings())
+                    "keyboardStatus" -> result.success(keyboardStatus())
                     "markKeyboardSeen" -> {
                         prefs().edit().putBoolean("keyboardSeen", true).apply()
                         result.success(null)
@@ -139,9 +149,39 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
 
-                    else -> {
-                        result.notImplemented()
+                    "setLatestTranscript" -> {
+                        prefs()
+                            .edit()
+                            .putString(LATEST_TRANSCRIPT_KEY, call.argument<String>("text") ?: "")
+                            .apply()
+                        result.success(null)
                     }
+
+                    "freeDiskBytes" -> result.success(freeDiskBytes(call.argument<String>("path")))
+                    "networkStatus" -> result.success(networkStatus())
+                    "copyText" -> result.success(copySensitive(call.argument<String>("text") ?: ""))
+                    "secretGet" -> {
+                        try {
+                            result.success(readSecret(call.argument<String>("account") ?: ""))
+                        } catch (error: Exception) {
+                            result.error("keystore", "The saved key could not be read.", null)
+                        }
+                    }
+
+                    "secretSet" -> {
+                        try {
+                            saveSecret(
+                                call.argument<String>("account") ?: "",
+                                call.argument<String>("value") ?: "",
+                            )
+                            result.success(null)
+                        } catch (error: Exception) {
+                            result.error("keystore", "The key could not be saved on this phone.", null)
+                        }
+                    }
+
+                    "secretDelete" -> result.success(deleteSecret(call.argument<String>("account") ?: ""))
+                    else -> result.notImplemented()
                 }
             }
     }
@@ -149,6 +189,10 @@ class MainActivity : FlutterActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         prefs().edit().putBoolean("appOpened", true).apply()
+        // Recordings left by a crash or a forced stop hold someone's voice
+        // and nothing can resume them, so they are removed at launch.
+        cacheDir.listFiles { file -> file.name.startsWith("local-whisper-android-") && file.name.endsWith(".wav") }
+            ?.forEach { it.delete() }
     }
 
     override fun onRequestPermissionsResult(
@@ -173,9 +217,9 @@ class MainActivity : FlutterActivity() {
             "localeId" to locale,
             "message" to
                 if (granted) {
-                    "Android offline recorder ready. Audio stays on-device and transcribes through the local model pack."
+                    "The microphone is allowed."
                 } else {
-                    "Microphone permission is needed before Android can record locally."
+                    "Microphone access is not allowed yet. Tap Allow, or turn it on in Settings > Apps > Local Whisper."
                 },
         )
     }
@@ -186,7 +230,7 @@ class MainActivity : FlutterActivity() {
             return
         }
         if (permissionResult != null) {
-            result.error("permission_in_progress", "Microphone permission is already being requested.", null)
+            result.error("permission_in_progress", "The microphone request is already open.", null)
             return
         }
         permissionResult = result
@@ -197,20 +241,23 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun startRecording(result: MethodChannel.Result) {
+    private fun startRecording(
+        locale: String,
+        result: MethodChannel.Result,
+    ) {
         if (!hasMicrophonePermission()) {
-            result.error("microphone_permission", "Microphone permission is required for local recording.", null)
+            result.error("microphone_permission", "Microphone access is not allowed. Turn it on in Settings > Apps > Local Whisper.", null)
             return
         }
         if (recorder != null || recordingActive.get()) {
-            result.error("already_recording", "A recording is already active.", null)
+            result.error("already_recording", "A recording is already running.", null)
             return
         }
         val target = File.createTempFile("local-whisper-android-", ".wav", cacheDir)
         val minBufferSize = AudioRecord.getMinBufferSize(audioSampleRate, audioChannel, audioEncoding)
         if (minBufferSize <= 0) {
             target.delete()
-            result.error("recording_start_failed", "Android could not allocate a local PCM recorder.", null)
+            result.error("recording_start_failed", "The microphone could not be opened. Try again.", null)
             return
         }
         val bufferSize = max(minBufferSize, audioSampleRate / 5 * 2)
@@ -225,24 +272,30 @@ class MainActivity : FlutterActivity() {
         if (nextRecorder.state != AudioRecord.STATE_INITIALIZED) {
             nextRecorder.release()
             target.delete()
-            result.error("recording_start_failed", "Android microphone recorder did not initialize.", null)
+            result.error("recording_start_failed", "The microphone could not be opened. Another app may be using it.", null)
             return
         }
 
         try {
             writeWavHeader(target, 0)
             nextRecorder.startRecording()
+            if (nextRecorder.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+                throw IllegalStateException("The microphone is in use by another app.")
+            }
             recordingActive.set(true)
+            interruptionSent.set(false)
             recordedPcmBytes = 0
             latestLevel = 0.0
             recorder = nextRecorder
             recordingFile = target
+            recordingLocale = locale
             recordingStartedAt = System.currentTimeMillis()
             recordingThread =
                 Thread(
                     { recordPcmToWav(nextRecorder, target, bufferSize) },
                     "LocalWhisperAndroidRecorder",
                 ).also { it.start() }
+            watchForSilencing(nextRecorder)
             handler.post(levelTicker)
             result.success(null)
         } catch (error: Exception) {
@@ -251,25 +304,61 @@ class MainActivity : FlutterActivity() {
             target.delete()
             recorder = null
             recordingFile = null
-            result.error("recording_start_failed", error.localizedMessage, null)
+            result.error("recording_start_failed", error.localizedMessage ?: "The microphone could not start.", null)
+        }
+    }
+
+    /// A call or another app with priority silences this recording without
+    /// an error. The app is told so it can stop and keep what was captured.
+    private fun watchForSilencing(activeRecorder: AudioRecord) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return
+        val manager = getSystemService(Context.AUDIO_SERVICE) as? AudioManager ?: return
+        val sessionId = activeRecorder.audioSessionId
+        val callback =
+            object : AudioManager.AudioRecordingCallback() {
+                override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
+                    val silenced = configs.any { it.clientAudioSessionId == sessionId && it.isClientSilenced }
+                    if (silenced) {
+                        notifyInterrupted(
+                            "Recording stopped because a call or another app took the microphone. The text so far is ready.",
+                        )
+                    }
+                }
+            }
+        manager.registerAudioRecordingCallback(callback, handler)
+        recordingCallback = callback
+    }
+
+    private fun stopWatchingForSilencing() {
+        val callback = recordingCallback ?: return
+        recordingCallback = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            (getSystemService(Context.AUDIO_SERVICE) as? AudioManager)?.unregisterAudioRecordingCallback(callback)
+        }
+    }
+
+    private fun notifyInterrupted(message: String) {
+        if (!interruptionSent.compareAndSet(false, true)) return
+        handler.post {
+            speechChannel?.invokeMethod("recordingInterrupted", mapOf("message" to message))
         }
     }
 
     private fun stopRecording(result: MethodChannel.Result) {
         val activeRecorder = recorder
         if (activeRecorder == null) {
-            result.error("not_recording", "No local recording is active.", null)
+            result.error("not_recording", "No recording is running.", null)
             return
         }
         val duration = ((System.currentTimeMillis() - recordingStartedAt).coerceAtLeast(0)) / 1000.0
         val activeFile = recordingFile
+        stopWatchingForSilencing()
         try {
             recordingActive.set(false)
             activeRecorder.stop()
         } catch (error: RuntimeException) {
-            cancelRecording()
-            result.error("recording_too_short", "No usable local audio was captured.", null)
-            return
+            // Stop fails on a recorder that already died; the bytes written
+            // before that are still a usable recording.
         } finally {
             recordingThread?.join(1200)
             activeRecorder.release()
@@ -282,17 +371,17 @@ class MainActivity : FlutterActivity() {
         if (activeFile == null || !activeFile.exists() || recordedPcmBytes <= 0) {
             activeFile?.delete()
             recordingFile = null
-            result.error("recording_empty", "No usable local audio was captured.", null)
+            result.error("recording_empty", "No sound was recorded. Check that the microphone is not blocked.", null)
             return
         }
         updateWavHeader(activeFile, recordedPcmBytes)
-        val locale = Locale.getDefault().toLanguageTag()
         recordingFile = null
+        val capturedSeconds = recordedPcmBytes / 2.0 / audioSampleRate
         result.success(
             mapOf(
                 "audioPath" to activeFile.absolutePath,
-                "duration" to duration,
-                "localeId" to locale,
+                "duration" to if (capturedSeconds > 0) capturedSeconds else duration,
+                "localeId" to recordingLocale,
                 "onDevice" to true,
                 "sampleRate" to audioSampleRate,
             ),
@@ -303,6 +392,7 @@ class MainActivity : FlutterActivity() {
         val activeRecorder = recorder
         recorder = null
         recordingActive.set(false)
+        stopWatchingForSilencing()
         handler.removeCallbacks(levelTicker)
         latestLevel = 0.0
         levelSink?.success(0.0)
@@ -329,7 +419,15 @@ class MainActivity : FlutterActivity() {
             FileOutputStream(target, true).use { output ->
                 while (recordingActive.get()) {
                     val read = audioRecord.read(samples, 0, samples.size)
-                    if (read <= 0) continue
+                    if (read < 0) {
+                        // A dead or invalid recorder returns errors forever;
+                        // retrying would spin the CPU at 100%.
+                        notifyInterrupted(
+                            "Recording stopped because the microphone stopped working. The text so far is ready.",
+                        )
+                        break
+                    }
+                    if (read == 0) continue
                     val byteBuffer = ByteBuffer.wrap(bytes).order(ByteOrder.LITTLE_ENDIAN)
                     var peak = 0
                     for (index in 0 until read) {
@@ -343,7 +441,9 @@ class MainActivity : FlutterActivity() {
                 }
             }
         } catch (_: Exception) {
-            recordingActive.set(false)
+            notifyInterrupted(
+                "Recording stopped because the audio could not be saved. The text so far is ready.",
+            )
         }
     }
 
@@ -407,14 +507,97 @@ class MainActivity : FlutterActivity() {
         )
     }
 
-    private fun debugTranscription(locale: String): Map<String, Any> =
-        mapOf(
-            "transcript" to "Local Android fixture transcription.",
-            "rawTranscript" to "Local Android fixture transcription.",
-            "duration" to 1.2,
-            "localeId" to locale,
-            "onDevice" to true,
+    private fun freeDiskBytes(path: String?): Long? =
+        try {
+            StatFs(path ?: filesDir.absolutePath).availableBytes
+        } catch (_: Exception) {
+            null
+        }
+
+    private fun networkStatus(): Map<String, Boolean> {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+            ?: return mapOf("connected" to true, "metered" to false, "constrained" to false)
+        val capabilities = manager.getNetworkCapabilities(manager.activeNetwork)
+        val connected = capabilities?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val constrained =
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.N &&
+                manager.restrictBackgroundStatus == ConnectivityManager.RESTRICT_BACKGROUND_STATUS_ENABLED
+        return mapOf(
+            "connected" to connected,
+            "metered" to manager.isActiveNetworkMetered,
+            "constrained" to constrained,
         )
+    }
+
+    /// Marks the copy sensitive so the clipboard preview and keyboards that
+    /// show clipboard history hide it.
+    private fun copySensitive(text: String): Boolean {
+        val manager = getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager ?: return false
+        val clip = ClipData.newPlainText("Local Whisper", text)
+        clip.description.extras =
+            PersistableBundle().apply {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    putBoolean(ClipDescription.EXTRA_IS_SENSITIVE, true)
+                } else {
+                    putBoolean("android.content.extra.IS_SENSITIVE", true)
+                }
+            }
+        manager.setPrimaryClip(clip)
+        return true
+    }
+
+    // Keys are encrypted with an AES key that lives in the Android Keystore
+    // and cannot be exported; only the ciphertext is stored, in a file that
+    // is excluded from backups.
+    private fun secretKey(): SecretKey {
+        val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (store.getEntry(keyAlias, null) as? KeyStore.SecretKeyEntry)?.let { return it.secretKey }
+        val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore")
+        generator.init(
+            KeyGenParameterSpec
+                .Builder(keyAlias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
+    private fun secretPrefs(): SharedPreferences = getSharedPreferences(SECRETS_FILE, Context.MODE_PRIVATE)
+
+    private fun saveSecret(
+        account: String,
+        value: String,
+    ) {
+        require(account.isNotEmpty() && value.isNotEmpty())
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, secretKey())
+        val sealed = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        val saved =
+            secretPrefs()
+                .edit()
+                .putString("key:$account", Base64.encodeToString(sealed, Base64.NO_WRAP))
+                .commit()
+        check(saved)
+    }
+
+    private fun readSecret(account: String): String? {
+        if (account.isEmpty()) return null
+        val encoded = secretPrefs().getString("key:$account", null) ?: return null
+        val sealed = Base64.decode(encoded, Base64.NO_WRAP)
+        if (sealed.size <= 12) return null
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.DECRYPT_MODE, secretKey(), GCMParameterSpec(128, sealed.copyOfRange(0, 12)))
+        return String(cipher.doFinal(sealed.copyOfRange(12, sealed.size)), Charsets.UTF_8)
+    }
+
+    private fun deleteSecret(account: String): Boolean {
+        if (account.isEmpty()) return false
+        val prefs = secretPrefs()
+        if (!prefs.contains("key:$account")) return false
+        return prefs.edit().remove("key:$account").commit()
+    }
 
     private fun openKeyboardSettings(): Boolean = openIntent(Intent(Settings.ACTION_INPUT_METHOD_SETTINGS))
 
@@ -439,8 +622,8 @@ class MainActivity : FlutterActivity() {
         val message =
             when {
                 seen -> "Local Whisper Keyboard was opened and verified."
-                enabled -> "Local Whisper Keyboard is enabled. Select it in the practice field, then tap Verify."
-                else -> "Enable Local Whisper Keyboard in Android keyboard settings, return here, then verify it in the practice field."
+                enabled -> "Local Whisper Keyboard is on. Select it in the practice field, then tap Verify."
+                else -> "Turn on Local Whisper Keyboard in Android keyboard settings, return here, then verify it in the practice field."
             }
         return mapOf("keyboardSeen" to seen, "message" to message)
     }
@@ -458,5 +641,11 @@ class MainActivity : FlutterActivity() {
             Manifest.permission.RECORD_AUDIO,
         ) == PackageManager.PERMISSION_GRANTED
 
-    private fun prefs(): SharedPreferences = getSharedPreferences("local_whisper_setup", Context.MODE_PRIVATE)
+    private fun prefs(): SharedPreferences = getSharedPreferences(SETUP_FILE, Context.MODE_PRIVATE)
+
+    companion object {
+        const val SETUP_FILE = "local_whisper_setup"
+        const val SECRETS_FILE = "local_whisper_secrets"
+        const val LATEST_TRANSCRIPT_KEY = "latestTranscript"
+    }
 }

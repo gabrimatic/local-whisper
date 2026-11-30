@@ -1,130 +1,353 @@
+import 'dart:async';
 import 'dart:io';
 import 'dart:isolate';
 import 'dart:math' as math;
+import 'dart:typed_data';
 
 import 'package:sherpa_onnx/sherpa_onnx.dart' as sherpa;
 
+import 'audio_chunks.dart';
 import 'models.dart';
 
+class SherpaTranscriptionCanceled implements Exception {
+  const SherpaTranscriptionCanceled();
+
+  @override
+  String toString() => 'Transcription canceled.';
+}
+
+/// Android transcription. The recognizer lives in one long-running worker
+/// isolate so the 0.7 to 1 GB model is loaded once (and can be preloaded
+/// after install) instead of on every recording, and the UI isolate never
+/// blocks on inference.
 class SherpaSpeechService {
+  _SherpaWorker? _worker;
+
+  Future<void> prepare({required String model, required String modelPath}) {
+    return _ensureWorker(model, modelPath);
+  }
+
+  bool isReady(String model, String modelPath) {
+    final worker = _worker;
+    return worker != null &&
+        worker.model == model &&
+        worker.modelPath == modelPath &&
+        worker.isLoaded;
+  }
+
   Future<NativeSpeechResult> transcribeFile({
     required String audioPath,
     required String model,
     required String modelPath,
-    required String locale,
+    required TranscriptionLanguage language,
     required double duration,
   }) async {
-    final payload =
-        await Isolate.run(
-          () => _transcribeWithSherpaPayload(
-            audioPath: audioPath,
-            model: model,
-            modelPath: modelPath,
-            locale: locale,
-            duration: duration,
-          ),
-        ).whenComplete(() async {
-          try {
-            await File(audioPath).delete();
-          } catch (_) {
-            // Temporary recording cleanup is best-effort.
-          }
-        });
+    if (!File(audioPath).existsSync()) {
+      throw const LocalWhisperException(
+        'The recording file is missing. Record again.',
+      );
+    }
+    if (modelPath.isEmpty || !Directory(modelPath).existsSync()) {
+      throw LocalWhisperException(
+        'Download ${_displayModelName(model)} before recording.',
+      );
+    }
+    await _ensureWorker(model, modelPath);
+    final worker = _worker!;
+    final startedAt = DateTime.now();
+    final payload = await worker.transcribe(
+      audioPath: audioPath,
+      language: language.englishName ?? '',
+    );
     final error = payload['error'] as String?;
     if (error != null && error.isNotEmpty) {
       throw LocalWhisperException(error);
     }
-    return NativeSpeechResult.fromJson(payload);
-  }
-
-  void dispose() {}
-}
-
-Map<String, Object?> _transcribeWithSherpaPayload({
-  required String audioPath,
-  required String model,
-  required String modelPath,
-  required String locale,
-  required double duration,
-}) {
-  try {
-    final result = _transcribeWithSherpa(
-      audioPath: audioPath,
-      model: model,
-      modelPath: modelPath,
-      locale: locale,
-      duration: duration,
-    );
-    return {
-      'transcript': result.transcript,
-      'rawTranscript': result.rawTranscript,
-      'duration': result.duration,
-      'localeId': result.localeId,
-      'onDevice': result.onDevice,
-      'engine': result.engine,
-      'modelId': result.modelId,
-      'elapsedMs': result.elapsedMs,
-      'rtf': result.rtf,
-    };
-  } catch (error) {
-    return {'error': error.toString()};
-  }
-}
-
-NativeSpeechResult _transcribeWithSherpa({
-  required String audioPath,
-  required String model,
-  required String modelPath,
-  required String locale,
-  required double duration,
-}) {
-  final file = File(audioPath);
-  if (!file.existsSync()) {
-    throw const LocalWhisperException(
-      'Recorded audio file is missing before transcription.',
-    );
-  }
-  if (modelPath.isEmpty || !Directory(modelPath).existsSync()) {
-    throw LocalWhisperException(
-      'Download ${_displayModelName(model)} before recording.',
-    );
-  }
-
-  sherpa.initBindings();
-  final config = _recognizerConfig(model: model, modelPath: modelPath);
-  final recognizer = sherpa.OfflineRecognizer(config);
-  final stream = recognizer.createStream();
-  final startedAt = DateTime.now();
-  try {
-    final wave = sherpa.readWave(audioPath);
-    if (wave.sampleRate <= 0 || wave.samples.isEmpty) {
-      throw const LocalWhisperException(
-        'Recorded audio could not be read as WAV.',
-      );
-    }
-    stream.acceptWaveform(samples: wave.samples, sampleRate: wave.sampleRate);
-    recognizer.decode(stream);
-    final result = recognizer.getResult(stream);
-    final text = result.text.trim();
+    final text = (payload['text'] as String? ?? '').trim();
     if (text.isEmpty) {
       throw const LocalWhisperException('No speech was detected.');
     }
     final elapsed = DateTime.now().difference(startedAt);
+    final detected = payload['lang'] as String? ?? '';
     return NativeSpeechResult(
       transcript: text,
       rawTranscript: text,
       duration: duration,
-      localeId: result.lang.isNotEmpty ? result.lang : locale,
+      localeId: detected.isNotEmpty ? detected : language.id,
       onDevice: true,
-      engine: 'sherpa_onnx',
+      engine: _displayModelName(model),
       modelId: model,
       elapsedMs: elapsed.inMilliseconds,
       rtf: duration > 0 ? elapsed.inMilliseconds / 1000 / duration : null,
     );
-  } finally {
-    stream.free();
-    recognizer.free();
   }
+
+  /// Stops the request in flight after the part being decoded. The model
+  /// stays loaded for the next recording.
+  void cancel() => _worker?.cancelCurrent();
+
+  /// Frees the model, for example when its pack is removed.
+  void release(String model) {
+    final worker = _worker;
+    if (worker == null || worker.model != model) return;
+    _worker = null;
+    worker.dispose();
+  }
+
+  void dispose() {
+    _worker?.dispose();
+    _worker = null;
+  }
+
+  Future<void> _ensureWorker(String model, String modelPath) async {
+    final existing = _worker;
+    if (existing != null &&
+        existing.model == model &&
+        existing.modelPath == modelPath &&
+        !existing.isDead) {
+      return existing.ready;
+    }
+    existing?.dispose();
+    final worker = _SherpaWorker(model, modelPath);
+    _worker = worker;
+    try {
+      await worker.ready;
+    } catch (_) {
+      if (identical(_worker, worker)) _worker = null;
+      worker.dispose();
+      rethrow;
+    }
+  }
+}
+
+class _SherpaWorker {
+  _SherpaWorker(this.model, this.modelPath) {
+    // Load failures reach callers through [ready]; this keeps an early
+    // dispose from reporting them a second time as unhandled.
+    _loaded.future.ignore();
+    ready = _start();
+  }
+
+  final String model;
+  final String modelPath;
+  late final Future<void> ready;
+  final _receive = ReceivePort();
+  final _pending = <int, Completer<Map<Object?, Object?>>>{};
+  final _loaded = Completer<void>();
+  Isolate? _isolate;
+  SendPort? _send;
+  var _nextId = 1;
+  int? _currentId;
+  var isDead = false;
+  var isLoaded = false;
+
+  Future<void> _start() async {
+    final sendPort = Completer<SendPort>();
+    _receive.listen((message) {
+      if (message is SendPort) {
+        if (!sendPort.isCompleted) sendPort.complete(message);
+        return;
+      }
+      if (message is Map) {
+        final id = message['id'];
+        if (id == 0) {
+          final error = message['error'] as String?;
+          if (error != null) {
+            if (!_loaded.isCompleted) {
+              _loaded.completeError(LocalWhisperException(error));
+            }
+          } else {
+            isLoaded = true;
+            if (!_loaded.isCompleted) _loaded.complete();
+          }
+          return;
+        }
+        if (id is int) {
+          _pending.remove(id)?.complete(message);
+          if (_currentId == id) _currentId = null;
+        }
+        return;
+      }
+      // An uncaught error or exit inside the worker.
+      _failAll(
+        const LocalWhisperException(
+          'The speech model stopped unexpectedly. Try again.',
+        ),
+      );
+    });
+    _isolate = await Isolate.spawn(
+      _sherpaWorkerMain,
+      <Object?>[_receive.sendPort, model, modelPath],
+      onError: _receive.sendPort,
+      onExit: _receive.sendPort,
+      debugName: 'speech-model',
+    );
+    _send = await sendPort.future;
+    await _loaded.future;
+  }
+
+  Future<Map<Object?, Object?>> transcribe({
+    required String audioPath,
+    required String language,
+  }) async {
+    await ready;
+    if (isDead) throw const SherpaTranscriptionCanceled();
+    final id = _nextId++;
+    final completer = Completer<Map<Object?, Object?>>();
+    _pending[id] = completer;
+    _currentId = id;
+    _send!.send({
+      'type': 'transcribe',
+      'id': id,
+      'audioPath': audioPath,
+      'language': language,
+    });
+    final result = await completer.future;
+    if (result['canceled'] == true) throw const SherpaTranscriptionCanceled();
+    return result;
+  }
+
+  void cancelCurrent() {
+    final id = _currentId;
+    if (id == null) return;
+    _currentId = null;
+    _send?.send({'type': 'cancel', 'id': id});
+    _pending.remove(id)?.completeError(const SherpaTranscriptionCanceled());
+  }
+
+  void dispose() {
+    if (isDead) return;
+    isDead = true;
+    final send = _send;
+    if (send != null) {
+      // The worker frees the native model before it exits.
+      send.send({'type': 'dispose'});
+    } else {
+      _isolate?.kill(priority: Isolate.immediate);
+    }
+    _failAll(const SherpaTranscriptionCanceled());
+    Future<void>.delayed(const Duration(seconds: 30), _receive.close);
+  }
+
+  void _failAll(Object error) {
+    isDead = true;
+    for (final completer in _pending.values) {
+      if (!completer.isCompleted) completer.completeError(error);
+    }
+    _pending.clear();
+    if (!_loaded.isCompleted) _loaded.completeError(error);
+  }
+}
+
+@pragma('vm:entry-point')
+Future<void> _sherpaWorkerMain(List<Object?> args) async {
+  final reply = args[0] as SendPort;
+  final model = args[1] as String;
+  final modelPath = args[2] as String;
+  final inbox = ReceivePort();
+  reply.send(inbox.sendPort);
+
+  sherpa.OfflineRecognizer recognizer;
+  try {
+    sherpa.initBindings();
+    recognizer = sherpa.OfflineRecognizer(
+      _recognizerConfig(model: model, modelPath: modelPath),
+    );
+  } catch (error) {
+    reply.send({'id': 0, 'error': _describe(error)});
+    inbox.close();
+    return;
+  }
+  reply.send({'id': 0, 'loaded': true});
+
+  final canceled = <int>{};
+  var queue = Future<void>.value();
+  inbox.listen((message) {
+    if (message is! Map) return;
+    switch (message['type']) {
+      case 'cancel':
+        canceled.add(message['id'] as int);
+      case 'dispose':
+        queue = queue.then((_) {
+          recognizer.free();
+          inbox.close();
+          Isolate.exit();
+        });
+      case 'transcribe':
+        final id = message['id'] as int;
+        queue = queue.then((_) async {
+          final result = await _transcribeInWorker(
+            recognizer: recognizer,
+            model: model,
+            audioPath: message['audioPath'] as String,
+            language: message['language'] as String? ?? '',
+            isCanceled: () => canceled.contains(id),
+          );
+          canceled.remove(id);
+          reply.send({'id': id, ...result});
+        });
+    }
+  });
+}
+
+Future<Map<String, Object?>> _transcribeInWorker({
+  required sherpa.OfflineRecognizer recognizer,
+  required String model,
+  required String audioPath,
+  required String language,
+  required bool Function() isCanceled,
+}) async {
+  try {
+    final wave = sherpa.readWave(audioPath);
+    if (wave.sampleRate <= 0 || wave.samples.isEmpty) {
+      return {'error': 'The recording could not be read. Record again.'};
+    }
+    // Decoding a whole long recording at once runs out of memory (attention
+    // grows with the square of the length) and Qwen3 caps the prompt plus
+    // audio plus text at 512 tokens, so audio is decoded in short parts cut
+    // at quiet moments.
+    final maxSeconds = model == 'qwen3_asr_sherpa' ? 20.0 : 30.0;
+    final chunks = splitPoints(
+      wave.samples,
+      wave.sampleRate,
+      maxChunkSeconds: maxSeconds,
+      minChunkSeconds: maxSeconds,
+      searchSeconds: 6,
+    );
+    final texts = <String>[];
+    var detected = '';
+    for (final (start, end) in chunks) {
+      // Yield so a cancel message can arrive between parts.
+      await Future<void>.delayed(Duration.zero);
+      if (isCanceled()) return {'canceled': true};
+      if (end - start < wave.sampleRate ~/ 10) continue;
+      final stream = recognizer.createStream();
+      try {
+        if (model == 'qwen3_asr_sherpa' && language.isNotEmpty) {
+          stream.setOption(key: 'language', value: language);
+        }
+        stream.acceptWaveform(
+          samples: Float32List.sublistView(wave.samples, start, end),
+          sampleRate: wave.sampleRate,
+        );
+        recognizer.decode(stream);
+        final result = recognizer.getResult(stream);
+        final text = result.text.trim();
+        if (text.isNotEmpty) texts.add(text);
+        if (detected.isEmpty) detected = result.lang;
+      } finally {
+        stream.free();
+      }
+    }
+    return {'text': texts.join(' '), 'lang': detected};
+  } catch (error) {
+    return {'error': _describe(error)};
+  }
+}
+
+String _describe(Object error) {
+  if (error is LocalWhisperException) return error.message;
+  return 'The speech model failed: $error';
 }
 
 sherpa.OfflineRecognizerConfig _recognizerConfig({
@@ -135,7 +358,7 @@ sherpa.OfflineRecognizerConfig _recognizerConfig({
     'parakeet_tdt_v3_sherpa' => _parakeetConfig(modelPath),
     'qwen3_asr_sherpa' => _qwen3Config(modelPath),
     _ => throw LocalWhisperException(
-      '${_displayModelName(model)} is not wired for Android transcription.',
+      '${_displayModelName(model)} does not run on Android.',
     ),
   };
 }
@@ -179,7 +402,9 @@ sherpa.OfflineRecognizerConfig _qwen3Config(String modelPath) {
         encoder: '$modelPath/encoder.int8.onnx',
         decoder: '$modelPath/decoder.int8.onnx',
         tokenizer: '$modelPath/tokenizer',
-        maxNewTokens: 512,
+        // A 20 second part is about 260 audio tokens; this leaves room for
+        // the prompt and the text inside the 512-token window.
+        maxNewTokens: 200,
       ),
       tokens: '',
       numThreads: _threadCount(),
@@ -192,7 +417,9 @@ sherpa.OfflineRecognizerConfig _qwen3Config(String modelPath) {
 void _requireFiles(String modelPath, List<String> files) {
   for (final relative in files) {
     if (!File('$modelPath/$relative').existsSync()) {
-      throw LocalWhisperException('Installed model pack is missing $relative.');
+      throw LocalWhisperException(
+        'The installed model pack is missing $relative. Download it again in Models.',
+      );
     }
   }
 }

@@ -17,7 +17,14 @@
 	<key>CFBundleName</key>
 	<string>Local Whisper</string>
 	<key>NSMicrophoneUsageDescription</key>
-	<string>Local Whisper records your voice so it can transcribe it offline on this device.</string>
+	<string>Local Whisper records your voice to turn it into text. With an on-device model the audio stays on this iPhone.</string>
+	<key>NSLocalNetworkUsageDescription</key>
+	<string>Local Whisper connects to a speech server on your network only when you choose one in Remote server settings.</string>
+	<key>NSAppTransportSecurity</key>
+	<dict>
+		<key>NSAllowsLocalNetworking</key>
+		<true/>
+	</dict>
 	<key>NSSpeechRecognitionUsageDescription</key>
 	<string>Local Whisper uses Apple's on-device SpeechTranscriber when you select the Apple speech model.</string>
 	<key>CFBundlePackageType</key>

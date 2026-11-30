@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain http is refused everywhere except this phone's own loopback
+     names. The app's remote-server code applies the full rule itself (http
+     only for loopback and private network addresses, https for everything
+     on the internet) because its HTTP client does not read this file, and
+     private address ranges cannot be listed here. This file only keeps any
+     platform HTTP stack inside the same limit. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="false" />
+    <domain-config cleartextTrafficPermitted="true">
+        <domain includeSubdomains="false">localhost</domain>
+        <domain includeSubdomains="false">127.0.0.1</domain>
+    </domain-config>
+</network-security-config>

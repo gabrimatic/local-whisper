@@ -1,18 +1,14 @@
 import UIKit
 
+/// The keyboard runs without Full Access. Apple then gives it no shared
+/// container with the app, no pasteboard and no sound or haptic feedback, so
+/// it offers Verify, punctuation and editing keys and reads no app data.
 final class KeyboardViewController: UIInputViewController {
-  private let appGroup = "group.info.gabrimatic.localWhisperFlutter"
   private let verificationToken = "[[LOCAL_WHISPER_KEYBOARD_VERIFIED]]"
   private let accent = UIColor(red: 117 / 255, green: 227 / 255, blue: 190 / 255, alpha: 1.0)
   private let panel = UIColor(red: 22 / 255, green: 26 / 255, blue: 29 / 255, alpha: 1.0)
   private let surface = UIColor(red: 44 / 255, green: 50 / 255, blue: 57 / 255, alpha: 1.0)
   private let raised = UIColor(red: 58 / 255, green: 66 / 255, blue: 74 / 255, alpha: 1.0)
-  private var hapticsEnabled: Bool {
-    UserDefaults(suiteName: appGroup)?.object(forKey: "keyboard.haptics") as? Bool ?? true
-  }
-  private var quickInsertEnabled: Bool {
-    UserDefaults(suiteName: appGroup)?.object(forKey: "keyboard.quickInsert") as? Bool ?? true
-  }
 
   override func loadView() {
     let keyboardView = UIInputView(frame: .zero, inputViewStyle: .keyboard)
@@ -38,29 +34,21 @@ final class KeyboardViewController: UIInputViewController {
 
     root.addArrangedSubview(actionRow())
     root.addArrangedSubview(buttonRow([
-      key("Clean", action: #selector(insertCleanMarker), style: .mode),
-      key("Message", action: #selector(insertMessageMarker), style: .mode),
-      key("Notes", action: #selector(insertNotesMarker), style: .mode),
-      key("Prompt", action: #selector(insertPromptMarker), style: .mode),
+      key(",", spoken: "Comma", text: ", "),
+      key(".", spoken: "Period", text: ". "),
+      key("?", spoken: "Question mark", text: "? "),
+      key("!", spoken: "Exclamation mark", text: "! "),
+      key("return", spoken: "Return", text: "\n"),
     ]))
-    if quickInsertEnabled {
-      root.addArrangedSubview(buttonRow([
-        key(",", text: ", "),
-        key(".", text: ". "),
-        key("?", text: "? "),
-        key("!", text: "! "),
-        key("return", text: "\n"),
-      ]))
-    }
     let bottomButtons = needsInputModeSwitchKey
       ? [
-        key("next", action: #selector(advanceKeyboard), style: .utility),
-        key("space", text: " ", weight: 2.6),
-        key("delete", action: #selector(deleteBackward), style: .utility),
+        key("next", spoken: "Next keyboard", action: #selector(advanceKeyboard), style: .utility),
+        key("space", spoken: "Space", text: " ", weight: 2.6),
+        key("delete", spoken: "Delete", action: #selector(deleteBackward), style: .utility),
       ]
       : [
-        key("space", text: " ", weight: 2.6),
-        key("delete", action: #selector(deleteBackward), style: .utility),
+        key("space", spoken: "Space", text: " ", weight: 2.6),
+        key("delete", spoken: "Delete", action: #selector(deleteBackward), style: .utility),
       ]
     root.addArrangedSubview(weightedButtonRow(bottomButtons))
 
@@ -70,29 +58,36 @@ final class KeyboardViewController: UIInputViewController {
       root.trailingAnchor.constraint(equalTo: view.trailingAnchor),
       root.topAnchor.constraint(equalTo: view.topAnchor),
       root.bottomAnchor.constraint(equalTo: view.bottomAnchor),
-      view.heightAnchor.constraint(equalToConstant: quickInsertEnabled ? 196 : 152),
+      view.heightAnchor.constraint(equalToConstant: 152),
     ])
   }
 
   private func actionRow() -> UIStackView {
     let title = UILabel()
     title.text = "Local Whisper"
-    title.font = .systemFont(ofSize: 14, weight: .semibold)
+    title.font = .preferredFont(forTextStyle: .subheadline)
+    title.adjustsFontForContentSizeCategory = true
     title.textColor = .white
 
     let subtitle = UILabel()
-    subtitle.text = "offline dictation"
-    subtitle.font = .systemFont(ofSize: 10, weight: .medium)
+    subtitle.text = "Dictate in the app, then paste here"
+    subtitle.font = .preferredFont(forTextStyle: .caption2)
+    subtitle.adjustsFontForContentSizeCategory = true
     subtitle.textColor = UIColor.white.withAlphaComponent(0.66)
     subtitle.adjustsFontSizeToFitWidth = true
-    subtitle.minimumScaleFactor = 0.82
+    subtitle.minimumScaleFactor = 0.8
 
     let labels = UIStackView(arrangedSubviews: [title, subtitle])
     labels.axis = .vertical
     labels.spacing = 2
     labels.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
 
-    let verifyButton = key("Verify", action: #selector(verifySetup), style: .accent)
+    let verifyButton = key(
+      "Verify",
+      spoken: "Verify keyboard setup",
+      action: #selector(verifySetup),
+      style: .accent
+    )
     verifyButton.widthAnchor.constraint(equalToConstant: 108).isActive = true
 
     let row = UIStackView(arrangedSubviews: [labels, verifyButton])
@@ -121,42 +116,46 @@ final class KeyboardViewController: UIInputViewController {
 
   private enum KeyStyle {
     case normal
-    case mode
     case utility
     case accent
   }
 
   private func key(
     _ title: String,
+    spoken: String,
     text: String? = nil,
     action: Selector? = nil,
     style: KeyStyle = .normal,
     weight: CGFloat = 1
   ) -> UIButton {
-    let button = UIButton(type: .system)
-    button.setTitle(title, for: .normal)
-    button.titleLabel?.font = .systemFont(
-      ofSize: title.count > 7 ? 12 : 14,
-      weight: style == .accent ? .bold : .semibold
-    )
-    button.titleLabel?.adjustsFontSizeToFitWidth = true
-    button.titleLabel?.minimumScaleFactor = 0.75
-    button.setTitleColor(style == .accent ? .black : .white, for: .normal)
-    button.backgroundColor = switch style {
+    var configuration = UIButton.Configuration.filled()
+    configuration.title = title
+    configuration.baseForegroundColor = style == .accent ? .black : .white
+    configuration.baseBackgroundColor = switch style {
     case .accent:
       accent
     case .utility:
       raised
-    case .mode, .normal:
+    case .normal:
       surface
     }
-    button.contentEdgeInsets = UIEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
-    button.layer.cornerRadius = 7
-    button.layer.cornerCurve = .continuous
+    configuration.contentInsets = NSDirectionalEdgeInsets(top: 0, leading: 4, bottom: 0, trailing: 4)
+    configuration.background.cornerRadius = 7
+    configuration.titleTextAttributesTransformer = UIConfigurationTextAttributesTransformer { incoming in
+      var outgoing = incoming
+      outgoing.font = .systemFont(
+        ofSize: title.count > 7 ? 12 : 14,
+        weight: style == .accent ? .bold : .semibold
+      )
+      return outgoing
+    }
+    let button = UIButton(configuration: configuration)
+    button.titleLabel?.adjustsFontSizeToFitWidth = true
+    button.titleLabel?.minimumScaleFactor = 0.75
     button.heightAnchor.constraint(equalToConstant: style == .accent ? 34 : 38).isActive = true
-    button.accessibilityLabel = title
+    button.accessibilityLabel = spoken
     if let text {
-      button.accessibilityValue = text
+      button.accessibilityIdentifier = text
       button.addTarget(self, action: #selector(insertButtonText(_:)), for: .touchUpInside)
     } else if let action {
       button.addTarget(self, action: action, for: .touchUpInside)
@@ -165,39 +164,12 @@ final class KeyboardViewController: UIInputViewController {
     return button
   }
 
-  private func tapFeedback() {
-    guard hapticsEnabled else { return }
-    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-  }
-
-  @objc private func insertCleanMarker() {
-    tapFeedback()
-    textDocumentProxy.insertText("[Clean] ")
-  }
-
   @objc private func insertButtonText(_ sender: UIButton) {
-    guard let text = sender.accessibilityValue else { return }
-    tapFeedback()
+    guard let text = sender.accessibilityIdentifier else { return }
     textDocumentProxy.insertText(text)
   }
 
-  @objc private func insertMessageMarker() {
-    tapFeedback()
-    textDocumentProxy.insertText("[Message] ")
-  }
-
-  @objc private func insertNotesMarker() {
-    tapFeedback()
-    textDocumentProxy.insertText("[Notes]\n")
-  }
-
-  @objc private func insertPromptMarker() {
-    tapFeedback()
-    textDocumentProxy.insertText("[Prompt] ")
-  }
-
   @objc private func deleteBackward() {
-    tapFeedback()
     textDocumentProxy.deleteBackward()
   }
 
@@ -206,7 +178,6 @@ final class KeyboardViewController: UIInputViewController {
   }
 
   @objc private func verifySetup() {
-    tapFeedback()
     textDocumentProxy.insertText(verificationToken)
   }
 }

@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and older. Transcripts, the keyboard's copy of the latest
+     transcript and saved server keys stay on this device; model packs are
+     large and can be downloaded again. Settings and modes are still backed up. -->
+<full-backup-content>
+    <exclude domain="file" path="models/" />
+    <exclude domain="file" path="history.json" />
+    <exclude domain="file" path="history.json.tmp" />
+    <exclude domain="root" path="app_flutter/" />
+    <exclude domain="sharedpref" path="local_whisper_setup.xml" />
+    <exclude domain="sharedpref" path="local_whisper_secrets.xml" />
+</full-backup-content>

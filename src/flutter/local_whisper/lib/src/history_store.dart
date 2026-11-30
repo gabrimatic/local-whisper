@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:io';
 
+import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'models.dart';
@@ -36,59 +38,109 @@ List<T> _decodeListLenient<T>(
   return results;
 }
 
+/// Settings, modes and model state live in preferences. Transcripts live in
+/// a file in the app's private support folder instead, because preferences
+/// are included in iCloud and Google backups and transcripts must stay on
+/// this device.
 class HistoryStore {
-  static const _historyKey = 'history.v1';
+  HistoryStore({
+    Directory? directory,
+    Future<void> Function(String path)? excludeFromBackup,
+  }) : _directoryOverride = directory,
+       _excludeFromBackup = excludeFromBackup;
+
+  static const _legacyHistoryKey = 'history.v1';
   static const _settingsKey = 'settings.v1';
   static const _modesKey = 'modes.v1';
   static const _modelsKey = 'models.v1';
   static const _onboardingKey = 'onboarding.v1';
+  static const _preloadKey = 'preload.inProgress.v1';
+  static const _historyFileName = 'history.json';
 
+  /// Oldest entries beyond this are dropped; the History tab says so.
+  static const maxEntries = 500;
+
+  final Directory? _directoryOverride;
+  final Future<void> Function(String path)? _excludeFromBackup;
   final _queue = _WriteQueue();
+  File? _historyFile;
 
-  Future<List<TranscriptEntry>> loadHistory() {
-    return _queue.run(() async {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_historyKey);
-      if (raw == null || raw.isEmpty) return const [];
+  Future<File> _file() async {
+    final cached = _historyFile;
+    if (cached != null) return cached;
+    final directory =
+        _directoryOverride ?? await getApplicationSupportDirectory();
+    if (!await directory.exists()) {
+      await directory.create(recursive: true);
+    }
+    final file = File('${directory.path}/$_historyFileName');
+    _historyFile = file;
+    return file;
+  }
+
+  Future<List<TranscriptEntry>> _readHistoryFile() async {
+    final file = await _file();
+    if (await file.exists()) {
+      final raw = await file.readAsString();
+      if (raw.isEmpty) return const [];
       try {
         return _decodeListLenient(raw, TranscriptEntry.fromJson);
       } catch (_) {
         return const [];
       }
-    });
+    }
+    // One-time move out of preferences for installs from before the file.
+    final prefs = await SharedPreferences.getInstance();
+    final legacy = prefs.getString(_legacyHistoryKey);
+    if (legacy == null || legacy.isEmpty) return const [];
+    List<TranscriptEntry> entries;
+    try {
+      entries = _decodeListLenient(legacy, TranscriptEntry.fromJson);
+    } catch (_) {
+      entries = const [];
+    }
+    await _writeHistoryFile(entries);
+    await prefs.remove(_legacyHistoryKey);
+    return entries;
+  }
+
+  Future<void> _writeHistoryFile(List<TranscriptEntry> entries) async {
+    final file = await _file();
+    final temp = File('${file.path}.tmp');
+    await temp.writeAsString(
+      jsonEncode(entries.map((entry) => entry.toJson()).toList()),
+      flush: true,
+    );
+    await temp.rename(file.path);
+    await _excludeFromBackup?.call(file.path);
+  }
+
+  Future<List<TranscriptEntry>> loadHistory() {
+    return _queue.run(_readHistoryFile);
   }
 
   Future<void> saveHistory(List<TranscriptEntry> entries) {
-    return _queue.run(() async {
-      final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(
-        _historyKey,
-        jsonEncode(entries.map((entry) => entry.toJson()).toList()),
-      );
-    });
+    return _queue.run(
+      () => _writeHistoryFile(entries.take(maxEntries).toList()),
+    );
   }
 
   Future<void> deleteHistoryEntry(String id) {
     return _queue.run(() async {
-      final prefs = await SharedPreferences.getInstance();
-      final raw = prefs.getString(_historyKey);
-      final entries = raw == null || raw.isEmpty
-          ? const <TranscriptEntry>[]
-          : _decodeListLenient(raw, TranscriptEntry.fromJson);
+      final entries = await _readHistoryFile();
       final filtered = entries
           .where((entry) => entry.id != id)
           .toList(growable: false);
-      await prefs.setString(
-        _historyKey,
-        jsonEncode(filtered.map((entry) => entry.toJson()).toList()),
-      );
+      await _writeHistoryFile(filtered);
     });
   }
 
   Future<void> clearHistory() {
     return _queue.run(() async {
+      final file = await _file();
+      if (await file.exists()) await file.delete();
       final prefs = await SharedPreferences.getInstance();
-      await prefs.remove(_historyKey);
+      await prefs.remove(_legacyHistoryKey);
     });
   }
 
@@ -108,6 +160,7 @@ class HistoryStore {
         ..writeln('- Mode: ${entry.modeName}')
         ..writeln('- Locale: ${entry.localeId}')
         ..writeln('- Duration: ${entry.duration.toStringAsFixed(1)}s')
+        ..writeln('- Transcribed by: ${entry.sourceLabel}')
         ..writeln()
         ..writeln('### Final')
         ..writeln()
@@ -145,6 +198,26 @@ class HistoryStore {
     return _queue.run(() async {
       final prefs = await SharedPreferences.getInstance();
       await prefs.setString(_settingsKey, jsonEncode(settings.toJson()));
+    });
+  }
+
+  /// The model being preloaded when the app last stopped. A native model
+  /// that crashes while loading would otherwise crash every launch.
+  Future<String?> loadPendingPreload() {
+    return _queue.run(() async {
+      final prefs = await SharedPreferences.getInstance();
+      return prefs.getString(_preloadKey);
+    });
+  }
+
+  Future<void> savePendingPreload(String? modelId) {
+    return _queue.run(() async {
+      final prefs = await SharedPreferences.getInstance();
+      if (modelId == null) {
+        await prefs.remove(_preloadKey);
+      } else {
+        await prefs.setString(_preloadKey, modelId);
+      }
     });
   }
 
@@ -210,11 +283,9 @@ class HistoryStore {
     });
   }
 
-  /// Atomically merges a single model's state into whatever is currently
-  /// persisted, instead of overwriting the whole blob from a snapshot that
-  /// may have gone stale during a long-running download. This keeps two
-  /// concurrent model operations (e.g. two downloads finishing close
-  /// together) from clobbering each other's saved state.
+  /// Merges one model's state into whatever is currently persisted, instead
+  /// of overwriting the whole blob from a snapshot that may have gone stale
+  /// during a long download.
   Future<void> updateModelState(LocalModel model) {
     return _queue.run(() async {
       final prefs = await SharedPreferences.getInstance();
@@ -226,8 +297,7 @@ class HistoryStore {
             current[saved.id] = saved;
           }
         } catch (_) {
-          // Corrupt blob: proceed with just this model's state rather than
-          // losing the update entirely.
+          // Corrupt blob: keep just this model's state.
         }
       }
       current[model.id] = model;

@@ -13,7 +13,8 @@ void main() {
         mode: DictationMode.defaults.first,
       );
 
-      expect(result, 'Hello, this is local whisper.\nIt works.');
+      // "like" is a real word too often to be dropped as a filler.
+      expect(result, 'Hello, this is like local whisper.\nIt works.');
     },
   );
 
