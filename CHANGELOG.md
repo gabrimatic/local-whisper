@@ -4,6 +4,24 @@ This changelog tracks notable Local Whisper changes.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [1.11.3] - 2026-11-29
+
+### Changed
+
+- Updated qwen3-asr-mlx to 0.3.0. Its log-mel frontend now matches the Whisper feature extractor Qwen3-ASR is trained on, so the Qwen3-ASR engine gets the input the model expects. kokoro-mlx is 0.1.4.
+- Updated mobile packages and build tooling: sherpa-onnx 2.0.1, Android Gradle Plugin 9.5.0 and Gradle 9.8.2. The mobile dependency lock resolves on Flutter 3.50.1.
+- CI actions are pinned to commit SHAs.
+
+### Security
+
+- Updated filelock to 4.2.1, which fixes 16 advisories in its file locks, including [GHSA-v4x8-3wr5-3wq8](https://github.com/advisories/GHSA-v4x8-3wr5-3wq8) and [GHSA-69hj-f68j-2879](https://github.com/advisories/GHSA-69hj-f68j-2879). Homebrew installs get it with this release.
+- Updated setuptools to 84.1.0 ([GHSA-xmj3-9gf7-h52w](https://github.com/advisories/GHSA-xmj3-9gf7-h52w)).
+
+### Builds
+
+- The macOS menu app and native speech helper are unchanged from 1.11.2, and the Homebrew formula keeps the 1.11.2 bundle.
+- No mobile builds ship with this release; the 1.11.1 Android preview APK stays current.
+
 ## [1.11.2] - 2026-10-22
 
 ### Changed
