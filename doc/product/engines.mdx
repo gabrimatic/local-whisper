@@ -1,19 +1,32 @@
 ---
 title: "Transcription engines"
-description: "Choose and configure Parakeet-TDT v3, Qwen3-ASR, Apple SpeechTranscriber, or WhisperKit."
+description: "Choose and configure Parakeet-TDT v3, Qwen3-ASR, the Model library, Apple SpeechTranscriber, WhisperKit, or a remote server."
 ---
 
 Transcription engines are selected by `transcription.engine` in `~/.whisper/config.toml`, the macOS Settings app, the menu bar, or `wh engine <name>`.
 
 Engines are registered in `src/whisper_voice/engines/__init__.py`. Non-selected engines must stay lazy and must not load weights at startup.
 
+| Engine | ID | Runs on | Languages |
+| --- | --- | --- | --- |
+| Parakeet-TDT v3 (default) | `parakeet_v3` | This Mac, in-process MLX | English and 24 European languages |
+| Qwen3-ASR | `qwen3_asr` | This Mac, in-process MLX | Detects the language from the audio |
+| Model library | `mlx` | This Mac, in-process MLX | Depends on the model, up to 99 |
+| Apple SpeechTranscriber | `apple_speech` | This Mac, Apple SpeechAnalyzer | The locale you set |
+| WhisperKit | `whisperkit` | This Mac, local server on port 50060 | 99 languages |
+| Remote server | `remote` | The server you set up | Depends on the server's model |
+
+Every engine card, the menu bar, and `wh models` say where the model runs: This Mac, Local network, or Internet. Only the remote engine can be anywhere other than This Mac.
+
+For Persian and other languages outside the European set, use Whisper large-v3 turbo from the [Model library](#model-library) (in process), Qwen3-ASR, or WhisperKit.
+
 ## Parakeet-TDT v3
 
-Parakeet-TDT v3 is the default. It runs in-process through MLX, uses the `mlx-community/parakeet-tdt-0.6b-v3` checkpoint, supports English plus 24 European languages, and handles long audio with overlapping chunks.
+Parakeet-TDT v3 is the default: the fast choice for English and 24 European languages. It runs in-process through MLX, uses the `mlx-community/parakeet-tdt-0.6b-v3` checkpoint, and handles long audio with overlapping chunks.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| `model` | `mlx-community/parakeet-tdt-0.6b-v3` | Downloaded by setup for fresh installs. |
+| `model` | `mlx-community/parakeet-tdt-0.6b-v3` | A Hugging Face repo id or a folder path. Downloaded by setup for fresh installs. |
 | `timeout` | `0` | No limit. |
 | `chunk_duration` | `120.0` | Seconds per chunk. `0` disables chunking. |
 | `overlap_duration` | `15.0` | Overlap between chunks. |
@@ -36,7 +49,7 @@ are added to the validated model catalog.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| `model` | `mlx-community/Qwen3-ASR-1.7B-bf16` | Higher-quality default; `mlx-community/Qwen3-ASR-0.6B-bf16` is the lower-memory, lower-latency option. |
+| `model` | `mlx-community/Qwen3-ASR-1.7B-bf16` | Higher-quality default; `mlx-community/Qwen3-ASR-0.6B-bf16` is the lower-memory, lower-latency option. A folder path also works. |
 | `use_vocabulary` | `true` | Pass enabled Vocabulary rules as local context/hotwords. |
 | `timeout` | `0` | No limit. |
 | `temperature` | `0.0` | Deterministic decode. |
@@ -44,27 +57,34 @@ are added to the validated model catalog.
 | `chunk_duration` | `1200.0` | Max chunk length in seconds. |
 | `max_tokens` | `0` | Auto-scale from duration. |
 
-## WhisperKit
+## Model library
 
-WhisperKit uses a local server at `localhost:50060`.
+The Model library (`mlx`) runs more on-device models in process through the MLX audio runtime (`mlx-audio`). The runtime loads only when you select this engine.
 
-Install it separately:
+| Model | ID | Languages | Download | License | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Fluid Speech Pro | `fluid-speech-pro` (default) | English and 24 European languages | about 2.4 GB | CC-BY-4.0 | Removes fillers and repeated words itself (`clean_mode`). |
+| Whisper large-v3 turbo | `whisper-large-v3-turbo` | 99 languages, including Persian | about 1.5 GB | MIT | Accepts Vocabulary spellings as hints. |
+| Nemotron Unified 0.6B | `nemotron-unified` | 25 European languages | about 0.7 GB | OpenMDW-1.1 | Smallest download in the library. |
+
+Switch from Settings, which lists each model with its size, or from the CLI:
 
 ```bash
-wh doctor --fix
-wh engine whisperkit
+wh engine mlx                          # the model set in mlx.model
+wh engine mlx whisper-large-v3-turbo   # choose a model and switch
 ```
 
-You can also install the CLI directly with `brew install whisperkit-cli`.
+`mlx.model` also takes any Hugging Face repo id of an MLX speech-to-text model, or the path of a folder that holds one. Those models get no size estimate and no per-model options.
 
 | Setting | Default | Notes |
 | --- | --- | --- |
-| `model` | `large-v3-v20240930_626MB` | Best accuracy default. Argmax recommends this variant for maximum multilingual accuracy. |
-| `language` | `auto` | Auto-detect unless set. |
-| `url` | `http://localhost:50060/v1/audio/transcriptions` | Local transcription endpoint. |
-| `check_url` | `http://localhost:50060/` | Health check. |
+| `model` | `fluid-speech-pro` | A library ID, a Hugging Face repo id, or a folder path. |
+| `language` | `auto` | A language code (`en`, `de`, `fa`, ...) or `auto`. |
+| `clean_mode` | `true` | Fluid Speech Pro removes fillers and repeated words itself, in any of its languages. |
+| `use_vocabulary` | `true` | Send the preferred spellings of enabled Vocabulary rules to Whisper large-v3 turbo as a prompt, up to 800 characters. Stays in process. |
+| `timeout` | `0` | No limit. |
 
-Settings also exposes WhisperKit presets for `large-v3-v20240930_turbo_632MB`, `large-v3-v20240930_turbo`, `large-v3-v20240930`, `small`, and `base`, plus a custom model field.
+Whisper, Fluid Speech Pro, Parakeet, and Nemotron models split long recordings themselves. Other models receive short segments from the pipeline.
 
 ## Apple SpeechTranscriber
 
@@ -77,11 +97,128 @@ Apple manages language assets through `AssetInventory`. Local Whisper reports wh
 | `locale` | `en-US` | Explicit BCP 47 locale. |
 | `timeout` | `0` | No limit. |
 
+## WhisperKit
+
+WhisperKit runs Whisper Core ML models through `whisperkit-cli serve`, a small server on this Mac at `localhost:50060`.
+
+Install the CLI, then switch:
+
+```bash
+wh doctor --fix
+wh engine whisperkit
+```
+
+You can also install the CLI directly with `brew install whisperkit-cli`.
+
+Local Whisper downloads the selected model from `argmaxinc/whisperkit-coreml` into `~/.whisper/models`, with the same progress, cancel, and resume as every other model. A complete copy under `~/Documents/huggingface` from an earlier version is used as it is. If a WhisperKit server is already running on the port, Local Whisper uses it, with whatever model that server loaded.
+
+WhisperKit runs on this Mac only: `url` and `check_url` must point at this Mac. To use a WhisperKit server on another machine, use the [Remote server](#remote-server) engine.
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `model` | `large-v3-v20240930_626MB` | Argmax recommends this variant for maximum multilingual accuracy. |
+| `language` | `auto` | Auto-detect unless set. |
+| `url` | `http://localhost:50060/v1/audio/transcriptions` | Transcription endpoint on this Mac. |
+| `check_url` | `http://localhost:50060/` | Health check. |
+
+Settings also exposes WhisperKit presets for `large-v3-v20240930_turbo_632MB`, `large-v3-v20240930_turbo`, `large-v3-v20240930`, `small`, and `base`, plus a custom model field.
+
+## Remote server
+
+The remote engine sends each finished recording to a speech-to-text model hosted somewhere else: a cloud service, a server on your network, or another app on this Mac. It uses the common OpenAI-compatible request, `POST {base}/audio/transcriptions` as multipart form data.
+
+This is the only engine that can send audio off the Mac. It is never the default and never an automatic fallback. When you switch to a server that is not on this Mac, the macOS app asks you to confirm and names the host; it asks again if the address or service changes while the engine is in use. An internet server without a saved key shows "No key". While it is in use, each recording is uploaded to that server. History and replacements stay on this Mac; grammar runs wherever its backend runs.
+
+### Presets
+
+| Preset | Address | Suggested models |
+| --- | --- | --- |
+| OpenAI | `https://api.openai.com/v1` | `gpt-transcribe` |
+| Groq | `https://api.groq.com/openai/v1` | `whisper-large-v3-turbo`, `whisper-large-v3` |
+| Mistral | `https://api.mistral.ai/v1` | `voxtral-mini-transcribe-3`, `voxtral-small-transcribe-3` |
+| Your own server | Any server with that API | For example mlx-audio, vLLM, LocalAI, or a WhisperKit server |
+
+Set it up from Settings -> Transcription, or from the CLI:
+
+```bash
+wh remote preset groq                  # or: wh remote set <url> <model>
+wh remote key                          # paste the key when asked (hidden)
+wh remote test                         # check the connection and list models
+wh remote use                          # switch dictation to the remote server
+```
+
+`wh remote use` (same as `wh engine remote`) checks the connection first and refuses the switch if the check fails.
+
+### Address rules
+
+* `https://` is required for a host on the internet.
+* `http://` is accepted only for this Mac and private-network addresses: private IP ranges, link-local addresses, `100.64.0.0/10`, `.local`, `.lan`, and `.home.arpa` names, and single-label names.
+* An address without a scheme gets `http://` for a private address and `https://` otherwise.
+* The address cannot contain a user name or password.
+* A full `.../audio/transcriptions` URL also works, for example an Azure deployment URL with `?api-version=`.
+* Redirects are refused, so audio never goes to a host you did not enter.
+* Certificate checks are always on and cannot be turned off.
+
+### API key
+
+The key is stored in the macOS login Keychain (service `com.local-whisper.remote`), one entry per server address. It is never written to `config.toml`, never logged, and never passed on a command line. A key saved for one server is not sent to another.
+
+`wh remote key` asks for the key with hidden input, or reads one line from stdin when piped. It refuses a key passed as an argument. `wh remote key --clear` removes the key for the current server.
+
+`LOCAL_WHISPER_REMOTE_API_KEY` is read only when the Keychain has no key for that server. It is meant for headless or scripted setups.
+
+### Requests
+
+* Long recordings are split at a quiet moment to stay under `max_upload_mb` (default 24) and `max_chunk_seconds` (default 600).
+* Rate limits, server errors, and connection failures are tried up to 3 times with backoff, following the server's `Retry-After` up to 20 seconds.
+* The language and spelling hints are optional. If a server rejects them, the request is sent once more without them.
+* Errors say what happened: key missing or rejected, access denied, model not found, recording too large, rate limit or quota, server error, certificate problem, host not found, nothing listening, or timeout.
+* Starting the service does not contact the server. The address is checked when you switch and on each recording.
+
+| Setting | Default | Notes |
+| --- | --- | --- |
+| `base_url` | `""` | Server address, for example `https://api.openai.com/v1` or `http://192.168.1.20:8000/v1`. |
+| `model` | `""` | Model name exactly as the server expects it. |
+| `provider` | `custom` | Which preset the address came from. |
+| `language` | `auto` | A language code, or `auto` to let the server detect it. |
+| `prompt` | `""` | Optional spelling hints sent with each request. |
+| `use_vocabulary` | `true` | Also send the preferred spellings of enabled Vocabulary rules as hints. These leave the Mac with the audio. |
+| `timeout` | `120` | Seconds to wait for one answer. `0` means 120. |
+| `max_upload_mb` | `24` | Largest upload the server accepts. |
+| `max_chunk_seconds` | `600` | Longest audio per request. `0` removes the time limit; the size limit still applies. |
+
+## Models and downloads
+
+One downloader fetches every model: Parakeet-TDT, Qwen3-ASR, the Model library, WhisperKit, and the Kokoro voice.
+
+* It knows the size before it starts and refuses a download that would leave less than 1 GB free.
+* It shows bytes, speed, and time left, and can be canceled at any moment.
+* It continues from the last byte after a cancel, a dropped connection, or a restart.
+* It verifies checksums and retries network failures with backoff.
+* It explains failures in plain words: no internet, model not found, needs an approved Hugging Face account, disk full.
+
+Dictation keeps working on the current engine while another model downloads. The switch happens when the new model is loaded; a failed switch restores the previous engine and setting.
+
+Models load from the files on disk. When the model is already downloaded, starting the service does not contact Hugging Face. `HF_ENDPOINT` selects a Hugging Face mirror; `HF_TOKEN` is sent only to that endpoint.
+
+If the engine cannot start (model missing, load failed, server unreachable), the service stays up, shows the reason in the menu and Settings, and tries again on the next dictation or when you press Download or Try again.
+
+```bash
+wh models                              # every model: state, size, location
+wh models download fluid-speech-pro    # download one
+wh models remove qwen3_asr             # remove one
+```
+
+`wh models remove` refuses the model in use and never deletes a folder you pointed a model setting at.
+
 ## Adding an engine
 
 1. Implement `TranscriptionEngine` in `src/whisper_voice/engines/`.
 2. Add an `ENGINE_REGISTRY` entry in `src/whisper_voice/engines/__init__.py`.
-3. Declare optional capabilities in the registry and implement their explicit
+3. If the engine downloads weights, add it to `MANAGED_ENGINES` and describe its model in `engine_model_spec` (`engines/status.py`). The shared downloader in `engines/model_store.py` fetches it; `start()` loads from the folder on disk and never downloads.
+4. When `start()` fails, set `last_error` to a sentence for the reader. The service shows it and stays up.
+5. Whisper-family engines that invent stock phrases on silence opt into the hallucination filter (`HALLUCINATION_FILTER_ENGINES` in `utils.py`, or a `hallucination_prone` property).
+6. Declare optional capabilities in the registry and implement their explicit
    engine protocol. Never pass feature-specific data to an undeclared engine.
-4. Add config schema/defaults if needed.
-5. Verify menu bar, CLI, Settings, startup, capability isolation, and lazy loading.
+7. Add config schema/defaults if needed.
+8. Verify menu bar, CLI, Settings, startup, capability isolation, and lazy loading.

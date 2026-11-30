@@ -12,8 +12,8 @@ Backends are registered in `src/whisper_voice/backends/__init__.py`. Non-selecte
 | Backend | Requirements | Runtime |
 | --- | --- | --- |
 | Apple Intelligence | macOS 26+, Apple Silicon, Apple Intelligence enabled | On-device Foundation Models |
-| Ollama | Ollama installed and running | Localhost at `http://localhost:11434` |
-| LM Studio | Model loaded and local server started | Localhost at `http://localhost:1234` by default; private LAN allowed |
+| Ollama | Ollama installed and running | `http://localhost:11434` by default; another machine at an address you set |
+| LM Studio | Model loaded and local server started | `http://localhost:1234` by default; another machine at an address you set |
 | Disabled | None | Transcription only |
 
 ## Apple Intelligence
@@ -57,6 +57,26 @@ url = "http://localhost:1234/v1/chat/completions"
 check_url = "http://localhost:1234/"
 model = "google/gemma-3-4b"
 ```
+
+## Server addresses
+
+Ollama and LM Studio run on this Mac by default. Change `url` and `check_url` to use a server on another machine:
+
+| Where the server runs | Allowed scheme |
+| --- | --- |
+| This Mac | `http://` or `https://` |
+| Your local network (private IP, `.local`, single-label name) | `http://` or `https://` |
+| The internet | `https://` only; `http://` is refused |
+
+Grammar requests never follow redirects. LM Studio's placeholder key is not sent to an internet host. With an address on another machine, transcript text goes to that machine.
+
+`wh doctor` checks both servers at their configured addresses.
+
+## Failures
+
+If you turn grammar on before Ollama or LM Studio is running, grammar stays on and connects when the server appears. If another backend was already working, Local Whisper keeps that one instead.
+
+When a grammar request fails, you get the raw transcription. The error carries the server's real HTTP status, and with notifications on, a "Grammar skipped" notification says the raw text was delivered.
 
 ## Selected-text modes
 

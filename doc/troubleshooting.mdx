@@ -1,6 +1,6 @@
 ---
 title: "Troubleshooting"
-description: "Fix common setup, permission, engine, overlay, and local backend issues."
+description: "Fix common setup, permission, download, engine, remote server, overlay, and grammar backend issues."
 ---
 
 ## This process is not trusted
@@ -59,6 +59,10 @@ curl http://localhost:11434/
 
 Then choose Ollama from Settings, the menu bar, or `wh backend ollama`.
 
+For an Ollama or LM Studio server on another machine, use `http://` only for a private-network address and `https://` for an internet host. Redirects are refused. `wh doctor` checks both servers at their configured addresses.
+
+If you turn grammar on before the server is running, grammar stays on and connects once the server answers. Until then you get the raw transcription.
+
 ## LM Studio grammar does not work
 
 Verify:
@@ -78,7 +82,7 @@ Loading a model is not enough. The local server must be running.
 
 Fresh setup downloads and warms the active engine. Later runs load cached models from disk.
 
-Qwen3-ASR downloads the selected 1.7B or 0.6B model when you switch to it. The 1.7B default requires more memory and has higher latency; choose 0.6B in Settings or `wh config` on a tighter-memory Mac. macOS manages Apple SpeechTranscriber assets per locale, and Local Whisper shows Apple's real supported, downloading, or installed state. WhisperKit manages its own model folder. Kokoro downloads only after text-to-speech is enabled. Settings marks a managed MLX model as downloaded only after a complete Hugging Face snapshot is present. Partial caches show as partial and can be resumed from the Transcription panel.
+Qwen3-ASR downloads the selected 1.7B or 0.6B model when you switch to it. The 1.7B default requires more memory and has higher latency; choose 0.6B in Settings or `wh config` on a tighter-memory Mac. macOS manages Apple SpeechTranscriber assets per locale, and Local Whisper shows Apple's real supported, downloading, or installed state. WhisperKit and Model library models download through the same downloader as Parakeet and Qwen3-ASR. Kokoro downloads only after text-to-speech is enabled. A model counts as downloaded only when all its required files are on disk; a partial download shows as partial and continues from the last byte.
 
 If Qwen starts inserting Vocabulary terms that were not spoken, shorten the
 word list or turn off **Use Vocabulary as context** in Qwen3-ASR Settings.
@@ -89,7 +93,63 @@ transcription.
 
 If idle model unload is enabled, Local Whisper may release the active model from RAM while the background service stays ready. The next transcription reloads the model on demand. `wh setup`, `wh update`, and `wh restart` treat the service as ready once the command socket is accepting commands, even if the model is currently unloaded.
 
-Model preparation in setup/update is bounded. If a local model check takes too long, setup continues and the model retries on first use; required update preparation fails instead of hanging indefinitely.
+Setup and `wh update` download the active model with no time limit and show progress. If you stop one, the next run continues where it stopped.
+
+## Model download fails or stops
+
+Downloads explain what went wrong:
+
+| Message says | Do this |
+| --- | --- |
+| Check your internet connection | Reconnect, then press Download again or run `wh models download <name>`. The download continues from the last byte. |
+| Not enough free space | Free the amount shown. Local Whisper keeps 1 GB free beyond the model. |
+| Not found on Hugging Face | Check the model setting. It must be a Hugging Face repo id (`owner/name`) or a folder path. |
+| Needs an approved Hugging Face account | Choose another model, or set `HF_TOKEN` for an account with access. |
+| The disk filled up | Free space and try again. |
+| Arrived damaged twice in a row | Try again later. |
+
+`wh models` shows every model with its state, size, and location. To use a Hugging Face mirror, set `HF_ENDPOINT`.
+
+## Engine does not start
+
+If the model is missing, fails to load, or the remote server is unreachable, the service stays up and shows the reason in the menu bar and Settings. It tries again on the next dictation, or when you press Download or Try again.
+
+Check the details:
+
+```bash
+wh doctor
+wh log
+```
+
+`wh doctor --fix` downloads a missing model. For WhisperKit it also installs `whisperkit-cli`. A model setting that points at a folder needs `config.json` and the weights in that folder; Local Whisper never downloads into or deletes your own folder.
+
+## Remote server errors
+
+Start with a connection check:
+
+```bash
+wh remote
+wh remote test
+```
+
+| Error | Fix |
+| --- | --- |
+| Needs an API key, or rejected the API key | Save the key again with `wh remote key`. Keys are stored per server address. |
+| Denied access | The key may lack permission for this model. |
+| No transcription endpoint or no model named ... | Check the address (it usually ends in `/v1`) and the exact model name. `wh remote test` lists the models the server offers. |
+| Says the recording is too large | Lower `remote.max_upload_mb` or `remote.max_chunk_seconds`. |
+| Rate limiting or out of quota | Wait, or check the account with the provider. Local Whisper already retries with backoff. |
+| Could not be found, or nothing is listening | Check the host and port, and that the server is running. |
+| Use https:// for a server on the internet | Internet hosts need `https://`. `http://` works only for this Mac and private-network addresses. |
+| Redirected the request | Enter the server's final address. Redirects are refused. |
+| Certificate problem | Fix the server's certificate. Certificate checks cannot be turned off. |
+| Took too long to transcribe | Raise `remote.timeout`, or lower `remote.max_chunk_seconds`. |
+
+If a server rejects the language or spelling hints, Local Whisper sends the request once more without them.
+
+## Paste failed
+
+If auto-paste cannot paste, the overlay shows "Paste failed. Text copied." and the text stays on the clipboard. Paste it by hand with Cmd+V. A successful auto-paste restores what you had copied before, including images, files, and rich text.
 
 ## Empty transcription
 

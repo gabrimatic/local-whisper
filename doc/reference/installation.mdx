@@ -10,7 +10,7 @@ Requirements:
 * Apple Silicon Mac
 * macOS with Microphone and Accessibility permission
 * macOS 26 or later for the Swift menu bar app. On earlier macOS the background service runs headless.
-* Enough free disk space for the app plus local models
+* Enough free disk space for the app plus local models. A model download that would leave less than 1 GB free is refused before it starts.
 
 ## Recommended setup
 
@@ -50,7 +50,7 @@ wh setup
 
 `wh setup` finishes the app setup: config, default model, macOS permissions, and the background service.
 
-Other managed MLX speech models download when selected in Settings -> Transcription. The model card shows downloaded, partial, or missing cache state, streams download progress inline, and lets you cancel before the current engine is unloaded.
+Other models download when you select them in Settings -> Transcription or with `wh engine`. Every download shows its size first, then bytes, speed, and time left. You can cancel at any moment; the next attempt continues from the last byte, also after a dropped connection or a restart. Dictation keeps working on the current engine until the new model is loaded. `wh models` lists every model with its state, size, and location.
 
 ## macOS permissions
 
@@ -91,7 +91,7 @@ cd local-whisper
 
 Source setup needs Python 3.11 or 3.12; `setup.sh` recreates `.venv` when the interpreter is outside that range.
 
-The source setup path installs an editable Python package in `.venv`, builds the Swift menu bar app, configures a LaunchAgent, and adds the `wh` alias to your shell profile.
+The source setup path installs the exact dependency versions from `uv.lock` into `.venv` (it installs `uv` with Homebrew if needed, and falls back to pip without the lock if `uv` is unavailable). It then downloads the active model with the same downloader the app uses, with no time limit, builds the Swift menu bar app, configures a LaunchAgent, and adds the `wh` alias to your shell profile. An interrupted model download continues the next time setup, `wh doctor --fix`, or the service runs.
 
 ## Updates
 
@@ -142,4 +142,4 @@ Source installs:
 wh uninstall
 ```
 
-`wh uninstall` removes the background service, config, logs, cached models, and shell alias.
+`wh uninstall` removes the background service, config, logs, cached models, and shell alias. API keys saved for a remote server stay in the login Keychain; remove one first with `wh remote key --clear`.

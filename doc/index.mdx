@@ -3,9 +3,9 @@ title: "Local Whisper documentation"
 description: "Local-first speech-to-text documentation for macOS, iOS, and Android."
 ---
 
-Local Whisper is a local-first speech-to-text app and dictation service for macOS, iOS, and Android. You use it where you already type: press a shortcut on macOS, speak, and get cleaned text copied or pasted without sending audio to a hosted speech API.
+Local Whisper is a local-first speech-to-text app and dictation service for macOS, iOS, and Android. You use it where you already type: press a shortcut on macOS, speak, and get cleaned text copied or pasted. By default, your audio is transcribed on your own device.
 
-After setup and model downloads, built-in runtime paths stay on-device or localhost. Grammar cleanup can also use a private LAN LM Studio server when you configure one. Local Whisper has no hosted speech fallback, no account requirement, no telemetry, and no transcript upload.
+After setup and model downloads, everything runs on your Mac or on servers you run. Audio leaves the Mac only when you set up the remote engine with a server that is not on the Mac and select it. Local Whisper has no account requirement, no telemetry, and no automatic fallback to any server.
 
 <CardGroup cols={2}>
   <Card title="Quickstart" href="/quickstart">
@@ -30,11 +30,12 @@ After setup and model downloads, built-in runtime paths stay on-device or localh
 | Runtime path | Where it runs |
 | --- | --- |
 | Recording and audio cleanup | On device |
-| Parakeet-TDT v3 and Qwen3-ASR transcription | In-process MLX |
+| Parakeet-TDT v3, Qwen3-ASR, and Model library transcription | In-process MLX |
 | Android Parakeet-TDT v3 and Qwen3-ASR transcription | On-device sherpa-onnx |
-| WhisperKit transcription | Localhost |
+| WhisperKit transcription | Local server on this Mac |
 | Apple SpeechTranscriber | On-device on supported macOS 26 and iOS 26 hardware |
-| Grammar cleanup | Apple Intelligence on-device; Ollama or LM Studio on localhost or private LAN |
+| Remote server transcription | The server you set up (this Mac, local network, or internet); off unless you select it |
+| Grammar cleanup | Apple Intelligence on-device; Ollama or LM Studio on this Mac by default, or at an address you set |
 | Text-to-speech | In-process Kokoro MLX |
 | History and backups | `~/.whisper/` |
 
@@ -42,11 +43,11 @@ After setup and model downloads, built-in runtime paths stay on-device or localh
 
 | Surface | What it provides |
 | --- | --- |
-| macOS service and CLI | Global dictation hotkey, local transcription, grammar cleanup, replacements, clipboard or paste output, history, TTS, and service control through `wh`. |
+| macOS service and CLI | Global dictation hotkey, on-device transcription or a remote server you set up, grammar cleanup, replacements, clipboard or paste output, history, TTS, and service control through `wh`. |
 | macOS Swift UI | Menu bar status, engine and grammar switching, overlay states, history, settings, updates, and service controls. |
-| Flutter iOS app and keyboard | Local WhisperKit/Core ML or Apple SpeechTranscriber, setup, model packs, local history, modes, punctuation, haptics, and text-field workflows. |
-| Flutter Android app and keyboard | Local WAV recording, sherpa-onnx transcription, model packs, keyboard verification, punctuation, quick insert, and haptics. |
+| Flutter iOS app and keyboard | WhisperKit Large v3 Turbo or Apple SpeechTranscriber on the phone, an opt-in remote server, setup, model packs, local history, modes, and a keyboard with punctuation and Verify. |
+| Flutter Android app and keyboard | Local WAV recording, sherpa-onnx transcription with Parakeet-TDT 0.6B or Qwen3-ASR 0.6B, an opt-in remote server, model packs, and a keyboard with Insert latest transcript, Verify, punctuation, and haptics. |
 
 ## Project promise
 
-Local Whisper is built for local dictation and local text handling. Setup, model downloads, `wh update`, and repair commands can use the network. Normal audio and transcript processing stays on-device, localhost, or a private LAN server you explicitly configure.
+Local Whisper is built for local dictation and local text handling. Setup, model downloads, `wh update`, and repair commands can use the network. Normal audio and transcript processing stays on your Mac; it reaches another machine only through a remote transcription server or a grammar server you set up yourself. Details: [Privacy and security](/reference/security).

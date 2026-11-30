@@ -3,7 +3,7 @@ title: "Privacy and security"
 description: "Understand Local Whisper privacy boundaries, permissions, trust boundaries, and vulnerability reporting."
 ---
 
-Privacy is a core constraint. Local Whisper does not send audio or transcript text to a hosted speech API.
+Privacy is a core constraint. By default, everything stays on your Mac or on servers you run. Audio leaves the Mac only when you set up the remote engine with a server that is not on the Mac and select it. There is no telemetry, no account, and no automatic fallback to any server.
 
 ## Runtime boundary
 
@@ -11,15 +11,18 @@ Privacy is a core constraint. Local Whisper does not send audio or transcript te
 | --- | --- |
 | Parakeet-TDT v3 | In-process MLX |
 | Qwen3-ASR | In-process MLX |
+| Model library | In-process MLX |
 | Kokoro TTS | In-process MLX |
-| WhisperKit | `localhost:50060` |
+| WhisperKit | `localhost:50060`, this Mac only |
 | Apple SpeechTranscriber | On-device; Apple-managed model asset download during setup or locale installation |
+| Remote server | The server you set up: this Mac, your local network, or the internet. Off unless you select it. |
 | Apple Intelligence | On-device |
-| Ollama | `localhost:11434` |
-| LM Studio | `localhost:1234` by default; private LAN allowed |
+| Ollama | `localhost:11434` by default; another machine if you change the address |
+| LM Studio | `localhost:1234` by default; another machine if you change the address |
 | History, config, backups | Local filesystem under `~/.whisper/` |
+| Remote server API keys | macOS login Keychain |
 
-Setup, model downloads, `wh update`, and `wh doctor --fix` can use the network to install packages, fetch models, or update the checkout.
+Setup, model downloads, `wh update`, and `wh doctor --fix` can use the network to install packages, fetch models, or update the checkout. Models download from Hugging Face, or from the mirror in `HF_ENDPOINT`; `HF_TOKEN` is sent only to that endpoint. When a model is already on disk, starting the service does not contact Hugging Face.
 
 Qwen3-ASR uses community-maintained MLX conversions and a community-maintained runtime rather than Qwen's official PyTorch stack. After the selected 1.7B or 0.6B snapshot is downloaded, inference remains in process on the Mac.
 
@@ -28,8 +31,27 @@ replacement rules already used by its post-transcription Vocabulary pass,
 builds a bounded prompt of at most 4,096 characters, and passes it directly to
 the in-process Qwen runtime. The capability gate allows only the validated
 Qwen3-ASR 1.7B and 0.6B models to receive that context. No unsupported engine,
-hosted endpoint, telemetry service, or model download request receives the
-Vocabulary data.
+telemetry service, or model download request receives the Vocabulary data.
+
+Two other paths use Vocabulary spellings. Whisper large-v3 turbo in the Model library receives the preferred spellings as an in-process hint. The remote engine sends the preferred spellings to its server with each recording while `remote.use_vocabulary` is on.
+
+## Remote server
+
+The remote engine is the only path that can send audio off the Mac.
+
+* It is never the default and never an automatic fallback.
+* Switching to a server that is not on this Mac in the macOS app asks you to confirm and names the host. Changing the address or service while the engine is in use asks again.
+* Every engine card, the menu bar, and `wh models` label where a model runs: This Mac, Local network, or Internet.
+* `https://` is required for internet hosts. `http://` is accepted only for this Mac and private-network addresses.
+* Addresses with a user name or password are refused. Redirects are refused. Certificate checks cannot be turned off.
+* The API key is stored in the login Keychain (service `com.local-whisper.remote`), one entry per server. It is never written to `config.toml`, never logged, and never passed on a command line. A key saved for one server is not sent to another.
+* `LOCAL_WHISPER_REMOTE_API_KEY` is read only when the Keychain has no key for that server.
+
+While the remote engine is selected, its server receives each recording, the model name, the language setting, the `remote.prompt` text, and Vocabulary spellings when `remote.use_vocabulary` is on. That service's own terms decide how it handles the audio.
+
+## Grammar servers
+
+Ollama and LM Studio run on this Mac by default. If you change their address, transcript text goes to that machine: `http://` works for this Mac and private-network addresses, and an internet host must use `https://`. Grammar requests never follow redirects, and LM Studio's placeholder key is not sent to an internet host.
 
 ## Permissions
 
@@ -38,15 +60,23 @@ Vocabulary data.
 | Microphone | Record voice for transcription | Active during recording |
 | Accessibility | Detect global hotkey and text shortcuts | Monitors key events for configured shortcuts |
 
-The app does not request contacts, location, camera, or analytics permissions.
+macOS can also ask for Local Network access when the app checks a grammar or transcription server you set up on your network.
+
+The app does not request contacts, location, camera, or analytics permissions. It asks for notification permission only when you turn notifications on.
+
+## Mobile apps
+
+The iPhone and Android apps follow the same rule. Model packs and history stay in the app's private storage and are not included in backups. Audio leaves the phone only through the remote server you set up, after you confirm the first use of an internet server. Remote server keys live in the Keychain on iPhone and are encrypted with a Keystore key on Android. The apps contact Hugging Face for packs, Apple for SpeechTranscriber language assets, and your remote server. Details: [Mobile apps](/product/mobile).
 
 ## Audio lifecycle
 
 1. Local Whisper records a temporary WAV file under `~/.whisper/`.
-2. The selected local engine transcribes the audio.
-3. Grammar text is sent only to the selected local, on-device, localhost, or private LAN backend when grammar is enabled.
+2. The selected engine transcribes the audio. Every engine except the remote server runs on this Mac. With the remote engine selected, the recording is uploaded to the server you set up.
+3. Grammar text is sent only to the selected backend when grammar is enabled: on-device, on this Mac, or at the Ollama or LM Studio address you set.
 4. The result is copied to the clipboard for double-tap dictation, or pasted at the cursor for hold-to-record and auto-paste dictation.
 5. Audio is retained under `~/.whisper/` for backup according to history settings.
+
+`wh doctor --report` leaves out config contents and redacts every log line that can contain transcript text.
 
 ## Vulnerability reporting
 

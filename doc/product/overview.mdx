@@ -9,29 +9,31 @@ Local Whisper is speech-to-text for the places you already type. On macOS, you s
 
 | Workflow | What happens |
 | --- | --- |
-| macOS dictation | The Python service records microphone audio, processes it, transcribes it with the selected engine, optionally cleans it with the selected grammar backend, applies replacements, and writes the result to clipboard or cursor. |
+| macOS dictation | The Python service records microphone audio, processes it, transcribes it with the selected engine (on this Mac, or the remote server you set up), optionally cleans it with the selected grammar backend, applies replacements, and writes the result to clipboard or cursor. |
 | Selected-text transforms | Keyboard shortcuts copy selected text, send it through the grammar backend as proofread, rewrite, or prompt-engineer mode, then paste the result over the selection by default and always copy it to the clipboard. |
 | Text-to-speech | `Option+T` or `wh whisper` sends text to Kokoro MLX, streams audio playback, and lets you cancel with `Option+T`, Esc, or a new recording. |
 | Mobile recording | Flutter records and manages history, modes, model packs, and settings. Native iOS and Android code owns microphone, keyboard, and platform-specific speech bridges. |
 
 ## What stays local
 
-Recording, audio cleanup, transcription, replacements, text-to-speech, history, and backups run locally. Grammar correction runs on-device, localhost, or a private LAN server you configure. Setup, model downloads, updates, and repair commands can use the network.
+Recording, audio cleanup, replacements, text-to-speech, history, and backups run on your Mac. Transcription runs on your Mac unless you set up and select the remote engine, which uploads each recording to the server you chose. Grammar correction runs on-device or on this Mac by default, or at an Ollama or LM Studio address you set. Setup, model downloads, updates, and repair commands can use the network.
 
 ## Data locations
 
 | Data | Location |
 | --- | --- |
 | Runtime config | `~/.whisper/config.toml` |
-| Models | `~/.whisper/models/` |
+| Models | `~/.whisper/models/`, or a folder you point a model setting at |
 | History and audio backups | `~/.whisper/` |
 | IPC socket | `~/.whisper/ipc.sock` |
 | CLI command socket | `~/.whisper/cmd.sock` |
+| Remote server API keys | macOS login Keychain |
 
 ## Design constraints
 
-* Keep transcription local or localhost.
-* Do not add cloud speech fallback.
+* Keep transcription on this Mac by default.
+* Send audio off the Mac only through the remote engine, and only after it is set up and selected. Never fall back to a server automatically.
+* Label where every engine runs.
 * Preserve lazy loading for non-selected engines, grammar backends, and model families.
 * Keep mobile model packs on device after download.
 * Keep macOS UI and Python IPC contracts in sync.

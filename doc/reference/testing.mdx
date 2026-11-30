@@ -35,6 +35,14 @@ swift test
 
 Run this after Swift UI edits and whenever IPC message contracts change.
 
+Render every Settings panel, the menu bar panel, and onboarding off screen to PNG files, then quit:
+
+```bash
+.build/release/LocalWhisperUI --snapshot <folder> --appearance dark
+```
+
+`--appearance` takes `light` or `dark` and is optional. The views are the real ones, bound to the running service's state, so start the service first; files are named `<panel>-<appearance>.png`. A snapshot launch runs beside the normal menu bar app.
+
 ## Flutter
 
 ```bash

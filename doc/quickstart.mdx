@@ -13,6 +13,8 @@ You need:
 * macOS 26 or later for the menu bar app. On earlier macOS the background service runs headless.
 * Network access during setup for packages and model downloads
 
+After setup, dictation runs on your Mac. Audio leaves the Mac only if you set up and select the [remote server](/product/engines#remote-server) engine.
+
 ## Install
 
 Recommended installer:
@@ -36,7 +38,7 @@ cd local-whisper
 ./setup.sh
 ```
 
-The Homebrew path installs Local Whisper, downloads and warms the default Parakeet-TDT v3 model, checks macOS permissions, and starts the background service. Source setup is for development and unreleased changes. Other MLX speech models download from Settings when selected; the Transcription panel shows progress, partial cache state, and cancel.
+The Homebrew path installs Local Whisper, downloads and warms the default Parakeet-TDT v3 model, checks macOS permissions, and starts the background service. Source setup is for development and unreleased changes. Other models download from Settings or `wh engine` when selected, with progress, cancel, and resume; dictation keeps working on the current engine meanwhile.
 
 See [Installation](/reference/installation) for permissions, updates, and uninstall details.
 
@@ -81,6 +83,7 @@ Use `wh doctor --fix` only when you want Local Whisper to repair install, permis
 
 ## Next steps
 
+* Pick an engine in [Transcription engines](/product/engines).
 * Configure engines and backends in [Configuration](/reference/configuration).
 * Learn the menu bar and overlay in [macOS app](/product/macos).
 * Set up mobile in [Mobile apps](/product/mobile).

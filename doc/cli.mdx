@@ -1,9 +1,9 @@
 ---
 title: "CLI"
-description: "Use the wh command to manage the service, switch engines, transcribe files, speak text, and export history."
+description: "Use the wh command to manage the service, switch engines, manage models, set up a remote server, transcribe files, speak text, and export history."
 ---
 
-The `wh` command controls the Local Whisper service and exposes local utilities for recording, transcription, text-to-speech, history, diagnostics, updates, and configuration.
+The `wh` command controls the Local Whisper service and exposes utilities for recording, transcription, models, text-to-speech, history, diagnostics, updates, and configuration.
 
 ## Service lifecycle
 
@@ -27,8 +27,11 @@ wh engine parakeet_v3     # Switch to Parakeet-TDT v3
 wh engine qwen3_asr       # Switch to Qwen3-ASR
 wh engine qwen3_asr 1.7b  # Higher-quality default
 wh engine qwen3_asr 0.6b  # Lower memory and latency
+wh engine mlx             # Switch to the Model library (Fluid Speech Pro by default)
+wh engine mlx whisper-large-v3-turbo  # Choose a library model and switch
 wh engine apple_speech    # Switch to Apple SpeechTranscriber
 wh engine whisperkit      # Switch to WhisperKit
+wh engine remote          # Switch to the remote server (same as wh remote use)
 
 wh backend                # Show current grammar backend and list available backends
 wh backend apple_intelligence
@@ -44,6 +47,37 @@ Choose Qwen3-ASR `1.7B` (higher-quality default) or `0.6B` (lower memory and lat
 Vocabulary replacements, the validated Qwen models receive those rules as
 local context/hotwords (up to 4,096 characters). Add and manage the underlying
 word list with `wh replace`; unsupported engines receive none of this data.
+Whisper large-v3 turbo in the Model library and the remote server receive
+only the preferred spellings, as hints, when their own `use_vocabulary` is on.
+
+`wh engine mlx <model>` takes a library ID (`fluid-speech-pro`, `whisper-large-v3-turbo`, `nemotron-unified`), a Hugging Face repo id, or a folder path. A missing model downloads first, with progress; Ctrl+C cancels, and the next run continues where it stopped.
+
+## Models
+
+```bash
+wh models                              # Every model: state, size, and location
+wh models download fluid-speech-pro    # Download one model
+wh models remove qwen3_asr             # Remove one model
+```
+
+Names are `parakeet_v3`, `qwen3_asr`, `whisperkit`, `fluid-speech-pro`, `whisper-large-v3-turbo`, `nemotron-unified`, and `kokoro`. `wh models remove` refuses the model in use and never deletes a folder you pointed a model setting at.
+
+## Remote server
+
+```bash
+wh remote                          # Show the remote server settings
+wh remote set <url> <model>        # Set the server address and model
+wh remote preset openai            # Use a ready-made address: openai, groq, mistral
+wh remote url <url>                # Change only the address
+wh remote model <name>             # Change only the model
+wh remote language <code|auto>     # Set the spoken language
+wh remote key                      # Save the API key in the Keychain (asks, hidden)
+wh remote key --clear              # Remove the saved key
+wh remote test                     # Check the connection and list models
+wh remote use                      # Switch dictation to the remote server
+```
+
+`wh remote` shows where each recording goes while the engine is in use. `wh remote key` refuses a key passed as an argument, so it never lands in shell history. Details: [Remote server](/product/engines#remote-server).
 
 ## Recording and transcription
 
@@ -55,6 +89,8 @@ wh listen --raw           # Raw transcription, no grammar
 wh transcribe recording.wav
 wh transcribe --raw audio.wav
 ```
+
+`wh listen` and `wh transcribe` run under the same watchdog as dictation. Esc does not cancel `wh listen`; Ctrl+C ends the recording.
 
 ## Text-to-speech
 
@@ -79,7 +115,7 @@ wh replace export rules.csv
 wh replace test "gonna say this"
 ```
 
-Imports accept CSV, TSV, TOML-style `"spoken" = "replacement"`, or arrow-style `spoken -> replacement` files, and land in one atomic write. Replacement edits hot-reload a running service — no restart needed. `wh replace test` shows what the current rules would produce for a sample sentence.
+Imports accept CSV, TSV, TOML-style `"spoken" = "replacement"`, or arrow-style `spoken -> replacement` files, and land in one atomic write. Replacement edits hot-reload a running service; no restart needed. `wh replace test` shows what the current rules would produce for a sample sentence.
 
 ## History and diagnostics
 
@@ -98,4 +134,6 @@ wh doctor --report
 wh update
 ```
 
-Diagnostic reports redact local transcript and config contents. They are designed to be safe to include in private support or issue reports.
+`wh doctor` checks the active model or remote server, and the Ollama and LM Studio servers at their configured addresses. `wh doctor --fix` downloads a missing model or Kokoro voice, and installs `whisperkit-cli` when WhisperKit is the active engine.
+
+Diagnostic reports leave out config contents and redact every log line that can contain transcript text. They are designed to be safe to include in private support or issue reports.

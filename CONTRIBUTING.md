@@ -78,10 +78,12 @@ src/whisper_voice/
 │   ├── client.py          # command socket client
 │   ├── doctor.py          # doctor / doctor --fix / doctor --report / update
 │   ├── doctor_report.py   # redacted markdown report renderer
+│   ├── models.py          # wh models: list, download, remove
+│   ├── remote.py          # wh remote: server, key, test, use
 │   ├── history.py         # cmd_export / cmd_stats
 │   └── constants.py       # shared constants
 ├── config/                # Config package (loader, schema, mutations)
-│   ├── schema.py          # 17 dataclasses + DEFAULT_CONFIG TOML
+│   ├── schema.py          # Dataclasses + DEFAULT_CONFIG TOML
 │   ├── loader.py          # load_config, get_config, registry-driven validation
 │   ├── toml_helpers.py    # TOML section read/write primitives
 │   └── mutations.py       # add/remove replacement, update field
@@ -89,10 +91,21 @@ src/whisper_voice/
 │   ├── base.py            # TTSProvider base
 │   └── kokoro_tts.py      # Kokoro provider (MLX)
 ├── engines/
-│   ├── base.py            # TranscriptionEngine base
+│   ├── base.py            # TranscriptionEngine base + capabilities
 │   ├── parakeet.py        # Parakeet-TDT v3 (default, MLX)
 │   ├── qwen3_asr.py       # Qwen3-ASR (MLX, multilingual)
-│   └── whisperkit.py      # WhisperKit (local server alternative)
+│   ├── qwen3_models.py    # Validated Qwen3-ASR model catalog
+│   ├── mlx_engine.py      # Model library (MLX audio runtime, lazy import)
+│   ├── mlx_catalog.py     # Model library catalog
+│   ├── apple_speech.py    # Apple SpeechTranscriber (macOS 26+)
+│   ├── whisperkit.py      # WhisperKit (server on this Mac)
+│   ├── whisperkit_runtime.py # whisperkit-cli discovery and install
+│   ├── remote.py          # Remote server (opt-in, the only path off the Mac)
+│   ├── remote_support.py  # Address rules, location labels, Keychain key
+│   ├── model_store.py     # One downloader: size check, resume, checksums
+│   ├── status.py          # Model specs: where each model is and runs
+│   ├── download_progress.py # Download progress IPC
+│   └── context.py         # Bounded Vocabulary context and hint builder
 └── backends/
     ├── base.py            # Backend base
     ├── modes.py           # Transformation modes
@@ -123,14 +136,18 @@ LocalWhisperUI/Sources/LocalWhisperUI/
 ├── AdvancedPanel.swift            # Storage, logs, doctor, restart, update
 ├── AboutView.swift                # Version, credits, and replay tutorial
 ├── EngineSettingsSections.swift   # Shared engine setting controls
+├── RemoteSection.swift            # Remote server address, model, key, and test
+├── EngineGate.swift               # Confirmation before a remote switch or large download
 ├── Theme.swift                    # Typography, spacing, tones, accents
 ├── SharedViews.swift              # Deferred fields, status pills, shared rows
 └── Constants.swift                # App-wide constants
 ```
 
-Key constraint: **lazy loading**. Backends, engines, and models initialize only when selected. Non-selected components stay uninitialized. If your change touches initialization paths, verify startup memory footprint has not increased.
+Key constraint: **lazy loading**. Backends, engines, and models initialize only when selected. Non-selected components stay uninitialized. If your change touches initialization paths, verify startup memory footprint has not increased. The MLX audio runtime (`mlx-audio`) is imported only inside `engines/mlx_engine.py`, so the default engine never loads it.
 
-Mobile lives in `src/flutter/local_whisper`. Flutter owns the shell, setup, history, modes, model management, settings, clipboard flow, and deterministic cleanup. Native iOS uses `ios/Runner/LocalSpeechBridge.swift` plus `ios/LocalWhisperKeyboard/`. Native Android uses `MainActivity.kt`, `LocalWhisperInputMethodService.kt`, `AndroidManifest.xml`, and Flutter-side sherpa-onnx transcription in `lib/src/sherpa_speech_service.dart`.
+Second constraint: **audio stays on the Mac by default**. `engines/remote.py` is the only path that can send audio off the Mac. Keep it opt-in, never a fallback, and keep every address and key decision in `engines/remote_support.py`.
+
+Mobile lives in `src/flutter/local_whisper`. Flutter owns the shell, setup, history, modes, model management, settings, clipboard flow, the remote server engine (`lib/src/remote_engine.dart`), and deterministic cleanup. Native iOS uses `ios/Runner/LocalSpeechBridge.swift`, `ios/Runner/LocalSetupBridge.swift`, and `ios/LocalWhisperKeyboard/`. Native Android uses `MainActivity.kt`, `LocalWhisperInputMethodService.kt`, `AndroidManifest.xml`, and Flutter-side sherpa-onnx transcription in `lib/src/sherpa_speech_service.dart`.
 
 ## New Grammar Backend
 
@@ -145,9 +162,11 @@ Reference: `backends/ollama/`.
 
 1. Create a file under `src/whisper_voice/engines/` implementing `TranscriptionEngine` from `engines/base.py`.
 2. Add an entry to `ENGINE_REGISTRY` in `engines/__init__.py`.
-3. Done. The Engine submenu, CLI, and Settings window all generate from the registry automatically.
+3. If the engine downloads weights, add it to `MANAGED_ENGINES` and `engine_model_spec` in `engines/status.py`. The shared downloader in `engines/model_store.py` fetches the model; `start()` loads from the folder on disk and never downloads.
+4. When `start()` fails, set `last_error` to a sentence the reader can act on. The service shows it and stays up.
+5. Done. The Engine submenu, CLI, and Settings window all generate from the registry automatically.
 
-Reference: `engines/whisperkit.py`.
+Reference: `engines/mlx_engine.py` for a model that downloads, `engines/remote.py` for a server engine.
 
 ## New TTS Provider
 

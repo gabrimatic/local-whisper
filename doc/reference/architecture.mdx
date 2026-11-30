@@ -3,7 +3,7 @@ title: "Architecture"
 description: "Understand the Python service, Swift UI, Flutter apps, native mobile bridges, sockets, and runtime boundaries."
 ---
 
-Local Whisper splits runtime, UI, and mobile surfaces while keeping audio and text processing local.
+Local Whisper splits runtime, UI, and mobile surfaces. Audio and text processing stays on the Mac unless you set up a remote transcription server or a grammar server on another machine.
 
 ## macOS runtime
 
@@ -11,6 +11,7 @@ Local Whisper splits runtime, UI, and mobile surfaces while keeping audio and te
 Python LaunchAgent service
   Recording, transcription, grammar, replacements, clipboard, hotkeys
   Text-to-speech through Kokoro MLX
+  One model downloader for every engine and the Kokoro voice
   IPC server at ~/.whisper/ipc.sock
   Command server at ~/.whisper/cmd.sock
   Pipeline watchdog and crash recovery
@@ -30,7 +31,9 @@ Swift menu bar app
 | Assembly | `app.py` |
 | Recording | `app_recording.py`, `audio.py`, `key_interceptor.py`, `app_audio_health.py` |
 | Pipeline | `app_pipeline.py`, `transcriber.py`, `grammar.py`, `audio_processor.py` |
-| Commands | `app_commands.py`, `cmd_server.py`, `cli/` |
+| Engines | `engines/__init__.py` (registry), `engines/parakeet.py`, `engines/qwen3_asr.py`, `engines/mlx_engine.py` (Model library), `engines/mlx_catalog.py` (library models), `engines/apple_speech.py`, `engines/whisperkit.py`, `engines/remote.py` (remote server), `engines/remote_support.py` (address rules, location, Keychain key) |
+| Models | `engines/model_store.py` (download, resume, verify, remove), `engines/status.py` (where each model is and runs), `engines/download_progress.py` (progress to the UI) |
+| Commands | `app_commands.py`, `cmd_server.py`, `cli/` (including `cli/models.py` for `wh models` and `cli/remote.py` for `wh remote`) |
 | UI IPC | `app_ipc.py`, `ipc_server.py` |
 | Recovery | `app_recovery.py`, `recovery.py`, `long_session.py`, `watchdog.py` |
 | Persistence | `backup.py`, `history_export.py`, `stats.py` |
@@ -43,20 +46,24 @@ Swift menu bar app
 | --- | --- |
 | Entry and state | `AppMain.swift`, `AppState.swift`, `IPCClient.swift`, `IPCMessages.swift` |
 | Menu and overlay | `MenuBarView.swift`, `OverlayWindowController.swift`, `OverlayView.swift` |
-| Settings | `SettingsView.swift`, `RecordingPanel.swift`, `TranscriptionPanel.swift`, `GrammarPanel.swift`, `VoicePanel.swift`, `VocabularyPanel.swift`, `OutputPanel.swift`, `ShortcutsPanel.swift`, `ActivityPanel.swift`, `AdvancedPanel.swift`, `AboutView.swift` |
-| Shared UI | `Theme.swift`, `SharedViews.swift`, `Components.swift`, `Constants.swift`, `EngineSettingsSections.swift`, `ShortcutRecorder.swift`, `WindowSupport.swift` |
+| Settings | `SettingsView.swift`, `RecordingPanel.swift`, `TranscriptionPanel.swift`, `RemoteSection.swift` (remote server setup), `GrammarPanel.swift`, `VoicePanel.swift`, `VocabularyPanel.swift`, `OutputPanel.swift`, `ShortcutsPanel.swift`, `ActivityPanel.swift`, `AdvancedPanel.swift`, `AboutView.swift` |
+| Shared UI | `Theme.swift`, `SharedViews.swift`, `Components.swift`, `Constants.swift`, `EngineSettingsSections.swift`, `EngineGate.swift` (confirmations before an engine switch), `ShortcutRecorder.swift`, `WindowSupport.swift` |
 | Apple Speech | `Sources/AppleSpeechCore/AppleSpeechCore.swift` (shared macOS and iOS core), `Sources/LocalWhisperSpeech/main.swift` (helper executable) |
 
 ## Mobile architecture
 
-Flutter owns app shell, onboarding, history, modes, model management, settings, clipboard flow, and deterministic text cleanup.
+Flutter owns app shell, onboarding, history, modes, model-pack downloads and checksums, settings, clipboard flow, the remote server engine (`lib/src/remote_engine.dart`), and deterministic text cleanup.
 
-Native iOS owns microphone recording, WhisperKit/Core ML, Apple SpeechTranscriber, and keyboard extension behavior. The Apple SpeechAnalyzer core is shared with the macOS helper.
+Native iOS owns microphone recording, WhisperKit/Core ML, Apple SpeechTranscriber (`LocalSpeechBridge.swift`), Keychain keys, backup exclusion, local-only copies (`LocalSetupBridge.swift`), and the keyboard extension, which runs without Full Access. The Apple SpeechAnalyzer core is shared with the macOS helper.
 
-Native Android owns microphone permission/status, WAV recording, app and input-method settings intents, keyboard status, haptics, and input method behavior. Flutter-side sherpa-onnx handles Android transcription after native recording returns the local WAV path.
+Native Android owns microphone permission/status, WAV recording, app and input-method settings intents, keyboard status, Keystore-encrypted keys, sensitive copies, haptics, and input method behavior. Flutter-side sherpa-onnx handles Android transcription after native recording returns the local WAV path, splitting long recordings into short parts.
 
 ## Long sessions and recovery
 
 Recordings longer than five minutes use the chunked pipeline. Each VAD segment is transcribed, grammar-corrected, and persisted to `~/.whisper/current_session.jsonl` before the next chunk runs. If a crash happens mid-session, completed chunks are recovered on next boot.
 
 The LaunchAgent uses `KeepAlive={SuccessfulExit=false}` with `ThrottleInterval=10`. Crashes restart. Clean stops do not hot-loop.
+
+Crash recovery replays an interrupted recording once: the marker is cleared before the replay, so audio that crashes the engine cannot crash every restart. Long recordings mark parts that failed to transcribe in the text (`[Part 2 of 5 missing: transcription failed]`).
+
+If the engine cannot start, the service stays up, reports the reason to the menu and Settings, and retries on the next dictation.

@@ -6,13 +6,13 @@
 [![Python 3.11-3.12](https://img.shields.io/badge/Python-3.11--3.12-blue.svg)]()
 [![Local-first](https://img.shields.io/badge/local--first-on--device-green.svg)]()
 
-Local Whisper is a local-first speech-to-text app and dictation service for macOS, iOS, and Android. You use it where you already type: press a shortcut on macOS, speak, and get cleaned text copied or pasted without sending audio to a hosted speech API.
+Local Whisper is a local-first speech-to-text app and dictation service for macOS, iOS, and Android. You use it where you already type: press a shortcut on macOS, speak, and get cleaned text copied or pasted. By default, your audio is transcribed on your own device.
 
-On mobile, Local Whisper is both the recorder app and the keyboard. Record in the app, keep model packs and history on the device, then use the keyboard to bring modes, punctuation, and Local Whisper actions into other text fields. Large model-pack installs retry transient download failures and verify files before a pack is marked ready.
+On mobile, Local Whisper is both the recorder app and the keyboard. Record in the app, keep model packs and history on the phone, then use the keyboard to bring punctuation and Local Whisper actions into other text fields. Model-pack downloads can be stopped and resumed, and every file is checked against its checksum before a pack is marked ready.
 
-iOS transcribes locally with WhisperKit/Core ML or Apple's SpeechTranscriber on supported iOS 26 devices. Android records local WAV audio and transcribes on-device through `sherpa_onnx`; Parakeet-TDT v3 INT8 ONNX is the default Android pack, and Qwen3-ASR 0.6B INT8 ONNX is the broader multilingual pack. There is no cloud speech fallback.
+iPhone transcribes on the device with WhisperKit Large v3 Turbo (Core ML) or Apple's SpeechTranscriber on supported iOS 26 devices. Android records local WAV audio and transcribes on the device through `sherpa_onnx` with Parakeet-TDT 0.6B, or Qwen3-ASR 0.6B for broader language coverage. Both can also use a remote server you set up; there is no automatic fallback to one.
 
-Download the models once, then run them locally. Built-in runtime paths stay on-device or localhost. Configure LM Studio with a private LAN server only when you want that setup. No hosted speech API. No account. No telemetry. No transcript upload.
+Download the models once, then run them locally. Audio leaves your Mac only when you set up the remote engine with a server that is not on the Mac and select it; Local Whisper never falls back to a server on its own. No account. No telemetry.
 
 Double-tap Right Option from any app to start recording and copy the result. Hold Right Option to record until release, then paste the result at the current cursor.
 
@@ -26,16 +26,17 @@ Full documentation lives at [gabrimatic.github.io/local-whisper](https://gabrima
 
 ## Local Runtime
 
-Local Whisper uses the network for setup, model downloads, and updates. After that, audio and transcript processing stays on-device, localhost, or a private LAN server you configure. The product does not include a hosted speech fallback.
+Local Whisper uses the network for setup, model downloads, and updates. After that, audio and transcript processing stays on your Mac. It reaches another machine only through a server you set up yourself: the remote transcription engine, or Ollama or LM Studio at an address on another machine. There is no automatic fallback to any server.
 
 | Runtime path | Where it runs |
 |--------------|---------------|
 | Recording and audio cleanup | On device |
-| Parakeet-TDT v3 and Qwen3-ASR transcription | In-process MLX |
+| Parakeet-TDT v3, Qwen3-ASR, and Model library transcription | In-process MLX |
 | Apple SpeechTranscriber | On-device SpeechAnalyzer on supported macOS 26 and iOS 26 hardware |
 | Android Parakeet-TDT v3 and Qwen3-ASR transcription | On-device sherpa-onnx |
-| WhisperKit transcription | Localhost |
-| Grammar cleanup | Apple Intelligence on-device; Ollama or LM Studio on localhost or private LAN |
+| WhisperKit transcription | Local server on this Mac |
+| Remote server transcription | The server you set up (this Mac, local network, or internet); off unless you select it |
+| Grammar cleanup | Apple Intelligence on-device; Ollama or LM Studio on this Mac by default, or at an address you set |
 | Text-to-speech | In-process Kokoro MLX |
 | History and backups | `~/.whisper/` |
 
@@ -45,10 +46,10 @@ Local Whisper is speech-to-text for the places you already type. Start recording
 
 | Surface | Runtime scope | Status |
 |---------|---------------|--------|
-| macOS global dictation | System-wide hotkey recording from any app, local transcription, grammar cleanup, replacements, selected-text shortcuts, Kokoro TTS, clipboard, and auto-paste output. | Ready. Parakeet-TDT v3 is the default engine. |
+| macOS global dictation | System-wide hotkey recording from any app, on-device transcription or a remote server you set up, grammar cleanup, replacements, selected-text shortcuts, Kokoro TTS, clipboard, and auto-paste output. | Ready. Parakeet-TDT v3 is the default engine. |
 | macOS menu bar and overlay | Live status, engine and backend switching, history, saved audio, settings, updates, service controls, and recording and processing feedback. | Ready. |
-| Flutter iOS app + keyboard | Record and transcribe in the app with WhisperKit/Core ML or Apple SpeechTranscriber. Keep model packs and history on the device, then use the native keyboard for modes, punctuation, and text-field workflows. | Both native local transcription paths are wired; SpeechTranscriber requires supported iOS 26 hardware. |
-| Flutter Android app + keyboard | Record locally in the app, transcribe on-device with sherpa-onnx model packs, and use the native input method in text fields. The Android app keeps the same local history, modes, setup, and model-pack flow. | Parakeet-TDT v3 INT8 ONNX wired first. Qwen3-ASR 0.6B INT8 ONNX wired as the broader multilingual pack. |
+| Flutter iOS app + keyboard | Record and transcribe in the app with WhisperKit Large v3 Turbo, Apple SpeechTranscriber, or a remote server you set up. Keep model packs and history on the phone, then use the native keyboard for punctuation and Verify. | WhisperKit and SpeechTranscriber paths wired and simulator-checked; not yet verified on a physical device. SpeechTranscriber requires supported iOS 26 hardware. |
+| Flutter Android app + keyboard | Record locally in the app, transcribe on the device with sherpa-onnx model packs or with a remote server, and insert the latest transcript from the native input method. The Android app keeps the same local history, modes, setup, and model-pack flow. | Parakeet-TDT 0.6B and Qwen3-ASR 0.6B wired and emulator-checked; not yet verified on a physical device. |
 
 <p align="center">
   <img src="assets/ios-important-screens.png" width="760" alt="Local Whisper iOS record, history, and modes screens">
@@ -81,7 +82,7 @@ cd local-whisper
 ./setup.sh
 ```
 
-The source setup script installs dependencies, downloads and warms the active transcription model (Parakeet by default), builds the Swift UI, configures auto-start, and creates the `wh` alias. Other engines download inline in Settings when you switch to them, with progress, cache verification, and cancel. Kokoro downloads when text-to-speech is enabled.
+The source setup script installs the exact dependency versions from `uv.lock` (it installs `uv` with Homebrew if needed), downloads the active transcription model (Parakeet by default) with the same downloader the app uses, builds the Swift UI, configures auto-start, and creates the `wh` alias. Other models download in Settings or with `wh engine` when you switch to them, with progress, cancel, and resume. Kokoro downloads when text-to-speech is enabled.
 
 ### Service Controls
 
@@ -115,17 +116,19 @@ Details: [Installation](https://gabrimatic.github.io/local-whisper/reference/ins
 ## Features
 
 - **Global dictation hotkey**: start recording from any app without focusing a Local Whisper window. Double-tap Right Option copies the final text by default; hold Right Option records until release and pastes the final text at the cursor.
-- **Local transcription** via in-process MLX for Parakeet-TDT v3 and Qwen3-ASR, Apple SpeechAnalyzer/SpeechTranscriber on supported macOS 26 hardware, or WhisperKit through a local server.
-- **Local grammar correction** via Apple Intelligence, Ollama, or LM Studio; optional.
+- **On-device transcription** via in-process MLX for Parakeet-TDT v3, Qwen3-ASR, and the Model library (Fluid Speech Pro, Whisper large-v3 turbo, Nemotron), Apple SpeechAnalyzer/SpeechTranscriber on supported macOS 26 hardware, or WhisperKit through a small server on this Mac.
+- **Remote server, opt-in**: send recordings to a speech-to-text model on OpenAI, Groq, Mistral, or your own OpenAI-compatible server. Never the default, never a fallback; the API key stays in the macOS Keychain.
+- **Model downloads** through one downloader: size and free-space check first, progress, cancel, resume after a cancel, a dropped connection, or a restart, and checksum verification. Dictation keeps working while another model downloads.
+- **Grammar correction** via Apple Intelligence, Ollama, or LM Studio; optional. Ollama and LM Studio run on this Mac by default.
 - **Text-to-speech** reads selected text aloud in any app with multiple voices and streaming playback through Kokoro MLX.
 - **Text replacements** for spoken-to-corrected mappings.
 - **Audio processing**: VAD, silence trimming, noise reduction, normalization.
 - **Keyboard shortcuts** for proofreading, rewriting, and prompt engineering on selected text.
-- **CLI**: `wh whisper`, `wh listen`, `wh transcribe` for scripting and automation.
+- **CLI**: `wh whisper`, `wh listen`, `wh transcribe` for scripting and automation; `wh models` and `wh remote` for models and the remote server.
 - **Native macOS UI**: menu bar status/control, floating overlay, and settings window.
-- **Mobile app and keyboards**: iOS and Android include the Flutter app plus native keyboard surfaces. Mobile manages model packs, local history export/delete controls, modes, settings, clipboard output, and setup replay.
-- **Mobile local models**: iOS uses WhisperKit/Core ML or Apple SpeechTranscriber on supported iOS 26 hardware. Android uses sherpa-onnx with Parakeet-TDT v3 INT8 ONNX first and Qwen3-ASR 0.6B INT8 ONNX for broader multilingual coverage. These are local model packs, not hosted APIs.
-- **No cloud speech fallback**: no hosted speech API, no account, no telemetry, no transcript upload.
+- **Mobile app and keyboards**: iOS and Android include the Flutter app plus native keyboard surfaces. Mobile manages model packs, local history (latest 500 entries, not in backups), modes, settings, clipboard output, and setup replay. The Android keyboard inserts the latest transcript.
+- **Mobile models**: iPhone uses WhisperKit Large v3 Turbo or Apple SpeechTranscriber on supported iOS 26 hardware. Android uses sherpa-onnx with Parakeet-TDT 0.6B or Qwen3-ASR 0.6B for broader language coverage. These are on-device model packs; the remote server is a separate, opt-in choice with the same rules as the Mac.
+- **No automatic fallback**: audio goes to a server only when you set one up and select it. No account, no telemetry.
 - **Automatic backup** for every recording and transcription.
 
 ### Keyboard Shortcuts
@@ -153,15 +156,30 @@ Results replace the selection in place by default and are always copied to the c
 
 ## Transcription Engines
 
-Switch via Settings, `wh engine <name>`, or config. Settings shows whether each managed model is downloaded, partial, or missing. Downloads stay inside the Transcription panel with progress and a cancel button; the dictation overlay is reserved for recording, transcription, speech, and result states.
+Switch via Settings, the menu bar, `wh engine <name>`, or config. Settings shows whether each managed model is downloaded, partial, or missing. Downloads stay inside the Transcription panel with progress and a cancel button; the dictation overlay is reserved for recording, transcription, speech, and result states.
+
+| Engine | ID | Runs on | Languages |
+|--------|----|---------|-----------|
+| Parakeet-TDT v3 (default) | `parakeet_v3` | This Mac, in-process MLX | English and 24 European languages |
+| Qwen3-ASR | `qwen3_asr` | This Mac, in-process MLX | Detects the language from the audio |
+| Model library | `mlx` | This Mac, in-process MLX | Depends on the model, up to 99 |
+| Apple SpeechTranscriber | `apple_speech` | This Mac, Apple SpeechAnalyzer | The locale you set |
+| WhisperKit | `whisperkit` | This Mac, local server on port 50060 | 99 languages |
+| Remote server | `remote` | The server you set up | Depends on the server's model |
+
+Every engine card, the menu bar, and `wh models` say where the model runs: This Mac, Local network, or Internet. For Persian and other languages outside the European set, use Whisper large-v3 turbo from the Model library (in process), Qwen3-ASR, or WhisperKit.
+
+Dictation keeps working on the current engine while another model downloads; the switch happens when the new model is loaded, and a failed switch restores the previous engine and setting. If the engine cannot start (model missing, load failed, server unreachable), the service stays up, shows the reason in the menu bar and Settings, and tries again on the next dictation.
+
+Details: [Transcription engines](https://gabrimatic.github.io/local-whisper/product/engines/).
 
 ### Parakeet-TDT v3 (default)
 
-In-process via [parakeet-mlx](https://github.com/senstella/parakeet-mlx). No server. Multilingual: English plus 24 European languages. The default checkpoint is NVIDIA Parakeet-TDT 0.6B v3, served through the `mlx-community/parakeet-tdt-0.6b-v3` MLX snapshot. Long audio is handled via overlapping chunks.
+The fast default for English and 24 European languages. In-process via [parakeet-mlx](https://github.com/senstella/parakeet-mlx). No server. The default checkpoint is NVIDIA Parakeet-TDT 0.6B v3, served through the `mlx-community/parakeet-tdt-0.6b-v3` MLX snapshot. Long audio is handled via overlapping chunks.
 
 | Setting | Default | Notes |
 |---------|---------|-------|
-| `model` | `mlx-community/parakeet-tdt-0.6b-v3` | Downloaded by `setup.sh` |
+| `model` | `mlx-community/parakeet-tdt-0.6b-v3` | A Hugging Face repo id or a folder path. Downloaded by `setup.sh` |
 | `timeout` | `0` | No limit |
 | `chunk_duration` | `120.0` | Seconds per chunk for long audio. `0` disables chunking (pair with local attention). |
 | `overlap_duration` | `15.0` | Overlap between consecutive chunks. |
@@ -193,6 +211,26 @@ and never sent to a hosted service. Disable it with
 | `chunk_duration` | `1200` | Seconds per internal chunk for long audio |
 | `max_tokens` | `0` | `0` = auto-scale from duration. Cap for faster short-clip decode. |
 
+### Model library
+
+More on-device models through the MLX audio runtime (`mlx-audio`), loaded only when you select this engine. Switch with `wh engine mlx [model]`, or pick a model in Settings, which lists each one with its size.
+
+| Model | ID | Languages | Download | Notes |
+|-------|----|-----------|----------|-------|
+| Fluid Speech Pro | `fluid-speech-pro` (default) | English and 24 European languages | about 2.4 GB | Removes fillers and repeated words itself (`clean_mode`). CC-BY-4.0. |
+| Whisper large-v3 turbo | `whisper-large-v3-turbo` | 99 languages, including Persian | about 1.5 GB | Accepts Vocabulary spellings as hints. MIT. |
+| Nemotron Unified 0.6B | `nemotron-unified` | 25 European languages | about 0.7 GB | Smallest download in the library. OpenMDW-1.1. |
+
+`mlx.model` also takes any Hugging Face repo id of an MLX speech-to-text model, or the path of a folder that holds one.
+
+| Setting | Default | Notes |
+|---------|---------|-------|
+| `model` | `fluid-speech-pro` | A library ID, a Hugging Face repo id, or a folder path |
+| `language` | `auto` | A language code (`en`, `de`, `fa`, ...) or `auto` |
+| `clean_mode` | `true` | Fluid Speech Pro removes fillers and repeated words itself |
+| `use_vocabulary` | `true` | Send enabled Vocabulary spellings to Whisper large-v3 turbo as an in-process hint |
+| `timeout` | `0` | No limit |
+
 ### Apple SpeechTranscriber
 
 Apple's SpeechAnalyzer API runs its SpeechTranscriber module on-device on supported macOS 26 and iOS 26 hardware. Local Whisper uses the final `transcription` preset for completed recordings, requires an explicit locale, and supports long audio without a Local Whisper chunk limit. Apple downloads, updates, shares, and eventually removes the language asset; Local Whisper tracks the real `AssetInventory` state and only releases its own reservation.
@@ -206,7 +244,9 @@ Switch with `wh engine apple_speech`. The current engine stays loaded until the 
 
 ### WhisperKit
 
-Whisper on Apple Neural Engine via [Argmax](https://github.com/argmaxinc/WhisperKit). Install the local CLI with `wh doctor --fix` or `brew install whisperkit-cli`, then switch with `wh engine whisperkit`.
+Whisper on Apple Neural Engine via [Argmax](https://github.com/argmaxinc/WhisperKit), served by `whisperkit-cli` on this Mac at `localhost:50060`. Install the CLI with `wh doctor --fix` or `brew install whisperkit-cli`, then switch with `wh engine whisperkit`.
+
+Local Whisper downloads the selected Core ML model into `~/.whisper/models` with the same progress, cancel, and resume as other models; a complete copy under `~/Documents/huggingface` is used as it is. WhisperKit runs on this Mac only. For a WhisperKit server on another machine, use the remote server engine.
 
 | Model | Notes |
 |-------|-------|
@@ -216,13 +256,38 @@ Whisper on Apple Neural Engine via [Argmax](https://github.com/argmaxinc/Whisper
 | `large-v3-v20240930_626MB` | Best accuracy default, recommended by Argmax for maximum multilingual accuracy |
 | `large-v3-v20240930_turbo_632MB` | Faster high-accuracy option |
 
+### Remote server
+
+Sends each finished recording to a speech-to-text model hosted somewhere else: a cloud service, a server on your network, or another app on this Mac. It uses the OpenAI-compatible `POST {base}/audio/transcriptions` API. It is never the default and never an automatic fallback, and the macOS app asks you to confirm before switching to a server that is not on this Mac, naming the host.
+
+| Preset | Address | Suggested models |
+|--------|---------|------------------|
+| OpenAI | `https://api.openai.com/v1` | `gpt-transcribe` |
+| Groq | `https://api.groq.com/openai/v1` | `whisper-large-v3-turbo`, `whisper-large-v3` |
+| Mistral | `https://api.mistral.ai/v1` | `voxtral-mini-transcribe-3`, `voxtral-small-transcribe-3` |
+| Your own server | Any server with that API | mlx-audio, vLLM, LocalAI, a WhisperKit server |
+
+```bash
+wh remote preset groq     # or: wh remote set <url> <model>
+wh remote key             # saved in the macOS login Keychain (asks, hidden)
+wh remote test            # check the connection and list models
+wh remote use             # switch dictation to the remote server
+```
+
+- `https://` is required for internet hosts; `http://` works only for this Mac and private-network addresses. Redirects are refused and certificate checks cannot be turned off.
+- The API key lives in the login Keychain, one entry per server. It is never written to `config.toml`, never logged, and never passed on a command line; a key saved for one server is not sent to another. `LOCAL_WHISPER_REMOTE_API_KEY` is read only when the Keychain has no key for that server.
+- Long recordings are split at a quiet moment to respect `max_upload_mb` (24) and `max_chunk_seconds` (600). Rate limits and server errors are retried with backoff, and errors say what happened.
+- `language` and Vocabulary spellings (`use_vocabulary`) go to the server as hints, plus an optional `prompt`.
+
+Details: [Remote server](https://gabrimatic.github.io/local-whisper/product/engines/#remote-server).
+
 ---
 
 ## Text-to-Speech
 
 Kokoro-82M via [kokoro-mlx](https://github.com/gabrimatic/kokoro-mlx). Runs in-process after install. No local server. Streaming playback starts before full synthesis completes.
 
-Toggle from the menu bar or Settings -> Voice. Turning it on downloads the Kokoro voice model (~170 MB) and uses the spaCy `en_core_web_sm` dictionary plus system `espeak-ng`. Run `./setup.sh` while the toggle is on to pre-fetch the assets before the first speak.
+Toggle from the menu bar or Settings -> Voice. Turning it on downloads the Kokoro voice model (about 360 MB) and uses the spaCy `en_core_web_sm` dictionary plus system `espeak-ng`. Run `./setup.sh` while the toggle is on to pre-fetch the assets before the first speak. If the voice is missing when the service starts with text-to-speech on, it downloads then; until it is on disk, the shortcut shows "Voice not ready".
 
 Use it from the keyboard or CLI:
 
@@ -267,6 +332,8 @@ Grammar cleanup is optional. Pick a backend or keep transcription-only mode:
 
 Switch from the menu bar, Settings, or `wh backend <name>`. The menu bar switch is instant; the CLI switch restarts the service.
 
+Ollama and LM Studio run on this Mac by default. To use a server on another machine, change its `url` and `check_url`: `http://` works for private-network addresses, and an internet host needs `https://`. Redirects are refused. Turning grammar on before the server is running keeps it on and connects when the server answers. If a grammar request fails, you get the raw transcription, the error carries the real HTTP status, and with notifications on, a "Grammar skipped" notification appears.
+
 <details>
 <summary><strong>Ollama setup</strong></summary>
 
@@ -309,8 +376,22 @@ wh build            # Rebuild Swift UI app
 
 wh engine           # Show current engine and list available
 wh engine whisperkit  # Switch transcription engine
+wh engine mlx whisper-large-v3-turbo  # Model library, choose a model
 wh backend          # Show current grammar backend and list available
 wh backend ollama   # Switch grammar backend
+
+wh models           # Every model: state, size, and location
+wh models download fluid-speech-pro
+wh models remove qwen3_asr
+
+wh remote           # Show the remote server settings
+wh remote set <url> <model>
+wh remote preset openai|groq|mistral
+wh remote url|model|language <value>
+wh remote key       # Save the API key in the Keychain (asks, hidden)
+wh remote key --clear
+wh remote test      # Check the connection and list models
+wh remote use       # Switch dictation to the remote server
 
 wh replace          # Show text replacement rules
 wh replace add "gonna" "going to"
@@ -341,7 +422,7 @@ wh config edit      # Open config.toml in $EDITOR
 wh config path      # Print config file path
 wh doctor           # Check system health
 wh doctor --fix     # Auto-repair issues
-wh doctor --report  # Write a shareable diagnostic report
+wh doctor --report  # Write a shareable report (transcript log lines redacted)
 wh setup            # Finish first-time setup after Homebrew install
 wh log              # Tail service log
 wh update           # Pull, upgrade deps, warm up models, rebuild, restart
@@ -374,7 +455,7 @@ The default set also accepts "full stop" for a period, "exclamation point" for a
 
 Custom commands go under `[dictation.commands]` in `~/.whisper/config.toml`. The pass runs before grammar correction, so grammar sees well-punctuated sentences.
 
-The same deterministic pass also drops high-confidence speech fillers such as "um", "uh", "ah", "er", and pause-like "oh" from live dictation and `wh listen`. It preserves common meaningful phrases such as "uh oh" and "oh no". This does not require grammar correction or any AI backend.
+The same deterministic pass also drops speech fillers from live dictation and `wh listen`. "uh", "umm", "hmm", and "mm-hmm" are always removed. "um", "er", "ah", and "oh" are removed only when pauses set them off and the text reads as English, so German "Er kommt um 5 Uhr" stays intact. Nothing next to a number is touched ("5 mm"), and phrases such as "uh oh" and "oh no" stay. When a removed filler opened a sentence, the next word takes its capital letter ("Um, turn it down" becomes "Turn it down"). This does not require grammar correction or any AI backend.
 
 ### Menu Bar Controls
 
@@ -382,13 +463,15 @@ The menu bar does not drive normal dictation. The global hotkey does. Use the me
 
 | Item | What it does |
 |------|-------------|
-| Status | Live state with waveform and timer while recording, transcription progress, latched errors, and a Start button when the service is down |
+| Status | Live state: waveform and timer while recording, transcription progress, download progress with Cancel, "Switching to ...", an engine problem with Download or Try again, latched errors, or Ready. A Start button appears when the service is down |
 | Quick toggles | Paste at cursor, replacements, read aloud, and sounds |
-| Engine | Switch transcription engine in place |
+| Engine | Switch transcription engine in place; the picker changes once the service confirms. Entries say Not set up, Internet (host), or Download with the size |
 | Grammar | Switch grammar backend in place, including Off |
 | Recent | Latest transcriptions, click to copy, hover to reveal the audio in Finder |
 | Footer | Settings, retry last transcription, a More menu, and quit |
 | More | Copy last transcription, transcripts / audio / log folders, check for updates, restart the service, and replay the tutorial |
+
+The menu bar icon shows a slashed waveform when the service is not running and a warning when the speech engine has a problem. While a recording is sent to a remote server, the panel shows "Sending audio to host".
 
 ### Settings
 
@@ -401,17 +484,17 @@ Sidebar layout with focused panels:
 | Panel | Covers |
 |-------|--------|
 | Recording | Trigger key, double-tap window, audio cleanup, duration limits |
-| Transcription | Engine picker plus per-engine sampling and decoding parameters |
+| Transcription | One card per engine: state, where it runs (This Mac, Local network, Internet), size, folder, and downloads with progress, Cancel, and Resume download. Model library and remote server settings, plus per-engine parameters |
 | Grammar | Master toggle, backend picker, per-backend connection and limits |
 | Vocabulary | Searchable replacement editor with import / export |
-| Voice | Text-to-speech voice and shortcut, dictation command editor |
+| Voice | Text-to-speech voice and shortcut with the Kokoro voice download, dictation command editor, filler toggle |
 | Shortcuts | Proofread / rewrite / prompt-engineer keybindings, full cheatsheet |
-| Output | Overlay, sounds, notifications, paste-at-cursor, history limit |
+| Output | Overlay, sounds, notifications (permission asked only when turned on), paste-at-cursor, history limit |
 | Activity | Sessions, words, 30-day chart, top words, top replacement triggers |
-| Advanced | Live status, permissions, storage paths, model idle unload, service log, doctor, service restart |
+| Advanced | Live status, permission state per row, storage paths, speech model storage with used and free space, model idle unload, service log, Run wh doctor (opens Terminal), service restart |
 | About | Version, credits, replay tutorial |
 
-Settings save to `~/.whisper/config.toml` and apply immediately, including the trigger key and the transform and speak shortcuts. Engine model fields show a restart note with a Restart Service button.
+Settings save to `~/.whisper/config.toml` and apply immediately, including the trigger key and the transform and speak shortcuts. Restarting the service from the app keeps the Settings window open. Details: [macOS app](https://gabrimatic.github.io/local-whisper/product/macos/).
 
 ---
 
@@ -424,7 +507,9 @@ Common fields:
 | Section | What to change |
 |---------|----------------|
 | `[hotkey]` | Trigger key and double-tap timing |
-| `[transcription]` | Active engine: `parakeet_v3`, `qwen3_asr`, `apple_speech`, or `whisperkit` |
+| `[transcription]` | Active engine: `parakeet_v3`, `qwen3_asr`, `mlx`, `apple_speech`, `whisperkit`, or `remote` |
+| `[mlx]` | Model library model, language, and clean mode |
+| `[remote]` | Remote server address, model, language, hints, and upload limits (the API key lives in the Keychain) |
 | `[grammar]` | Grammar backend and enable/disable state |
 | `[audio]` | VAD, noise reduction, normalization, pre-buffer, and duration limits |
 | `[service]` | Idle model unload timing for memory versus next-dictation latency |
@@ -437,22 +522,26 @@ See [Configuration reference](https://gabrimatic.github.io/local-whisper/referen
 
 ## Privacy
 
-Audio recording, transcription, replacements, and text-to-speech run on-device or against localhost services. Grammar correction runs on-device, localhost, or a private LAN server when you configure LM Studio that way. Setup, model downloads, `wh update`, and `wh doctor --fix` use the network to install packages, fetch models, or update the checkout.
+By default, everything stays on your Mac or on servers you run. Audio leaves the Mac only when you set up the remote engine with a server that is not on the Mac and select it. There is no telemetry, no account, and no automatic fallback to any server. Setup, model downloads, `wh update`, and `wh doctor --fix` use the network to install packages, fetch models, or update the checkout.
 
 | Component | Runs at |
 |-----------|---------|
 | Parakeet-TDT v3 | In-process MLX |
 | Qwen3-ASR | In-process MLX |
+| Model library | In-process MLX |
 | Apple SpeechTranscriber | On-device SpeechAnalyzer |
 | Kokoro TTS | In-process MLX |
-| WhisperKit | localhost:50060 |
+| WhisperKit | localhost:50060, this Mac only |
+| Remote server | The server you set up; off unless you select it |
 | Apple Intelligence | On-device |
-| Ollama | localhost:11434 |
-| LM Studio | localhost:1234 by default; private LAN IPs allowed |
+| Ollama | localhost:11434 by default; another machine at an address you set |
+| LM Studio | localhost:1234 by default; another machine at an address you set |
 
-Models cache at `~/.whisper/models/`. Config, history, and backups live under `~/.whisper/`.
+The mobile apps follow the same rule: packs and history stay on the phone and out of backups, and audio leaves the phone only through a remote server you set up.
 
-After models and optional local services are installed, dictation and cleanup do not send audio or transcript text to cloud APIs.
+Models cache at `~/.whisper/models/`, or load from a folder you point a model setting at. Config, history, and backups live under `~/.whisper/`. Remote server API keys live in the macOS login Keychain.
+
+While the remote engine is selected, its server receives each recording, the model name, the language, the optional prompt, and Vocabulary spellings when `remote.use_vocabulary` is on. Ollama or LM Studio at an address on another machine receives the transcript text. Details: [Privacy and security](https://gabrimatic.github.io/local-whisper/reference/security/).
 
 ---
 
@@ -464,6 +553,7 @@ Local Whisper splits runtime and UI. Python runs the headless LaunchAgent servic
 Python (LaunchAgent, headless)
   ├── Recording, transcription, grammar, replacements, clipboard, hotkeys
   ├── Text-to-Speech (Kokoro-82M, in-process)
+  ├── Model downloader (size check, progress, cancel, resume, checksums)
   ├── IPC server at ~/.whisper/ipc.sock (Swift UI communication)
   ├── Command server at ~/.whisper/cmd.sock (CLI commands)
   ├── Pipeline watchdog (per-stage timeouts, skip-don't-freeze)
@@ -476,9 +566,9 @@ Swift (subprocess, all UI)
   └── Settings window (lists Ollama / LM Studio models when local servers are reachable)
 ```
 
-The LaunchAgent uses `KeepAlive={SuccessfulExit=false}` with `ThrottleInterval=10`. Real crashes auto-restart; clean stops (`wh stop`, `wh restart`, expected permission exits) do not relaunch.
+The LaunchAgent uses `KeepAlive={SuccessfulExit=false}` with `ThrottleInterval=10`. Real crashes auto-restart; clean stops (`wh stop`, `wh restart`) do not relaunch. If the engine cannot start or Microphone permission is missing, the service keeps running and shows the reason instead of exiting.
 
-Recordings longer than five minutes use the chunked pipeline. Each VAD segment is transcribed, grammar-corrected, and persisted to `~/.whisper/current_session.jsonl` before the next chunk runs, so a crash mid-lecture recovers completed chunks on next boot.
+Recordings longer than five minutes use the chunked pipeline. Each VAD segment is transcribed, grammar-corrected, and persisted to `~/.whisper/current_session.jsonl` before the next chunk runs, so a crash mid-lecture recovers completed chunks on next boot. A part that fails to transcribe is marked in the text, and the result shows "Copied with gaps" or "Pasted with gaps". Crash recovery replays an interrupted recording once, so audio that crashes the engine cannot crash every restart.
 
 <details>
 <summary><strong>Data flow</strong></summary>
@@ -496,16 +586,19 @@ Recordings longer than five minutes use the chunked pipeline. Each VAD segment i
 ┌───────────────────────────────────────────────────────────┐
 │  Transcription Engine                                     │
 │                                                           │
-│  Parakeet-TDT v3 │ Qwen3-ASR │ Apple Speech │ WhisperKit   │
-│  MLX, default     │ MLX       │ On-device    │ localhost    │
-│  Chunked long form│ Long audio│ SpeechAnalyzer│ Local server │
+│  Parakeet-TDT v3 │  Qwen3-ASR        │  Model library     │
+│  MLX, default    │  MLX              │  MLX               │
+│                                                           │
+│  Apple Speech    │  WhisperKit       │  Remote server     │
+│  SpeechAnalyzer  │  Server, this Mac │  Opt-in, your host │
 └──────────────────────────┬────────────────────────────────┘
                            ▼
 ┌───────────────────────────────────────────────────────────┐
 │  Grammar Correction                                       │
 │                                                           │
-│  Apple Intelligence  │  Ollama        │  LM Studio        │
-│  On-device           │  localhost LLM │  localhost/LAN API  │
+│  Apple Intelligence │  Ollama          │  LM Studio       │
+│  On-device          │  Mac by default  │  Mac by default  │
+│                     │  or your address │  or your address │
 └──────────────────────────┬────────────────────────────────┘
                            ▼
 ┌───────────────────────────────────────────────────────────┐
@@ -514,7 +607,7 @@ Recordings longer than five minutes use the chunked pipeline. Each VAD segment i
 └──────────────────────────┬────────────────────────────────┘
                            ▼
 ┌───────────────────────────────────────────────────────────┐
-│  Clipboard or cursor paste · Saved to ~/.whisper/          │
+│  Clipboard or cursor paste · Saved to ~/.whisper/         │
 │  (hold-to-record pastes; auto_paste pastes all dictation) │
 └───────────────────────────────────────────────────────────┘
 ```
@@ -582,9 +675,30 @@ Loading a model does **not** start the server.
 <details>
 <summary><strong>Slow first transcription</strong></summary>
 
-`setup.sh` downloads and warms the active transcription engine. Fresh installs use Parakeet by default. Qwen3-ASR downloads when you switch to it, macOS manages Apple SpeechTranscriber language assets, WhisperKit manages its own models, and Kokoro downloads only after text-to-speech is enabled. Settings verifies each runtime's real ready state before switching.
+`setup.sh` downloads the active transcription model, and the service warms it when it starts. Fresh installs use Parakeet by default. Qwen3-ASR, Model library, and WhisperKit models download when you switch to them, macOS manages Apple SpeechTranscriber language assets, and Kokoro downloads only after text-to-speech is enabled. Settings verifies each runtime's real ready state before switching.
 
 If idle model unload is enabled, Local Whisper can release the model from RAM while the service stays ready. The next transcription reloads the model on demand. Setup, update, and restart checks wait for the service command socket, not for the model to remain resident in memory.
+
+</details>
+
+<details>
+<summary><strong>Model download failed or stopped</strong></summary>
+
+Press Download again or run `wh models download <name>`. The download continues from the last byte. The error says why it stopped: no internet, model not found, needs an approved Hugging Face account, or not enough disk space (Local Whisper keeps 1 GB free beyond the model). `wh models` shows every model with its state, size, and location.
+
+</details>
+
+<details>
+<summary><strong>Remote server not working</strong></summary>
+
+Run `wh remote test`. It checks the address, the API key, and, when the server lists them, the model name. Internet hosts need `https://`, redirects are refused, and keys are saved per server address, so a key saved for one server does not apply to another. Details: [Troubleshooting](https://gabrimatic.github.io/local-whisper/troubleshooting/).
+
+</details>
+
+<details>
+<summary><strong>Paste failed</strong></summary>
+
+The overlay shows "Paste failed. Text copied." and the text stays on the clipboard. Paste it with Cmd+V.
 
 </details>
 
@@ -624,14 +738,14 @@ The Flutter app lives in `src/flutter/local_whisper`.
 
 | Surface | Status | Notes |
 |---------|--------|-------|
-| Flutter iOS app | Native transcription wired | Uses `AVAudioEngine` plus WhisperKit/Core ML or the shared Apple SpeechAnalyzer core. |
-| Flutter Android app + keyboard | Native transcription wired | Uses local WAV recording plus sherpa-onnx. Parakeet-TDT v3 INT8 ONNX is the default Android model, with Qwen3-ASR 0.6B INT8 ONNX available for broader language coverage. |
+| Flutter iOS app + keyboard | Native transcription wired and simulator-checked | Uses `AVAudioEngine` plus WhisperKit/Core ML or the shared Apple SpeechAnalyzer core. Not yet verified on a physical device. |
+| Flutter Android app + keyboard | Native transcription wired and emulator-checked | Uses local WAV recording plus sherpa-onnx. Parakeet-TDT 0.6B is the recommended Android pack, with Qwen3-ASR 0.6B for broader language coverage. Not yet verified on a physical device. |
 
-See [Mobile apps](https://gabrimatic.github.io/local-whisper/product/mobile/) for setup flow, keyboard behavior, model packs, Android notes, and mobile checks.
+See [Mobile apps](https://gabrimatic.github.io/local-whisper/product/mobile/) for setup flow, keyboard behavior, model packs, the remote server on the phone, Android notes, and mobile checks.
 
 ### Adding an Engine or Grammar Backend
 
-Engines: implement `TranscriptionEngine` in `engines/`, register in `ENGINE_REGISTRY`.
+Engines: implement `TranscriptionEngine` in `engines/`, register in `ENGINE_REGISTRY`. Engines that download weights add a `ModelSpec` in `engines/status.py`; the shared downloader in `engines/model_store.py` fetches them.
 Grammar backends: implement `GrammarBackend` in `backends/`, register in `BACKEND_REGISTRY`.
 
 Menu, CLI, and Settings entries come from the registries.
@@ -664,6 +778,8 @@ local-whisper/
 │       ├── RecordingPanel.swift     # Trigger key + audio cleanup
 │       ├── TranscriptionPanel.swift # Engine picker + per-engine params
 │       ├── EngineSettingsSections.swift # Per-engine settings sections
+│       ├── RemoteSection.swift      # Remote server address, model, key, test
+│       ├── EngineGate.swift         # Confirm before a remote switch or large download
 │       ├── GrammarPanel.swift       # Backend picker + Ollama / LM Studio / AI
 │       ├── VoicePanel.swift         # TTS + dictation commands
 │       ├── VocabularyPanel.swift    # Replacements editor (search, import / export)
@@ -673,19 +789,24 @@ local-whisper/
 │       ├── AdvancedPanel.swift      # Live status, storage, diagnostics, service control
 │       ├── AboutView.swift          # Hero, credits, links, replay tutorial
 │       ├── SharedViews.swift        # DeferredText fields, StatusPill, InlineNotice, headers
+│       ├── Snapshots.swift          # --snapshot: render every panel to PNG
 │       └── Constants.swift
 ├── src/flutter/local_whisper/        # Flutter iOS and Android app
 │   ├── lib/
 │   │   ├── main.dart
 │   │   └── src/
 │   │       ├── app.dart              # Tabs, record/history/modes/models/settings UI
+│   │       ├── app_remote.dart       # Remote server settings page
+│   │       ├── remote_engine.dart    # Remote server engine (address rules, key, requests)
 │   │       ├── native_speech_service.dart
-│   │       ├── model_store.dart      # Local model catalog/install state
+│   │       ├── sherpa_speech_service.dart # Android sherpa-onnx transcription
+│   │       ├── model_store.dart      # Pack catalog, download, resume, checksums
 │   │       ├── text_polisher.dart    # Local cleanup and modes
 │   │       ├── history_store.dart    # Local persistence
 │   │       └── models.dart
 │   ├── ios/Runner/
 │   │   ├── LocalSpeechBridge.swift   # AVAudioEngine + WhisperKit/Apple Speech bridge
+│   │   ├── LocalSetupBridge.swift    # Keychain keys, backup exclusion, local-only copy
 │   │   ├── AppDelegate.swift
 │   │   └── SceneDelegate.swift
 │   ├── ios/LocalWhisperKeyboard/     # Native keyboard extension
@@ -712,6 +833,8 @@ local-whisper/
     │   ├── client.py       # whisper/listen/transcribe socket client
     │   ├── doctor.py       # wh doctor + wh update
     │   ├── doctor_report.py # Redacted diagnostic report writer
+    │   ├── models.py       # wh models: list, download, remove
+    │   ├── remote.py       # wh remote: server, key, test, use
     │   ├── history.py      # wh stats + wh export
     │   └── main.py         # help, version, cli_main dispatcher
     ├── config/             # Config package
@@ -745,12 +868,17 @@ local-whisper/
     │   ├── parakeet.py         # Parakeet-TDT v3 (MLX, default)
     │   ├── qwen3_asr.py        # Qwen3-ASR (MLX)
     │   ├── qwen3_models.py     # Validated Qwen3-ASR model catalog
+    │   ├── mlx_engine.py       # Model library (MLX audio runtime)
+    │   ├── mlx_catalog.py      # Model library catalog
     │   ├── apple_speech.py     # Apple SpeechTranscriber (on-device, macOS 26+)
-    │   ├── whisperkit.py       # WhisperKit (localhost)
-    │   ├── whisperkit_runtime.py # Local WhisperKit server lifecycle
+    │   ├── whisperkit.py       # WhisperKit (server on this Mac)
+    │   ├── whisperkit_runtime.py # whisperkit-cli discovery and install
+    │   ├── remote.py           # Remote server (opt-in, OpenAI-compatible API)
+    │   ├── remote_support.py   # Address rules, location labels, Keychain key
     │   ├── context.py          # Bounded local vocabulary context builder
-    │   ├── status.py           # Cache status + on-disk size reporting
-    │   └── download_progress.py # HF preflight + inline progress bar IPC
+    │   ├── status.py           # Where each model is, its size, where it runs
+    │   ├── model_store.py      # One downloader: size check, resume, checksums
+    │   └── download_progress.py # Download progress IPC (bytes, speed, time left)
     └── backends/
         ├── base.py         # Backend base
         ├── modes.py        # Transformation modes
@@ -771,7 +899,7 @@ Data stored in `~/.whisper/`:
 ├── last_transcription.txt  # Final text
 ├── audio_history/
 ├── history/                # Last 100 transcriptions
-└── models/                 # Parakeet-TDT, Qwen3-ASR, Kokoro TTS
+└── models/                 # Every downloaded model (Hugging Face cache layout)
 ```
 
 </details>
@@ -780,7 +908,9 @@ Data stored in `~/.whisper/`:
 
 ## Credits
 
-[parakeet-mlx](https://github.com/senstella/parakeet-mlx) (MLX port of NVIDIA Parakeet) · [Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by [NVIDIA NeMo](https://github.com/NVIDIA/NeMo) · [qwen3-asr-mlx](https://github.com/gabrimatic/qwen3-asr-mlx) (MLX port of Qwen3-ASR) · [kokoro-mlx](https://github.com/gabrimatic/kokoro-mlx) (MLX port of Kokoro-82M) · [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) by [Qwen Team](https://qwen.ai) · [Kokoro-82M](https://github.com/remsky/Kokoro-FastAPI) · [WhisperKit](https://github.com/argmaxinc/WhisperKit) by [Argmax](https://www.argmaxinc.com) · [Apple Intelligence](https://www.apple.com/apple-intelligence/) · [Apple FM SDK](https://github.com/apple/python-apple-fm-sdk) · [Ollama](https://ollama.com) · [LM Studio](https://lmstudio.ai) · [SwiftUI](https://developer.apple.com/swiftui/)
+[parakeet-mlx](https://github.com/senstella/parakeet-mlx) (MLX port of NVIDIA Parakeet) · [mlx-audio](https://github.com/Blaizzy/mlx-audio) · [Fluid Speech Pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-mlx) by FluidVoice · [Whisper](https://github.com/openai/whisper) by OpenAI · [Nemotron](https://huggingface.co/nvidia) by NVIDIA · [Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by [NVIDIA NeMo](https://github.com/NVIDIA/NeMo) · [qwen3-asr-mlx](https://github.com/gabrimatic/qwen3-asr-mlx) (MLX port of Qwen3-ASR) · [kokoro-mlx](https://github.com/gabrimatic/kokoro-mlx) (MLX port of Kokoro-82M) · [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) by [Qwen Team](https://qwen.ai) · [Kokoro-82M](https://github.com/remsky/Kokoro-FastAPI) · [WhisperKit](https://github.com/argmaxinc/WhisperKit) by [Argmax](https://www.argmaxinc.com) · [Apple Intelligence](https://www.apple.com/apple-intelligence/) · [Apple FM SDK](https://github.com/apple/python-apple-fm-sdk) · [Ollama](https://ollama.com) · [LM Studio](https://lmstudio.ai) · [SwiftUI](https://developer.apple.com/swiftui/)
+
+Fluid Speech Pro by FluidVoice. Built on NVIDIA Parakeet TDT 0.6B v3 and Moondream Parakeet Ultra.
 
 <details>
 <summary><strong>Legal notices</strong></summary>

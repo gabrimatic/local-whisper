@@ -8,6 +8,8 @@ The macOS runtime has two parts:
 * Python owns capture, transcription, grammar cleanup, replacements, clipboard and paste output, history, sockets, LaunchAgent lifecycle, and CLI commands.
 * Swift owns the visible menu bar app, overlay, settings, onboarding, and IPC rendering.
 
+One copy of the menu bar app runs at a time; a second launch quits and leaves the first one running. Restarting the service from the app keeps the Settings window open, and the app reconnects by itself.
+
 ## Hotkeys
 
 | Shortcut | Action |
@@ -25,15 +27,28 @@ Double-tap dictation follows `ui.auto_paste`: clipboard by default, cursor paste
 
 ## Menu bar
 
-The menu bar icon opens a status panel:
+The menu bar icon is the status light:
+
+| Icon | Meaning |
+| --- | --- |
+| Waveform | Ready |
+| Slashed waveform | The background service is not running |
+| Download arrow | A model is downloading or the engine is switching |
+| Warning triangle | The speech engine has a problem |
+
+Clicking it opens a status panel:
 
 | Area | Purpose |
 | --- | --- |
-| Status | Connection pill and a live hero — waveform and timer while recording, transcription progress, latched errors, and a Start button when the service is down |
+| Status | Connection pill and the current state: waveform and timer while recording, transcription progress, download progress with Cancel, "Switching to ...", an engine problem, or Ready. A Start button appears when the service is down |
 | Quick toggles | Paste at cursor, replacements, read aloud, and sounds |
 | Engine / Grammar | Switch the transcription engine and grammar backend in place |
-| Recent | Latest transcriptions — click to copy, hover to reveal the audio in Finder |
+| Recent | Latest transcriptions; click to copy, hover to reveal the audio in Finder |
 | Footer | Settings, retry last transcription, a More menu, and quit |
+
+The engine picker changes only after the service confirms the switch. Its entries say what a choice means: "Not set up" for a remote server without an address, "Internet (host)" or "Local network (host)" for a configured one, and "Download" with the size for a model that is not on this Mac yet. While a recording is sent to a remote server, the panel shows "Sending audio to host" and the overlay shows a small upload marker.
+
+If the active engine cannot transcribe, the panel says why and offers Download or Try again, plus Open Settings. A download larger than 500 MB opens Settings so you see its size first.
 
 The More menu carries copy-last, the transcripts, audio, and log folders, update check, service restart, and the tutorial replay. Esc closes the panel; controls that need the service disable themselves while it is unreachable instead of failing silently.
 
@@ -42,17 +57,89 @@ The More menu carries copy-last, the transcripts, audio, and log folders, update
 | Panel | Covers |
 | --- | --- |
 | Recording | Trigger key, double-tap window, audio cleanup, and duration limits |
-| Transcription | Engine cards with verified model cache state, inline download progress, cancel, and per-engine sampling or decoding parameters |
-| Grammar | Backend chooser and per-backend connection and limits |
+| Transcription | One card per engine, the Model library and remote server settings, and per-engine parameters |
+| Grammar | Backend chooser and per-backend connection and limits; Ollama and LM Studio on this Mac or another computer you choose |
 | Vocabulary | Searchable replacement editor with import and export |
-| Voice | Text-to-speech voice and shortcut, plus the dictation commands editor and tester |
+| Voice | Text-to-speech voice and shortcut with the Kokoro voice download, plus the dictation commands editor, tester, and filler toggle |
 | Shortcuts | Proofread, rewrite, prompt-engineer bindings, and cheatsheet |
 | Output | Overlay, sounds, notifications, paste-at-cursor, and history limit |
 | Activity | Sessions, words, 30-day chart, top words, and top replacement triggers |
-| Advanced | Live service status, permission request buttons, storage paths, model idle unload, service log, doctor, and service restart |
+| Advanced | Live service status, permission state per row with request buttons, storage paths, speech model storage, model idle unload, service log, Run wh doctor, and service restart |
 | About | Version, credits, and replay tutorial |
 
-Settings save to `~/.whisper/config.toml` and apply immediately — the trigger key, transform shortcuts, and the TTS shortcut all rebind live. Engine model fields show a restart note with a Restart Service button. Engine and grammar backend switches happen in place with rollback.
+Settings save to `~/.whisper/config.toml` and apply immediately: the trigger key, transform shortcuts, and the TTS shortcut all rebind live. Engine and grammar backend switches happen in place with rollback.
+
+## Transcription panel
+
+The panel shows one card per engine: Parakeet-TDT v3, Qwen3-ASR, Model library, Apple SpeechTranscriber, WhisperKit, and Remote server. The header notes that only the remote server sends recordings off this Mac, and how much disk space is free for models.
+
+Each card shows:
+
+* A state pill, such as In use, Downloaded, Partly downloaded, Not downloaded, Ready, Not set up, or No key.
+* Where the model runs: This Mac, Local network, or Internet. The remote server card adds its host and model.
+* Its size on disk, or its download size.
+* Once the model is on disk, its folder with a Finder button.
+
+Downloads show bytes, speed, and time left, with Cancel. A partial download offers Resume download and continues from where it stopped. A download larger than 500 MB, of unknown size, or bigger than the free space asks first and shows the size and free space. Dictation keeps working on the current engine while a download runs.
+
+A failed download or switch shows the reason on the card, with Retry and a dismiss button. If the engine in use cannot transcribe, its card says why and offers Download, Resume download, or Try again.
+
+### Model library
+
+Choose model opens the Model library settings:
+
+| Setting | What it does |
+| --- | --- |
+| Model | Pick from the catalog; each entry shows its download size, or Downloaded |
+| Custom model | A Hugging Face model ID or a folder on this Mac that starts with `/` or `~` |
+| Language | Detect from audio, or the language you speak |
+| Remove fillers and repeats | Shown for models that can drop fillers and repeated words themselves (Fluid Speech Pro) |
+| Use Vocabulary as hints | Shown for models that accept hints (Whisper large-v3 turbo) |
+| Timeout | Maximum seconds per transcription; 0 means no limit |
+
+Downloaded models are listed with their size and a Remove button each. The model in use cannot be removed; switch to another one first.
+
+### Remote server
+
+Set up opens the remote server settings:
+
+| Setting | What it does |
+| --- | --- |
+| Service | OpenAI, Groq, Mistral, or My own server |
+| Server address | The base address of an OpenAI-compatible API |
+| API key | Saved in the macOS Keychain for that server, never shown again, and removable with Remove key |
+| Model | The model name as the server expects it; after Check connection, the server's own model list |
+| Language | Detect from audio, or a language |
+| Check connection | Checks the address, the key, and the model |
+| Advanced | Send Vocabulary spellings, spelling hints, timeout, upload limit, and longest request |
+
+Switching to a server that is not on this Mac asks you to confirm and names the host. Changing the address or the service while that engine is in use asks again. An internet server without a saved key shows "No key".
+
+### WhisperKit
+
+WhisperKit runs on this Mac with the `whisperkit-cli` tool. Its model downloads like every other model, with progress and Cancel. The server address and check address are under Advanced and must point at this Mac.
+
+## Voice panel
+
+The Kokoro voice shows its download size before you turn text-to-speech on, then progress with Cancel, and Try again if it fails. Remove speech fillers explains the rule: uh, umm, and hmm go in any language; um, er, ah, and oh only between pauses in English; nothing next to a number. It needs Speak punctuation and whitespace turned on.
+
+## Advanced panel
+
+Each permission row shows whether macOS allowed it, with Request access or Check again. The Speech models row shows where downloaded models live, how much space they use, and how much is free. Run wh doctor opens Terminal and runs the health check.
+
+Notifications ask for macOS permission only when you turn Show notifications on.
+
+## Onboarding
+
+Onboarding has five steps:
+
+1. Welcome: what Local Whisper does and where your audio goes.
+2. Two macOS permissions: Microphone and Accessibility, with each result shown as soon as macOS answers.
+3. Your speech model: the same engine cards as the Transcription panel.
+4. Choose your grammar pass.
+5. Ready to dictate: a checklist for the background service, the speech model, and both permissions.
+
+Replay it any time from About or the More menu.
 
 ## Overlay states
 

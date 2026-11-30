@@ -5,7 +5,9 @@ description: "Review the full Local Whisper TOML schema and defaults."
 
 Local Whisper stores macOS service settings in `~/.whisper/config.toml`.
 
-Change most settings from the app or with `wh config`. Edit the TOML directly when you need exact control.
+Change most settings from the app or with `wh config`. Edit the TOML directly when you need exact control. A wrong value or type in a field prints a warning and uses that field's default; it never stops the service from starting.
+
+Model settings (`parakeet_v3.model`, `qwen3_asr.model`, `mlx.model`, `kokoro_tts.model`) take a Hugging Face repo id, downloaded to `~/.whisper/models`, or the path of a folder that already holds the model. Local Whisper never deletes a folder you point it at.
 
 Qwen3-ASR defaults to the higher-quality `mlx-community/Qwen3-ASR-1.7B-bf16` checkpoint. Set `qwen3_asr.model` to `mlx-community/Qwen3-ASR-0.6B-bf16` for lower memory use and latency at lower quality. These are community-maintained MLX conversions used through a community-maintained runtime, not Qwen's official PyTorch stack.
 
@@ -15,6 +17,8 @@ capability. Empty/deletion replacements are omitted, the full spoken and
 preferred forms are retained, and the generated prompt is capped at 4,096
 characters. Unsupported engines and unvalidated custom model IDs receive no
 Vocabulary context.
+
+The `[remote]` section is used only when `transcription.engine = "remote"`. Its API key is stored in the macOS login Keychain, never in this file. Details: [Remote server](/product/engines#remote-server).
 
 ## Full reference
 
@@ -27,9 +31,11 @@ double_tap_threshold = 0.4
 hold_threshold = 0.0
 
 [transcription]
+# parakeet_v3 (default), qwen3_asr, mlx, apple_speech, whisperkit, or remote
 engine = "parakeet_v3"
 
 [parakeet_v3]
+# A Hugging Face repo id or the path of a folder that holds the model.
 model = "mlx-community/parakeet-tdt-0.6b-v3"
 timeout = 0
 chunk_duration = 120.0
@@ -56,6 +62,18 @@ repetition_penalty = 1.2
 chunk_duration = 1200.0
 max_tokens = 0
 
+[mlx]
+# Model library: fluid-speech-pro, whisper-large-v3-turbo, nemotron-unified,
+# a Hugging Face repo id of an MLX speech model, or a folder path.
+model = "fluid-speech-pro"
+# Language code (en, de, fa, ...) or "auto".
+language = "auto"
+# Let Fluid Speech Pro drop fillers and repeated words itself.
+clean_mode = true
+# Send enabled Vocabulary spellings to models that accept hints.
+use_vocabulary = true
+timeout = 0
+
 [apple_speech]
 locale = "en-US"
 timeout = 0
@@ -73,6 +91,21 @@ logprob_threshold = -1.0
 temperature_fallback_count = 5
 prompt_preset = "none"
 prompt = ""
+
+[remote]
+# Used only when engine = "remote". Each recording is sent to this server.
+# The API key is kept in the macOS Keychain (wh remote key), not here.
+base_url = ""
+model = ""
+provider = "custom"
+language = "auto"
+prompt = ""
+use_vocabulary = true
+# Seconds to wait for one answer (0 = 120).
+timeout = 120
+# Longer recordings are split to stay under both limits.
+max_upload_mb = 24
+max_chunk_seconds = 600
 
 [grammar]
 backend = "apple_intelligence"
@@ -110,8 +143,8 @@ enabled = false
 
 [dictation]
 enabled = true
-# Remove English speech fillers ("um", "uh", "ah", "er", pause-like "oh").
-# Turn off when dictating in languages where those are real words.
+# Remove speech fillers: "uh", "umm", "hmm" always; "um", "er", "ah", "oh"
+# only between pauses in English text.
 strip_fillers = true
 
 [dictation.commands]
@@ -163,6 +196,14 @@ speak_shortcut = "alt+t"
 model = "mlx-community/Kokoro-82M-bf16"
 voice = "af_sky"
 ```
+
+## Environment variables
+
+| Variable | Effect |
+| --- | --- |
+| `HF_ENDPOINT` | Downloads models from this Hugging Face mirror instead of `https://huggingface.co`. |
+| `HF_TOKEN` | Sent only to the Hugging Face endpoint, for models that need an approved account. |
+| `LOCAL_WHISPER_REMOTE_API_KEY` | API key for the remote server, read only when the Keychain has no key for that server. |
 
 ## Source of truth
 
