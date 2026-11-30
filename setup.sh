@@ -423,9 +423,9 @@ if [[ -d "$SWIFT_UI_DIR" ]]; then
     <key>CFBundleName</key>
     <string>Local Whisper</string>
     <key>CFBundleVersion</key>
-    <string>1.11.3</string>
+    <string>1.12.0</string>
     <key>CFBundleShortVersionString</key>
-    <string>1.11.3</string>
+    <string>1.12.0</string>
     <key>NSPrincipalClass</key>
     <string>NSApplication</string>
     <key>LSUIElement</key>

@@ -492,7 +492,7 @@ wheels = [
 
 [[package]]
 name = "local-whisper"
-version = "1.11.3"
+version = "1.12.0"
 source = { editable = "." }
 dependencies = [
     { name = "kokoro-mlx" },

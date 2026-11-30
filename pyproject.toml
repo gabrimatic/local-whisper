@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "local-whisper"
-version = "1.11.3"
+version = "1.12.0"
 description = "macOS dictation that transcribes on your Mac, with optional remote models and grammar cleanup"
 readme = "README.md"
 license = "PolyForm-Noncommercial-1.0.0"
