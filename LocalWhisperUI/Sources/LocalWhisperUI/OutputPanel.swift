@@ -59,12 +59,12 @@ struct OutputPanel: View {
             icon: "doc.on.clipboard",
             title: "Delivery",
             description: appState.config.ui.autoPaste
-                ? "Transcription pastes at the cursor, then your clipboard is restored."
-                : "Transcription is copied to the clipboard so you can paste manually."
+                ? "The transcription is typed at your cursor. Your clipboard keeps what it had before."
+                : "The transcription is copied to the clipboard so you can paste it yourself."
         ) {
             ToggleRow(
                 title: "Paste at cursor",
-                subtitle: "Types the transcription right where your cursor is. Your clipboard is preserved either way.",
+                subtitle: "Types the transcription right where your cursor is, instead of only copying it.",
                 isOn: appState.config.ui.autoPaste
             ) { v in
                 appState.config.ui.autoPaste = v
@@ -97,6 +97,8 @@ struct OutputPanel: View {
             ) { v in
                 appState.config.ui.notificationsEnabled = v
                 appState.ipcClient?.sendConfigUpdate(section: "ui", key: "notifications_enabled", value: v)
+                // macOS asks for permission the first time they are turned on.
+                if v { appState.requestNotificationAuthorizationIfNeeded() }
             }
         }
     }
@@ -117,7 +119,8 @@ struct OutputPanel: View {
                 // key fought each other (stale field text overwrote a newer
                 // stepper change on blur).
                 DeferredIntTextField(
-                    label: "100",
+                    label: "Keep entries",
+                    placeholder: "100",
                     initialValue: appState.config.backup.historyLimit,
                     clamp: 1...1000
                 ) { value in

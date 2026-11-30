@@ -82,16 +82,16 @@ struct VocabularyPanel: View {
         ) {
             WideRow {
                 HStack(spacing: Theme.Spacing.s) {
-                    Image(systemName: "magnifyingglass").foregroundStyle(.secondary)
+                    Image(systemName: "magnifyingglass").foregroundStyle(Theme.TextColor.secondary).accessibilityHidden(true)
                     TextField("Search rules", text: $searchText)
                         .textFieldStyle(.plain)
-                        .disableAutocorrection(true)
+                        .autocorrectionDisabled()
                     if !searchText.isEmpty {
                         Button {
                             searchText = ""
                         } label: {
                             Image(systemName: "xmark.circle.fill")
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Theme.TextColor.tertiary)
                         }
                         .buttonStyle(.plain)
                         .accessibilityLabel("Clear search")
@@ -153,13 +153,14 @@ struct VocabularyPanel: View {
                     TextField("Spoken form", text: $newSpoken)
                         .textFieldStyle(.roundedBorder)
                         .focused($addFocus, equals: .spoken)
-                        .disableAutocorrection(true)
+                        .autocorrectionDisabled()
                         .onSubmit {
                             addFocus = .replacement
                         }
                     Image(systemName: "arrow.right")
                         .font(.caption2)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.TextColor.tertiary)
+                        .accessibilityHidden(true)
                     TextField("Replacement (empty = remove word)", text: $newReplacement)
                         .textFieldStyle(.roundedBorder)
                         .focused($addFocus, equals: .replacement)
@@ -185,7 +186,7 @@ struct VocabularyPanel: View {
                 HStack(spacing: Theme.Spacing.s) {
                     TextField("Type a sample sentence…", text: $testInput)
                         .textFieldStyle(.roundedBorder)
-                        .disableAutocorrection(true)
+                        .autocorrectionDisabled()
                         .onSubmit { runTest() }
                     Button("Test") { runTest() }
                         .disabled(testInput.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -196,17 +197,17 @@ struct VocabularyPanel: View {
                         HStack(alignment: .top, spacing: Theme.Spacing.s) {
                             Text("In")
                                 .font(Theme.Typography.captionEmphasized)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.TextColor.secondary)
                                 .frame(width: 28, alignment: .trailing)
                             Text(result.input)
                                 .font(Theme.Typography.body)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.TextColor.secondary)
                                 .textSelection(.enabled)
                         }
                         HStack(alignment: .top, spacing: Theme.Spacing.s) {
                             Text("Out")
                                 .font(Theme.Typography.captionEmphasized)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.TextColor.secondary)
                                 .frame(width: 28, alignment: .trailing)
                             Text(result.output)
                                 .font(Theme.Typography.bodyEmphasized)
@@ -215,7 +216,7 @@ struct VocabularyPanel: View {
                         if result.input == result.output {
                             Text("No rule matched this text.")
                                 .font(Theme.Typography.caption)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.TextColor.secondary)
                         }
                     }
                     .padding(.vertical, 2)
@@ -388,18 +389,19 @@ private struct RuleRow: View {
                 .frame(minWidth: 80, alignment: .leading)
             Image(systemName: "arrow.right")
                 .font(.caption2)
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.TextColor.tertiary)
+                .accessibilityLabel("becomes")
             Text(replacement.isEmpty ? "removed" : replacement)
                 .font(Theme.Typography.body)
                 .italic(replacement.isEmpty)
-                .foregroundStyle(replacement.isEmpty ? .secondary : .primary)
+                .foregroundStyle(replacement.isEmpty ? Theme.TextColor.secondary : Color.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer()
             HStack(spacing: Theme.Spacing.xs + 2) {
                 Button(action: onEdit) {
                     Image(systemName: "pencil.circle.fill")
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.TextColor.secondary)
                         .symbolRenderingMode(.hierarchical)
                 }
                 .buttonStyle(.plain)

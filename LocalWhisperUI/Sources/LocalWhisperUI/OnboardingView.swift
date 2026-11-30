@@ -7,6 +7,7 @@ struct OnboardingView: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openWindow) private var openWindow
 
     @State private var step: Step = .welcome
     @State private var hostWindow: NSWindow?
@@ -14,6 +15,7 @@ struct OnboardingView: View {
     fileprivate enum Step: Int, CaseIterable {
         case welcome
         case permissions
+        case model
         case backend
         case ready
 
@@ -21,17 +23,19 @@ struct OnboardingView: View {
             switch self {
             case .welcome:     return "Welcome to Local Whisper"
             case .permissions: return "Two macOS permissions"
+            case .model:       return "Your speech model"
             case .backend:     return "Choose your grammar pass"
-            case .ready:       return "You're set"
+            case .ready:       return "Ready to dictate"
             }
         }
 
         var subtitle: String {
             switch self {
-            case .welcome:     return "What it does, and how it talks to your Mac."
-            case .permissions: return "Both are required for global dictation."
+            case .welcome:     return "What it does, and where your audio goes."
+            case .permissions: return "Both are needed for dictation in any app."
+            case .model:       return "The model that turns speech into text, and where it runs."
             case .backend:     return "Optional. You can change this any time."
-            case .ready:       return "Try a recording when you're ready."
+            case .ready:       return "A last check before your first recording."
             }
         }
 
@@ -39,6 +43,7 @@ struct OnboardingView: View {
             switch self {
             case .welcome:     return "waveform.badge.mic"
             case .permissions: return "lock.shield.fill"
+            case .model:       return "cpu"
             case .backend:     return "wand.and.stars"
             case .ready:       return "checkmark.seal.fill"
             }
@@ -58,7 +63,7 @@ struct OnboardingView: View {
             Divider().opacity(0.6)
             footer
         }
-        .frame(minWidth: 600, idealWidth: 620, minHeight: 580, idealHeight: 600)
+        .frame(minWidth: 600, idealWidth: 640, minHeight: 600, idealHeight: 660)
         .background(Theme.Surface.window)
         .ignoresSafeArea()
         .background(
@@ -73,8 +78,7 @@ struct OnboardingView: View {
             ActivationPolicy.shared.acquire()
         }
         .onDisappear {
-            // Closing the window at any point counts as "seen it" — the
-            // window-delegate behavior of the old hand-made NSWindow.
+            // Closing the window at any point counts as "seen it".
             OnboardingFlag.markCompleted()
             ActivationPolicy.shared.release()
         }
@@ -91,7 +95,7 @@ struct OnboardingView: View {
                     .font(.system(size: 20, weight: .semibold))
                     .foregroundStyle(Theme.Brand.mintDark)
                     .symbolRenderingMode(.hierarchical)
-                    .contentTransition(.symbolEffect(.replace))
+                    .contentTransition(reduceMotion ? .identity : .symbolEffect(.replace))
             }
             .frame(width: 46, height: 46)
             .overlay(
@@ -101,9 +105,10 @@ struct OnboardingView: View {
             .accessibilityHidden(true)
 
             VStack(alignment: .leading, spacing: 2) {
-                Text(step.title)
+                Text(heroTitle)
                     .font(Theme.Typography.title)
                     .foregroundStyle(Theme.Surface.sidebarTextPrimary)
+                    .accessibilityAddTraits(.isHeader)
                 Text(step.subtitle)
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.Surface.sidebarTextSecondary)
@@ -124,15 +129,21 @@ struct OnboardingView: View {
         .environment(\.colorScheme, .dark)
     }
 
+    private var heroTitle: String {
+        guard step == .ready else { return step.title }
+        return checklistComplete ? "You're set" : "A few things left"
+    }
+
     private var stepIndicator: some View {
         HStack(spacing: 6) {
             ForEach(Step.allCases, id: \.self) { s in
                 Capsule()
-                    .fill(s == step ? Theme.Brand.mintDark : Color.white.opacity(0.22))
+                    .fill(s == step ? Theme.Brand.mintDark : Color.white.opacity(0.30))
                     .frame(width: s == step ? 18 : 6, height: 6)
                     .animation(reduceMotion ? .none : .smooth(duration: 0.18), value: step)
             }
         }
+        .accessibilityElement(children: .ignore)
         .accessibilityLabel("Step \(step.rawValue + 1) of \(Step.allCases.count)")
     }
 
@@ -143,130 +154,251 @@ struct OnboardingView: View {
         switch step {
         case .welcome:     welcomeStep
         case .permissions: permissionsStep
+        case .model:       modelStep
         case .backend:     backendStep
         case .ready:       readyStep
         }
     }
 
+    private var triggerName: String {
+        KeyboardGlyph.triggerName(for: appState.config.hotkey.key)
+    }
+
     private var transformSubtitle: String {
-        // Render the live bindings, not hardcoded defaults — the user may
+        // Render the live bindings, not hardcoded defaults: the user may
         // have rebound these in Settings.
         let s = appState.config.shortcuts
         var parts: [String] = []
         if !s.proofread.isEmpty { parts.append("\(KeyboardGlyph.display(s.proofread)) to proofread") }
         if !s.rewrite.isEmpty { parts.append("\(KeyboardGlyph.display(s.rewrite)) to rewrite") }
         if !s.promptEngineer.isEmpty { parts.append("\(KeyboardGlyph.display(s.promptEngineer)) to make a prompt") }
-        return parts.isEmpty ? "Configure shortcuts in Settings → Shortcuts." : parts.joined(separator: ", ") + "."
+        let keys = parts.isEmpty ? "Set the shortcuts in Settings, Shortcuts." : parts.joined(separator: ", ") + "."
+        return appState.config.grammar.enabled ? keys : keys + " Needs a grammar pass, chosen in a later step."
+    }
+
+    private var speakSubtitle: String {
+        let combo = appState.config.tts.speakShortcut
+        if !appState.config.tts.enabled {
+            return "Off for now. Turn it on in Settings, Voice. It downloads the Kokoro voice, \(appState.kokoroDownloadSizeText)."
+        }
+        if combo.isEmpty { return "Set a shortcut in Settings, Voice." }
+        return "\(KeyboardGlyph.display(combo)) reads the current selection with the Kokoro voice."
     }
 
     private var welcomeStep: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.l + 2) {
-            Text("Local Whisper turns your voice into text. Built-in speech processing stays on this Mac after setup. No hosted speech API, no telemetry.")
+            Text("Local Whisper turns your voice into text. By default speech is transcribed on this Mac and nothing is sent anywhere. A remote server is used only if you set one up and choose it. No telemetry.")
                 .font(Theme.Typography.body)
                 .foregroundStyle(.primary)
                 .fixedSize(horizontal: false, vertical: true)
 
             VStack(alignment: .leading, spacing: Theme.Spacing.m - 2) {
-                bulletRow(icon: "option", title: "Double-tap Right Option (⌥)", subtitle: "Starts recording. Tap once or press Space to stop.")
-                bulletRow(icon: "hand.tap.fill", title: "Hold-to-record", subtitle: "Hold the trigger past the double-tap window. Release to stop.")
+                bulletRow(icon: "keyboard", title: "Double-tap \(triggerName)", subtitle: "Starts recording. Tap once or press Space to stop.")
+                bulletRow(icon: "hand.tap.fill", title: "Or hold it", subtitle: "Hold the trigger past the double-tap window, speak, then release to stop.")
                 bulletRow(icon: "text.cursor", title: "Transform any selection", subtitle: transformSubtitle)
-                bulletRow(icon: "speaker.wave.2.fill", title: "Speak text aloud", subtitle: "\(KeyboardGlyph.display(appState.config.tts.speakShortcut)) reads the current selection with Kokoro TTS.")
+                bulletRow(icon: "speaker.wave.2.fill", title: "Read text aloud", subtitle: speakSubtitle)
             }
         }
     }
+
+    // MARK: Permissions
 
     private var permissionsStep: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.l - 2) {
             if appState.connectionState != .connected {
                 InlineNotice(
                     kind: .warning,
-                    text: "Waiting for the background service — permission requests go through it and would be lost right now. This clears the moment it connects."
+                    text: "Waiting for the background service. Permission requests go through it, so the buttons unlock when it connects."
                 )
             }
 
             permissionCard(
+                kind: "microphone",
                 icon: "mic.fill",
                 tint: Theme.Tone.danger.color,
                 title: "Microphone",
-                description: "To capture your voice. If macOS has not asked yet, this sends the permission request now.",
-                buttonTitle: "Request Microphone Access",
-                action: {
-                    appState.ipcClient?.sendAction("request_microphone_permission")
-                }
+                description: "To capture your voice. If macOS has not asked yet, this shows its prompt now."
             )
 
             permissionCard(
+                kind: "accessibility",
                 icon: "keyboard.fill",
                 tint: Theme.Brand.sky,
                 title: "Accessibility",
-                description: "To detect the global hotkey and read selected text. This sends the Accessibility request for the wh helper.",
-                buttonTitle: "Request Accessibility Access",
-                action: {
-                    appState.ipcClient?.sendAction("request_accessibility_permission")
-                }
+                description: "To notice the trigger key in any app, read selected text, and paste. This asks for access for the Local Whisper service."
             )
 
             InlineNotice(
                 kind: .info,
-                text: "If a permission was previously denied, macOS opens the matching System Settings page instead of showing the prompt again."
+                text: "If a permission was denied before, macOS opens the matching System Settings page instead of asking again. Turn Local Whisper on there, then come back."
             )
         }
     }
+
+    // MARK: Model
+
+    private var modelStep: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.m) {
+            Text(modelIntro)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(Theme.TextColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+
+            ModelsSection(
+                remoteSetupOpen: false,
+                onToggleRemoteSetup: {
+                    appState.showRemoteSetup = true
+                    appState.settingsRequest = .transcription
+                    openWindow(id: AppWindowID.settings)
+                },
+                onToggleModelLibrary: {
+                    appState.showModelLibrary = true
+                    appState.settingsRequest = .transcription
+                    openWindow(id: AppWindowID.settings)
+                }
+            )
+
+            Button("More engine settings…") {
+                appState.settingsRequest = .transcription
+                openWindow(id: AppWindowID.settings)
+            }
+            .buttonStyle(.link)
+            .font(Theme.Typography.caption)
+        }
+    }
+
+    private var modelIntro: String {
+        guard let engine = appState.activeEngine else {
+            return "The engine list appears once the background service is running."
+        }
+        if let problem = appState.activeEngineProblem {
+            return "\(engine.name) is selected but cannot transcribe yet: \(problem) Use the button on its card, or pick another engine."
+        }
+        if engine.isReadyToUse {
+            return "\(engine.name) is in use and ready. You can keep it, or pick another engine below."
+        }
+        if engine.isRemote {
+            return "\(engine.name) is selected but not set up. Pick a model on this Mac below, or set up the server in Settings."
+        }
+        return "\(engine.name) is selected, but its model is not on this Mac yet. Download it below, or pick another engine. Each card shows the size, the free space, and where the files go."
+    }
+
+    // MARK: Grammar
 
     private var backendStep: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.m) {
             Text("Pick a grammar pass for your transcripts. You can always change this later.")
                 .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
 
             VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-                onboardingChoice(id: "apple_intelligence", title: "Apple Intelligence", subtitle: "On-device Foundation Models. Best default on Apple Silicon, macOS 26+.", icon: "sparkles", tint: Theme.Brand.sky)
-                onboardingChoice(id: "ollama",             title: "Ollama",             subtitle: "Local LLM via the Ollama app. Works on any Mac with a loaded model.", icon: "shippingbox.fill", tint: Theme.Brand.accent)
-                onboardingChoice(id: "lm_studio",          title: "LM Studio",          subtitle: "OpenAI-compatible local server. Start it via LM Studio's Developer tab.", icon: "server.rack", tint: Theme.Brand.accent)
-                onboardingChoice(id: "none",               title: "Skip for now",       subtitle: "Transcription only, no grammar pass. Toggle on later in Settings.", icon: "xmark.circle.fill", tint: .secondary)
+                onboardingChoice(id: "apple_intelligence", title: "Apple Intelligence", subtitle: "On-device Foundation Models. The best default on Apple silicon with macOS 26 or later.", icon: "sparkles", tint: Theme.Brand.sky)
+                onboardingChoice(id: "ollama",             title: "Ollama",             subtitle: "An LLM served by the Ollama app. Works on any Mac with a model pulled.", icon: "shippingbox.fill", tint: Theme.Brand.accent)
+                onboardingChoice(id: "lm_studio",          title: "LM Studio",          subtitle: "LM Studio's OpenAI-compatible server. Start it from LM Studio's Developer tab.", icon: "server.rack", tint: Theme.Brand.accent)
+                onboardingChoice(id: "none",               title: "Skip for now",       subtitle: "Transcription only, no grammar pass. Turn it on later in Settings, Grammar.", icon: "xmark.circle.fill", tint: Theme.TextColor.secondary)
             }
         }
     }
 
+    // MARK: Ready
+
+    private var engineReady: Bool {
+        appState.activeEngineReady
+    }
+
+    private var checklistComplete: Bool {
+        appState.connectionState == .connected && engineReady
+            && appState.permissionState("microphone") != "denied"
+            && appState.permissionState("accessibility") != "denied"
+    }
+
     private var readyStep: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.l - 2) {
-            HStack(alignment: .center, spacing: Theme.Spacing.l - 2) {
-                SectionIcon(symbol: "checkmark.seal.fill", tint: Theme.Tone.success.color, diameter: 56, fontSize: 28)
-                VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-                    Text("Setup complete")
-                        .font(Theme.Typography.headline)
-                    Text("The service is running quietly in the background. The menu bar icon is your status light.")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                Spacer()
+            VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+                checklistRow(
+                    ok: appState.connectionState == .connected,
+                    title: appState.connectionState == .connected ? "Background service is running" : "Background service is not running",
+                    detail: appState.connectionState == .connected
+                        ? "The menu bar icon is your status light."
+                        : "Use Start in the Local Whisper menu, or run wh start in Terminal."
+                )
+                checklistRow(
+                    ok: engineReady,
+                    title: engineChecklistTitle,
+                    detail: engineChecklistDetail
+                )
+                checklistRow(
+                    ok: appState.permissionState("microphone") == "granted",
+                    pending: appState.permissionState("microphone") == nil,
+                    title: permissionChecklistTitle("Microphone", kind: "microphone"),
+                    detail: "Request it on the permissions step if macOS has not asked yet."
+                )
+                checklistRow(
+                    ok: appState.permissionState("accessibility") == "granted",
+                    pending: appState.permissionState("accessibility") == nil,
+                    title: permissionChecklistTitle("Accessibility", kind: "accessibility"),
+                    detail: "Needed for the trigger key and pasting."
+                )
             }
-
-            Divider()
+            .padding(Theme.Spacing.l - 2)
+            .cardSurface(radius: Theme.Radius.medium)
 
             Text("Try this first")
                 .font(Theme.Typography.captionEmphasized)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .textCase(.uppercase)
+                .accessibilityAddTraits(.isHeader)
 
             VStack(alignment: .leading, spacing: Theme.Spacing.m - 2) {
                 bulletRow(icon: "1.circle.fill", title: "Place your cursor where you want text to appear", subtitle: "Any text field, in any app.")
-                bulletRow(icon: "2.circle.fill", title: "Double-tap the trigger key, speak, then tap once to stop", subtitle: "Right Option (⌥) by default. Change it in Settings → Recording.")
-                bulletRow(icon: "3.circle.fill", title: "The transcript lands on your clipboard", subtitle: "Or pastes at the cursor if you turn on \"Paste at cursor\" in Settings → Output.")
+                bulletRow(icon: "2.circle.fill", title: "Double-tap \(triggerName), speak, then tap once to stop", subtitle: "Change the trigger key in Settings, Recording.")
+                bulletRow(
+                    icon: "3.circle.fill",
+                    title: appState.config.ui.autoPaste ? "The transcript is typed at your cursor" : "The transcript lands on your clipboard",
+                    subtitle: appState.config.ui.autoPaste
+                        ? "Turn off Paste at cursor in Settings, Output to only copy it."
+                        : "Turn on Paste at cursor in Settings, Output to have it typed for you."
+                )
             }
 
             HStack(spacing: Theme.Spacing.s) {
                 Image(systemName: "lightbulb.fill")
                     .foregroundStyle(Theme.Tone.warning.color)
                     .symbolRenderingMode(.hierarchical)
+                    .accessibilityHidden(true)
                 Text("Say \"new line\", \"period\", \"comma\", or \"scratch that\" while dictating.")
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             }
             .padding(Theme.Spacing.s + 2)
             .frame(maxWidth: .infinity, alignment: .leading)
             .tintedCard(Theme.Tone.warning.color, radius: Theme.Radius.medium)
+        }
+    }
+
+    private var engineChecklistTitle: String {
+        guard let engine = appState.activeEngine else { return "Speech model: waiting for the service" }
+        if let id = appState.switchingEngineID { return "Speech model: switching to \(appState.targetName(id))" }
+        if appState.downloadStates[engine.id]?.isActive == true { return "Speech model: \(engine.name) is downloading" }
+        if appState.activeEngineProblem != nil { return "Speech model: \(engine.name) cannot transcribe yet" }
+        if engine.isReadyToUse {
+            if let host = appState.offDeviceHost { return "Speech model: \(engine.name), recordings go to \(host)" }
+            return "Speech model: \(engine.name), on this Mac"
+        }
+        return engine.isRemote ? "Speech model: \(engine.name) is not set up" : "Speech model: \(engine.name) is not downloaded"
+    }
+
+    private var engineChecklistDetail: String {
+        if engineReady { return "Change it any time in Settings, Transcription." }
+        if let problem = appState.activeEngineProblem { return problem + " Fix it on the model step." }
+        return "Go back to the model step to download it or pick another engine."
+    }
+
+    private func permissionChecklistTitle(_ name: String, kind: String) -> String {
+        switch appState.permissionState(kind) {
+        case "granted": return "\(name) is allowed"
+        case "denied":  return "\(name) is not allowed"
+        default:        return "\(name) not confirmed yet"
         }
     }
 
@@ -277,7 +409,7 @@ struct OnboardingView: View {
             if step != .ready {
                 Button("Skip setup") { finish() }
                     .buttonStyle(.borderless)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             }
 
             Spacer()
@@ -289,6 +421,7 @@ struct OnboardingView: View {
                     }
                 }
                 .buttonStyle(.bordered)
+                .keyboardShortcut(.cancelAction)
             }
 
             if step != .ready {
@@ -300,7 +433,7 @@ struct OnboardingView: View {
                 .buttonStyle(.borderedProminent)
                 .keyboardShortcut(.return)
             } else {
-                Button("Get started") { finish() }
+                Button(checklistComplete ? "Get started" : "Close for now") { finish() }
                     .buttonStyle(.borderedProminent)
                     .keyboardShortcut(.return)
             }
@@ -317,18 +450,42 @@ struct OnboardingView: View {
                 .foregroundStyle(Theme.Brand.accent)
                 .symbolRenderingMode(.hierarchical)
                 .frame(width: 22, alignment: .center)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(Theme.Typography.bodyEmphasized)
                 Text(subtitle)
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
+        .accessibilityElement(children: .combine)
     }
 
-    private func permissionCard(icon: String, tint: Color, title: String, description: String, buttonTitle: String, action: @escaping () -> Void) -> some View {
+    private func checklistRow(ok: Bool, pending: Bool = false, title: String, detail: String) -> some View {
+        HStack(alignment: .top, spacing: Theme.Spacing.m) {
+            Image(systemName: ok ? "checkmark.circle.fill" : (pending ? "circle.dashed" : "exclamationmark.circle.fill"))
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(ok ? Theme.Tone.success.color : (pending ? Theme.TextColor.secondary : Theme.Tone.warning.color))
+                .frame(width: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(Theme.Typography.bodyEmphasized)
+                    .fixedSize(horizontal: false, vertical: true)
+                if !ok {
+                    Text(detail)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(Theme.TextColor.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func permissionCard(kind: String, icon: String, tint: Color, title: String, description: String) -> some View {
         HStack(alignment: .top, spacing: Theme.Spacing.m) {
             SectionIcon(symbol: icon, tint: tint, diameter: 36, fontSize: 16)
             VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
@@ -336,18 +493,44 @@ struct OnboardingView: View {
                     .font(Theme.Typography.bodyEmphasized)
                 Text(description)
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
-                Button(buttonTitle, action: action)
-                .buttonStyle(.bordered)
-                .controlSize(.small)
-                .disabled(appState.connectionState != .connected)
+                HStack(spacing: Theme.Spacing.s) {
+                    Button(appState.permissionState(kind) == "granted" ? "Check again" : "Request \(title) Access") {
+                        appState.requestPermission(kind)
+                    }
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(appState.connectionState != .connected)
+                    permissionResult(kind)
+                }
                 .padding(.top, Theme.Spacing.xs)
             }
             Spacer()
         }
         .padding(Theme.Spacing.l - 2)
         .cardSurface(radius: Theme.Radius.medium)
+    }
+
+    @ViewBuilder
+    private func permissionResult(_ kind: String) -> some View {
+        switch appState.permissionState(kind) {
+        case "granted":
+            Label("Allowed", systemImage: "checkmark.circle.fill")
+                .font(Theme.Typography.captionEmphasized)
+                .foregroundStyle(Theme.Tone.success.color)
+        case "denied":
+            Label("Not allowed. Turn it on in System Settings.", systemImage: "exclamationmark.circle.fill")
+                .font(Theme.Typography.captionEmphasized)
+                .foregroundStyle(Theme.Tone.warning.color)
+                .fixedSize(horizontal: false, vertical: true)
+        default:
+            if appState.awaitingPermissionKind == kind {
+                ProgressView()
+                    .controlSize(.small)
+                    .accessibilityLabel("Waiting for macOS")
+            }
+        }
     }
 
     private func onboardingChoice(id: String, title: String, subtitle: String, icon: String, tint: Color) -> some View {
@@ -374,9 +557,7 @@ struct OnboardingView: View {
 
     private func finish() {
         OnboardingFlag.markCompleted()
-        // Real dismissal: onboarding lives in a proper Window scene now. (In
-        // the old hand-made NSWindow, dismiss() was a silent no-op — the
-        // "Get started does nothing" bug.)
+        // Real dismissal: onboarding lives in a proper Window scene.
         dismiss()
     }
 }
@@ -400,4 +581,3 @@ enum OnboardingFlag {
         try? Data().write(to: path)
     }
 }
-

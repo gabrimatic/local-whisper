@@ -21,13 +21,18 @@ struct OverlayView: View {
             content
                 .transition(.opacity)
         }
-        .frame(width: Self.pillWidth, height: Self.pillHeight)
+        .padding(.horizontal, Theme.Spacing.m)
+        .padding(.vertical, Theme.Spacing.xs)
+        // Grows to two lines for long errors instead of cutting them off.
+        .frame(width: Self.pillWidth)
+        .frame(minHeight: Self.pillHeight)
+        .fixedSize(horizontal: false, vertical: true)
         .background(
             OverlayShadow(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
         )
         .modifier(OverlayBackground(reduceTransparency: reduceTransparency))
         .overlay(
-            Capsule().strokeBorder(strokeColor, lineWidth: 0.8)
+            OverlayShape().strokeBorder(strokeColor, lineWidth: 0.8)
         )
         .accessibilityElement(children: .combine)
         .accessibilityLabel(pillAccessibilityLabel)
@@ -88,11 +93,29 @@ struct OverlayView: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .fixedSize(horizontal: true, vertical: false)
-                .contentTransition(.numericText())
+                .numericTransition(reduceMotion)
                 .accessibilityLabel("Recording duration")
 
             WaveformView(samples: rmsHistory, isReducedMotion: reduceMotion)
-                .frame(width: WaveformConfig.totalWidth, height: 22)
+                .frame(width: offDeviceHost == nil ? WaveformConfig.totalWidth : WaveformConfig.totalWidth - 20, height: 22)
+                .accessibilityHidden(true)
+
+            remoteMarker
+        }
+    }
+
+    // MARK: - Off-device marker
+
+    /// The active engine sends audio to another machine: a quiet glyph says
+    /// so whenever audio is being captured or sent.
+    private var offDeviceHost: String? { appState.offDeviceHost }
+
+    @ViewBuilder
+    private var remoteMarker: some View {
+        if offDeviceHost != nil {
+            Image(systemName: "arrow.up.forward.circle")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.Tone.warning.color)
                 .accessibilityHidden(true)
         }
     }
@@ -108,6 +131,7 @@ struct OverlayView: View {
                 .foregroundStyle(.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
+            remoteMarker
         }
     }
 
@@ -153,14 +177,16 @@ struct OverlayView: View {
             Text(errorLabel)
                 .font(Theme.Typography.bodyEmphasized)
                 .foregroundStyle(.primary)
-                .lineLimit(1)
+                .lineLimit(2)
+                .minimumScaleFactor(0.85)
                 .truncationMode(.tail)
+                .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private var errorLabel: String {
         let s = appState.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "Failed" : s
+        return s.isEmpty ? "Something went wrong." : s
     }
 
     // MARK: - Speaking
@@ -231,8 +257,10 @@ struct OverlayView: View {
     private var pillAccessibilityLabel: String {
         switch appState.phase {
         case .idle:       return "Local Whisper idle"
-        case .recording:  return "Recording"
-        case .processing: return processingLabel
+        case .recording:
+            return offDeviceHost.map { "Recording. Audio will be sent to \($0)" } ?? "Recording"
+        case .processing:
+            return offDeviceHost.map { "\(processingLabel) Sending audio to \($0)" } ?? processingLabel
         case .done:
             // Shortcut transforms and paste-mode dictation are not "copied
             // to clipboard" — read out what actually happened.
@@ -321,13 +349,27 @@ private struct BounceIfMotionAllowed<V: Equatable>: ViewModifier {
     }
 }
 
+/// A capsule at one line, a rounded rectangle when an error needs two.
+private struct OverlayShape: InsettableShape {
+    var inset: CGFloat = 0
+
+    func path(in rect: CGRect) -> Path {
+        let r = rect.insetBy(dx: inset, dy: inset)
+        return RoundedRectangle(cornerRadius: min(23, r.height / 2), style: .continuous).path(in: r)
+    }
+
+    func inset(by amount: CGFloat) -> OverlayShape {
+        OverlayShape(inset: inset + amount)
+    }
+}
+
 private struct OverlayBackground: ViewModifier {
     let reduceTransparency: Bool
     func body(content: Content) -> some View {
         if reduceTransparency {
-            content.background(.ultraThickMaterial, in: .capsule)
+            content.background(.ultraThickMaterial, in: OverlayShape())
         } else {
-            content.glassEffect(.regular.interactive(false), in: .capsule)
+            content.glassEffect(.regular.interactive(false), in: OverlayShape())
         }
     }
 }
@@ -340,7 +382,7 @@ private struct OverlayShadow: View {
         if reduceTransparency {
             Color.clear
         } else {
-            Capsule()
+            OverlayShape()
                 .fill(Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08))
                 .blur(radius: colorScheme == .dark ? 14 : 10)
                 .offset(y: colorScheme == .dark ? 4 : 3)

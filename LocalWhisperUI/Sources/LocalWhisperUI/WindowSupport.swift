@@ -47,7 +47,7 @@ final class ActivationPolicy {
         if NSApp.activationPolicy() != .regular {
             NSApp.setActivationPolicy(.regular)
         }
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
     }
 
     /// A window disappeared. Debounced so closing one window while opening
@@ -57,7 +57,7 @@ final class ActivationPolicy {
         guard holds == 0 else { return }
         releaseTask?.cancel()
         releaseTask = Task { @MainActor [weak self] in
-            try? await Task.sleep(nanoseconds: 400_000_000)
+            try? await Task.sleep(for: .milliseconds(400))
             guard let self, !Task.isCancelled, self.holds == 0 else { return }
             NSApp.setActivationPolicy(.accessory)
         }
@@ -83,7 +83,7 @@ enum SettingsWindowChrome {
     /// dust settles.
     @MainActor
     static func bringForward(_ window: NSWindow) {
-        NSApp.activate(ignoringOtherApps: true)
+        NSApp.activate()
         window.makeKeyAndOrderFront(nil)
         // Cooperative activation can refuse a background app, and Stage
         // Manager then parks the window in the side strip — this orders the
@@ -91,7 +91,7 @@ enum SettingsWindowChrome {
         window.orderFrontRegardless()
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak window] in
             guard let window else { return }
-            NSApp.activate(ignoringOtherApps: true)
+            NSApp.activate()
             window.makeKeyAndOrderFront(nil)
             window.orderFrontRegardless()
         }

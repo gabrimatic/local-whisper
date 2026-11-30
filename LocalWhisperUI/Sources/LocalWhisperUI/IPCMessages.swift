@@ -210,6 +210,69 @@ struct WhisperConfig: Codable, Sendable {
     }
 }
 
+struct MLXConfig: Codable, Sendable {
+    /// A catalog id, a Hugging Face repo id, or a folder path.
+    var model: String = ""
+    var language: String = "auto"
+    var cleanMode: Bool = false
+    var useVocabulary: Bool = true
+    var timeout: Int = 0
+
+    enum CodingKeys: String, CodingKey {
+        case model, language, timeout
+        case cleanMode = "clean_mode"
+        case useVocabulary = "use_vocabulary"
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let d = Self()
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self) else { return }
+        model = c.decodeOr(String.self, .model, d.model)
+        language = c.decodeOr(String.self, .language, d.language)
+        cleanMode = c.decodeOr(Bool.self, .cleanMode, d.cleanMode)
+        useVocabulary = c.decodeOr(Bool.self, .useVocabulary, d.useVocabulary)
+        timeout = c.decodeLossyInt64(.timeout).map { Int(clamping: $0) } ?? d.timeout
+    }
+}
+
+struct RemoteConfig: Codable, Sendable {
+    var baseUrl: String = ""
+    var model: String = ""
+    var provider: String = "custom"
+    var language: String = "auto"
+    var prompt: String = ""
+    var useVocabulary: Bool = true
+    var timeout: Int = 120
+    var maxUploadMb: Int = 24
+    var maxChunkSeconds: Int = 600
+
+    enum CodingKeys: String, CodingKey {
+        case model, provider, language, prompt, timeout
+        case baseUrl = "base_url"
+        case useVocabulary = "use_vocabulary"
+        case maxUploadMb = "max_upload_mb"
+        case maxChunkSeconds = "max_chunk_seconds"
+    }
+
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let d = Self()
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self) else { return }
+        baseUrl = c.decodeOr(String.self, .baseUrl, d.baseUrl)
+        model = c.decodeOr(String.self, .model, d.model)
+        provider = c.decodeOr(String.self, .provider, d.provider)
+        language = c.decodeOr(String.self, .language, d.language)
+        prompt = c.decodeOr(String.self, .prompt, d.prompt)
+        useVocabulary = c.decodeOr(Bool.self, .useVocabulary, d.useVocabulary)
+        timeout = c.decodeOr(Int.self, .timeout, d.timeout)
+        maxUploadMb = c.decodeOr(Int.self, .maxUploadMb, d.maxUploadMb)
+        maxChunkSeconds = c.decodeOr(Int.self, .maxChunkSeconds, d.maxChunkSeconds)
+    }
+}
+
 struct GrammarConfig: Codable, Sendable {
     var backend: String = "apple_intelligence"
     var enabled: Bool = false
@@ -533,6 +596,8 @@ struct AppConfig: Codable, Sendable {
     var qwen3Asr = Qwen3ASRConfig()
     var appleSpeech = AppleSpeechConfig()
     var whisper = WhisperConfig()
+    var remote = RemoteConfig()
+    var mlx = MLXConfig()
     var grammar = GrammarConfig()
     var ollama = OllamaConfig()
     var appleIntelligence = AppleIntelligenceConfig()
@@ -548,7 +613,7 @@ struct AppConfig: Codable, Sendable {
     var dictation = DictationConfig()
 
     enum CodingKeys: String, CodingKey {
-        case hotkey, transcription, whisper, grammar, ollama, audio, ui, backup, service, shortcuts, tts, replacements, dictation
+        case hotkey, transcription, whisper, remote, mlx, grammar, ollama, audio, ui, backup, service, shortcuts, tts, replacements, dictation
         case parakeet = "parakeet_v3"
         case qwen3Asr = "qwen3_asr"
         case appleSpeech = "apple_speech"
@@ -568,6 +633,8 @@ struct AppConfig: Codable, Sendable {
         qwen3Asr = c.decodeOr(Qwen3ASRConfig.self, .qwen3Asr, d.qwen3Asr)
         appleSpeech = c.decodeOr(AppleSpeechConfig.self, .appleSpeech, d.appleSpeech)
         whisper = c.decodeOr(WhisperConfig.self, .whisper, d.whisper)
+        remote = c.decodeOr(RemoteConfig.self, .remote, d.remote)
+        mlx = c.decodeOr(MLXConfig.self, .mlx, d.mlx)
         grammar = c.decodeOr(GrammarConfig.self, .grammar, d.grammar)
         ollama = c.decodeOr(OllamaConfig.self, .ollama, d.ollama)
         appleIntelligence = c.decodeOr(AppleIntelligenceConfig.self, .appleIntelligence, d.appleIntelligence)
@@ -592,11 +659,11 @@ struct EngineStatus: Codable, Sendable, Identifiable {
     var id: String
     var name: String
     var description: String
-    var active: Bool
-    var downloaded: Bool
+    var active: Bool = false
+    var downloaded: Bool = false
     var downloadStatus: String?
     var sizeMb: Int?
-    var warmed: Bool
+    var warmed: Bool = false
     var cacheDir: String?
     var hfRepo: String?
     var managedBy: String?
@@ -604,6 +671,22 @@ struct EngineStatus: Codable, Sendable, Identifiable {
     var removable: Bool?
     var locale: String?
     var message: String?
+    /// Where the model runs: "this_mac", "lan" or "internet".
+    var location: String?
+    var locationLabel: String?
+    // Remote engine only.
+    var configured: Bool?
+    var hasKey: Bool?
+    var host: String?
+    var model: String?
+    /// The service can fetch this engine's model itself, with progress and cancel.
+    var canDownload: Bool?
+    /// Bytes still missing before the model can be used. Nil when unknown.
+    var downloadSizeBytes: Int64?
+    /// "folder" for a model folder the user already has, "hub" otherwise.
+    var source: String?
+    /// Human name of the configured model, e.g. a catalog entry.
+    var modelLabel: String?
 
     enum CodingKeys: String, CodingKey {
         case id, name, description, active, downloaded, warmed
@@ -613,6 +696,96 @@ struct EngineStatus: Codable, Sendable, Identifiable {
         case hfRepo = "hf_repo"
         case managedBy = "managed_by"
         case available, removable, locale, message
+        case location, configured, host, model
+        case locationLabel = "location_label"
+        case hasKey = "has_key"
+        case canDownload = "can_download"
+        case downloadSizeBytes = "download_size_bytes"
+        case source
+        case modelLabel = "model_label"
+    }
+
+    init(id: String, name: String, description: String = "") {
+        self.id = id
+        self.name = name
+        self.description = description
+    }
+
+    // Field-by-field with fallbacks, like the config structs: one missing or
+    // mistyped key from a newer or older service must not drop the engine
+    // card. Only the id is required.
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        name = c.decodeOr(String.self, .name, id)
+        description = c.decodeOr(String.self, .description, "")
+        active = c.decodeOr(Bool.self, .active, false)
+        downloaded = c.decodeOr(Bool.self, .downloaded, false)
+        warmed = c.decodeOr(Bool.self, .warmed, false)
+        downloadStatus = try? c.decodeIfPresent(String.self, forKey: .downloadStatus)
+        sizeMb = try? c.decodeIfPresent(Int.self, forKey: .sizeMb)
+        cacheDir = try? c.decodeIfPresent(String.self, forKey: .cacheDir)
+        hfRepo = try? c.decodeIfPresent(String.self, forKey: .hfRepo)
+        managedBy = try? c.decodeIfPresent(String.self, forKey: .managedBy)
+        available = try? c.decodeIfPresent(Bool.self, forKey: .available)
+        removable = try? c.decodeIfPresent(Bool.self, forKey: .removable)
+        locale = try? c.decodeIfPresent(String.self, forKey: .locale)
+        message = try? c.decodeIfPresent(String.self, forKey: .message)
+        location = try? c.decodeIfPresent(String.self, forKey: .location)
+        locationLabel = try? c.decodeIfPresent(String.self, forKey: .locationLabel)
+        configured = try? c.decodeIfPresent(Bool.self, forKey: .configured)
+        hasKey = try? c.decodeIfPresent(Bool.self, forKey: .hasKey)
+        host = try? c.decodeIfPresent(String.self, forKey: .host)
+        model = try? c.decodeIfPresent(String.self, forKey: .model)
+        canDownload = try? c.decodeIfPresent(Bool.self, forKey: .canDownload)
+        downloadSizeBytes = c.decodeLossyInt64(.downloadSizeBytes)
+        source = try? c.decodeIfPresent(String.self, forKey: .source)
+        modelLabel = try? c.decodeIfPresent(String.self, forKey: .modelLabel)
+    }
+
+    /// The model is a folder the user owns: never downloaded or removed.
+    var isFolder: Bool { source == "folder" }
+
+    /// The configured folder or name cannot be used as a model.
+    var hasUnusableModel: Bool {
+        downloadStatus == "folder_missing" || downloadStatus == "invalid"
+    }
+
+    /// True when using this engine sends recordings off this Mac.
+    var sendsAudioOffDevice: Bool {
+        location == "lan" || location == "internet"
+    }
+
+    var isRemote: Bool { managedBy == "remote" }
+    var isModelLibrary: Bool { id == "mlx" }
+    var isAppleManaged: Bool { managedBy == "apple" }
+
+    /// A remote server with an address and a model.
+    var isConfiguredRemote: Bool { isRemote && configured == true }
+
+    /// The service downloads this model itself and streams progress. Older
+    /// services do not send `can_download`; their Hugging Face engines are
+    /// recognizable by a repo id.
+    var serviceDownloads: Bool {
+        if let canDownload { return canDownload }
+        return managedBy == "local" || (hfRepo?.isEmpty == false && cacheDir != nil)
+    }
+
+    /// Ready to switch to without fetching anything first.
+    var isReadyToUse: Bool {
+        isRemote ? isConfiguredRemote : downloaded
+    }
+}
+
+extension KeyedDecodingContainer {
+    /// Integer byte counts arrive as JSON ints, but a float must not drop the
+    /// whole message.
+    func decodeLossyInt64(_ key: Key) -> Int64? {
+        if let value = try? decodeIfPresent(Int64.self, forKey: key) { return value }
+        if let value = try? decodeIfPresent(Double.self, forKey: key), value.isFinite {
+            return Int64(value)
+        }
+        return nil
     }
 }
 
@@ -643,8 +816,148 @@ struct DownloadProgress: Codable, Sendable {
     var bytes: Int64
     var total: Int64
     var percent: Double
+    /// preparing, downloading, verifying, warming, ready, error or canceled.
     var phase: String
     var error: String?
+    var speedBps: Double?
+    var etaSeconds: Int?
+    /// Nil from older services; see `canCancel`.
+    var cancelable: Bool?
+    /// "download" or "load": which step failed.
+    var kind: String?
+
+    static let activePhases: Set<String> = ["preparing", "downloading", "verifying", "warming"]
+
+    var isActive: Bool { Self.activePhases.contains(phase) }
+    var isFailed: Bool { phase == "error" }
+
+    /// Cancel is shown exactly when the service says it works. Older services
+    /// only honoured it while bytes were moving.
+    var canCancel: Bool {
+        cancelable ?? (phase == "downloading")
+    }
+
+    /// True when the failure happened while loading, not downloading.
+    var failedWhileLoading: Bool {
+        if let kind { return kind == "load" }
+        return false
+    }
+}
+
+/// One entry of the model library or the Qwen3-ASR variant list, with what
+/// is on disk.
+struct CatalogModel: Sendable, Identifiable, Equatable {
+    var id: String
+    var name: String
+    var summary: String = ""
+    var languages: String = ""
+    var license: String = ""
+    var approxBytes: Int64?
+    var needsLanguage = false
+    var supportsCleanMode = false
+    var supportsHints = false
+    var downloaded = false
+    var downloadStatus: String?
+    var sizeMb: Int?
+    var downloadSizeBytes: Int64?
+    var selected = false
+
+    /// What a download would cost now: the missing part, else the estimate.
+    var bytesToDownload: Int64? {
+        downloaded ? 0 : (downloadSizeBytes ?? approxBytes)
+    }
+}
+
+extension CatalogModel: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case id, name, label, summary, languages, license, downloaded, selected
+        case approxBytes = "approx_bytes"
+        case needsLanguage = "needs_language"
+        case supportsCleanMode = "supports_clean_mode"
+        case supportsHints = "supports_hints"
+        case downloadStatus = "download_status"
+        case sizeMb = "size_mb"
+        case downloadSizeBytes = "download_size_bytes"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        id = try c.decode(String.self, forKey: .id)
+        // The model library sends "name", the Qwen3-ASR list "label".
+        name = c.decodeOr(String.self, .name, c.decodeOr(String.self, .label, id))
+        summary = c.decodeOr(String.self, .summary, "")
+        if let text = try? c.decodeIfPresent(String.self, forKey: .languages) {
+            languages = text
+        } else if let list = try? c.decodeIfPresent([String].self, forKey: .languages) {
+            languages = list.joined(separator: ", ")
+        }
+        license = c.decodeOr(String.self, .license, "")
+        approxBytes = c.decodeLossyInt64(.approxBytes)
+        needsLanguage = c.decodeOr(Bool.self, .needsLanguage, false)
+        supportsCleanMode = c.decodeOr(Bool.self, .supportsCleanMode, false)
+        supportsHints = c.decodeOr(Bool.self, .supportsHints, false)
+        downloaded = c.decodeOr(Bool.self, .downloaded, false)
+        downloadStatus = try? c.decodeIfPresent(String.self, forKey: .downloadStatus)
+        sizeMb = c.decodeLossyInt64(.sizeMb).map { Int(clamping: $0) }
+        downloadSizeBytes = c.decodeLossyInt64(.downloadSizeBytes)
+        selected = c.decodeOr(Bool.self, .selected, false)
+    }
+}
+
+/// Disk state of the Kokoro voice used by Read aloud.
+struct VoiceModelStatus: Sendable, Equatable {
+    var downloaded = false
+    var downloadStatus: String?
+    var sizeMb: Int?
+    var cacheDir: String?
+    var canDownload = true
+    var downloadSizeBytes: Int64?
+    var message: String?
+    var removable = false
+    var source: String?
+}
+
+extension VoiceModelStatus: Decodable {
+    enum CodingKeys: String, CodingKey {
+        case downloaded, message, removable, source
+        case downloadStatus = "download_status"
+        case sizeMb = "size_mb"
+        case cacheDir = "cache_dir"
+        case canDownload = "can_download"
+        case downloadSizeBytes = "download_size_bytes"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        downloaded = c.decodeOr(Bool.self, .downloaded, false)
+        downloadStatus = try? c.decodeIfPresent(String.self, forKey: .downloadStatus)
+        sizeMb = c.decodeLossyInt64(.sizeMb).map { Int(clamping: $0) }
+        cacheDir = try? c.decodeIfPresent(String.self, forKey: .cacheDir)
+        canDownload = c.decodeOr(Bool.self, .canDownload, true)
+        downloadSizeBytes = c.decodeLossyInt64(.downloadSizeBytes)
+        message = try? c.decodeIfPresent(String.self, forKey: .message)
+        removable = c.decodeOr(Bool.self, .removable, false)
+        source = try? c.decodeIfPresent(String.self, forKey: .source)
+    }
+}
+
+/// Everything in engines_status besides the per-engine entries.
+struct EnginesStatusExtras: Sendable {
+    var freeDiskBytes: Int64?
+    /// Engine id while the service runs a switch, else nil.
+    var switchingTo: String?
+    /// Why the active engine cannot transcribe right now, else nil.
+    var problem: String?
+    var mlxModels: [CatalogModel] = []
+    var qwenModels: [CatalogModel] = []
+    var kokoro: VoiceModelStatus?
+}
+
+/// Permission state reported by the service, which owns the TCC grants.
+struct PermissionsStatus: Sendable, Equatable {
+    /// "granted", "denied" or "unknown".
+    var microphone: String
+    var accessibility: String
 }
 
 // MARK: - Pipeline test results (vocabulary / dictation testers)
@@ -655,17 +968,29 @@ struct PipelineTestResult: Sendable {
     var enabled: Bool
 }
 
+// MARK: - Remote server results (key save, connection check)
+
+struct RemoteResult: Sendable, Equatable {
+    /// "key" or "test".
+    var action: String
+    var ok: Bool
+    var message: String
+    var models: [String]
+}
+
 // MARK: - Incoming messages
 
 enum IncomingMessage: Sendable {
     case configSnapshot(AppConfig)
     case stateUpdate(phase: AppPhase, durationSeconds: Double, rmsLevel: Double, text: String?, statusText: String?)
     case historyUpdate([HistoryEntry])
-    case enginesStatus([EngineStatus])
+    case enginesStatus([EngineStatus], EnginesStatusExtras)
     case downloadProgress(DownloadProgress)
     case notification(title: String, body: String)
     case replacementTestResult(PipelineTestResult)
     case dictationTestResult(PipelineTestResult)
+    case remoteResult(RemoteResult)
+    case permissionsStatus(PermissionsStatus)
     /// Internal (not from the wire): connection transitions, delivered through
     /// the same ordered stream as wire messages so they can never race them.
     case connectionChanged(ConnectionState)
@@ -681,17 +1006,15 @@ struct LossyArray<Element: Decodable>: Decodable {
         var container = try decoder.unkeyedContainer()
         var result: [Element] = []
         while !container.isAtEnd {
-            if let element = try? container.decode(Element.self) {
-                result.append(element)
-            } else {
-                // Skip the broken element, keeping position.
-                _ = try? container.decode(AnyDecodable.self)
-            }
+            // Lossy never throws, so every element advances the container.
+            // Decoding Element directly and skipping on failure looped forever
+            // on a null or non-object element: a failed decode does not move
+            // the index.
+            guard let wrapped = try? container.decode(Lossy<Element>.self) else { break }
+            if let element = wrapped.value { result.append(element) }
         }
         elements = result
     }
-
-    private struct AnyDecodable: Decodable {}
 }
 
 /// Value wrapper that decodes to nil instead of failing — one undecodable
@@ -714,11 +1037,18 @@ private struct RawIncoming: Decodable {
     var status_text: String?
     var entries: LossyArray<HistoryEntry>?
     var engines: [String: Lossy<EngineStatus>]?
+    var free_disk_bytes: Lossy<Int64>?
+    var switching_to: Lossy<String>?
+    var problem: Lossy<String>?
+    var mlx_models: LossyArray<CatalogModel>?
+    var qwen3_models: LossyArray<CatalogModel>?
+    var kokoro: Lossy<VoiceModelStatus>?
 }
 
-// Separate struct so the `phase` field on download_progress — which uses its
-// own vocabulary ("preparing"/"downloading"/"warming"/"ready"/"error") —
-// doesn't collide with AppPhase decoding on state_update.
+// Separate struct so the `phase` field on download_progress, which has its
+// own vocabulary, doesn't collide with AppPhase decoding on state_update.
+// Every field is optional and type-tolerant: one odd value must not drop a
+// progress tick.
 private struct RawDownloadProgress: Decodable {
     var target: String?
     var bytes: Int64?
@@ -726,6 +1056,42 @@ private struct RawDownloadProgress: Decodable {
     var percent: Double?
     var phase: String?
     var error: String?
+    var speedBps: Double?
+    var etaSeconds: Int?
+    var cancelable: Bool?
+    var kind: String?
+
+    enum CodingKeys: String, CodingKey {
+        case target, bytes, total, percent, phase, error, cancelable, kind
+        case speedBps = "speed_bps"
+        case etaSeconds = "eta_seconds"
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        target = try? c.decodeIfPresent(String.self, forKey: .target)
+        bytes = c.decodeLossyInt64(.bytes)
+        total = c.decodeLossyInt64(.total)
+        percent = try? c.decodeIfPresent(Double.self, forKey: .percent)
+        phase = try? c.decodeIfPresent(String.self, forKey: .phase)
+        error = try? c.decodeIfPresent(String.self, forKey: .error)
+        speedBps = try? c.decodeIfPresent(Double.self, forKey: .speedBps)
+        etaSeconds = c.decodeLossyInt64(.etaSeconds).map { Int(clamping: $0) }
+        cancelable = try? c.decodeIfPresent(Bool.self, forKey: .cancelable)
+        kind = try? c.decodeIfPresent(String.self, forKey: .kind)
+    }
+}
+
+private struct RawPermissions: Decodable {
+    var microphone: String?
+    var accessibility: String?
+}
+
+private struct RawRemoteResult: Decodable {
+    var action: String?
+    var ok: Bool?
+    var message: String?
+    var models: [String]?
 }
 
 private struct RawTestResult: Decodable {
@@ -748,7 +1114,25 @@ func decodeIncomingMessage(_ data: Data) throws -> IncomingMessage {
             total: dp.total ?? 0,
             percent: dp.percent ?? 0,
             phase: dp.phase ?? "",
-            error: dp.error
+            error: dp.error,
+            speedBps: dp.speedBps,
+            etaSeconds: dp.etaSeconds,
+            cancelable: dp.cancelable,
+            kind: dp.kind
+        ))
+    case "permissions_status":
+        let raw = try JSONDecoder().decode(RawPermissions.self, from: data)
+        return .permissionsStatus(PermissionsStatus(
+            microphone: raw.microphone ?? "unknown",
+            accessibility: raw.accessibility ?? "unknown"
+        ))
+    case "remote_result":
+        let raw = try JSONDecoder().decode(RawRemoteResult.self, from: data)
+        return .remoteResult(RemoteResult(
+            action: raw.action ?? "",
+            ok: raw.ok ?? false,
+            message: raw.message ?? "",
+            models: raw.models ?? []
         ))
     case "replacement_test_result", "dictation_test_result":
         let raw = try JSONDecoder().decode(RawTestResult.self, from: data)
@@ -783,7 +1167,18 @@ func decodeIncomingMessage(_ data: Data) throws -> IncomingMessage {
     case "history_update":
         return .historyUpdate(raw.entries?.elements ?? [])
     case "engines_status":
-        return .enginesStatus((raw.engines ?? [:]).values.compactMap(\.value))
+        let nonEmpty: (String?) -> String? = { $0.flatMap { $0.isEmpty ? nil : $0 } }
+        return .enginesStatus(
+            (raw.engines ?? [:]).values.compactMap(\.value),
+            EnginesStatusExtras(
+                freeDiskBytes: raw.free_disk_bytes?.value,
+                switchingTo: nonEmpty(raw.switching_to?.value),
+                problem: nonEmpty(raw.problem?.value),
+                mlxModels: raw.mlx_models?.elements ?? [],
+                qwenModels: raw.qwen3_models?.elements ?? [],
+                kokoro: raw.kokoro?.value
+            )
+        )
     case "notification":
         if let msg = try? JSONDecoder().decode(NotificationMessage.self, from: data) {
             return .notification(title: msg.title, body: msg.body)
@@ -826,6 +1221,22 @@ struct CaptureModeMessage: Encodable, Sendable {
 struct EngineRemoveCacheMessage: Encodable, Sendable {
     var type = "engine_remove_cache"
     var engine: String
+    /// One model of a multi-model engine (a library id or a Qwen3-ASR
+    /// variant). Nil removes the engine's configured model.
+    var model: String? = nil
+}
+
+struct RemoteSetKeyMessage: Encodable, Sendable {
+    var type = "remote_set_key"
+    var key: String
+}
+
+struct RemoteClearKeyMessage: Encodable, Sendable {
+    var type = "remote_clear_key"
+}
+
+struct RemoteTestMessage: Encodable, Sendable {
+    var type = "remote_test"
 }
 
 struct BackendSwitchMessage: Encodable, Sendable {

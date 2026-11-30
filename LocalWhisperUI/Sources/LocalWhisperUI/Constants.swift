@@ -10,6 +10,8 @@ enum AppDirectories {
     /// The IPC socket and config never move with backup.directory.
     static let ipcSocket: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/ipc.sock")
     static let config: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/config.toml")
+    /// Hugging Face cache the service downloads MLX models and Kokoro into.
+    static let models: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/models")
 
     static func backupRoot(_ config: AppConfig) -> String {
         let raw = config.backup.directory.isEmpty ? "~/.whisper" : config.backup.directory

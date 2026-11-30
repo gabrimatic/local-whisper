@@ -1,4 +1,5 @@
 import SwiftUI
+import AppKit
 
 // MARK: - Voice & Speech panel
 
@@ -24,7 +25,7 @@ struct VoicePanel: View {
         SettingsCard(
             icon: "speaker.wave.2.fill",
             title: "Text to speech",
-            description: "Kokoro-82M runs entirely on-device after the first download."
+            description: "Kokoro-82M runs on this Mac after a one-time download."
         ) {
             ToggleRow(
                 title: "Read selected text aloud",
@@ -35,18 +36,34 @@ struct VoicePanel: View {
                 appState.ipcClient?.sendConfigUpdate(section: "tts", key: "enabled", value: v)
             }
 
-            if !appState.config.tts.enabled {
+            WideRow {
+                kokoroStatus
+            }
+
+            if let progress = kokoroProgress {
                 WideRow {
-                    InlineNotice(
-                        kind: .info,
-                        text: "Activating Read selected text aloud downloads Kokoro-82M (~170 MB) and uses espeak-ng plus the spaCy en_core_web_sm dictionary. The download starts the moment you flip this toggle on."
-                    )
+                    HStack(alignment: .top, spacing: Theme.Spacing.s) {
+                        DownloadProgressBar(progress: progress, subject: "Kokoro voice")
+                        if progress.isActive && progress.canCancel {
+                            Button("Cancel") { appState.cancelDownload("kokoro_tts") }
+                                .buttonStyle(.bordered)
+                                .controlSize(.small)
+                                .help("Stop this download. Read aloud stays on and tries again next time.")
+                        }
+                    }
                 }
             }
 
-            if let progress = appState.downloadStates["kokoro_tts"] {
+            if let failure = appState.failure(for: "kokoro_tts"), kokoroProgress?.isActive != true {
                 WideRow {
-                    DownloadProgressBar(progress: progress)
+                    FailureNotice(
+                        title: kokoroFailureTitle,
+                        reason: failure,
+                        retryLabel: "Try again",
+                        retryDisabled: appState.connectionState != .connected || !appState.config.tts.enabled,
+                        onRetry: { appState.retryKokoroDownload() },
+                        onDismiss: { appState.dismissFailure(for: "kokoro_tts") }
+                    )
                 }
             }
 
@@ -111,6 +128,92 @@ struct VoicePanel: View {
         }
     }
 
+    // MARK: Kokoro model state
+
+    /// Where the voice's files are, as the service reports it.
+    private var kokoroCacheDir: String? {
+        appState.kokoroStatus?.cacheDir.flatMap { $0.isEmpty ? nil : $0 }
+    }
+
+    private var kokoroDownloaded: Bool {
+        appState.kokoroStatus?.downloaded == true
+    }
+
+
+
+    private var kokoroProgress: DownloadProgress? {
+        guard let progress = appState.downloadStates["kokoro_tts"], !progress.isFailed else { return nil }
+        return progress
+    }
+
+    private var kokoroFailureTitle: String {
+        appState.downloadStates["kokoro_tts"]?.failedWhileLoading == true
+            ? "Could not load the Kokoro voice"
+            : "Kokoro voice download failed"
+    }
+
+    @ViewBuilder
+    private var kokoroStatus: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+            if appState.kokoroStatus == nil {
+                Text("The voice's status appears once the background service is connected.")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+            } else if kokoroDownloaded {
+                HStack(spacing: 4) {
+                    Image(systemName: "laptopcomputer")
+                        .font(.system(size: 10, weight: .semibold))
+                        .accessibilityHidden(true)
+                    Text(kokoroFilesText)
+                        .font(Theme.Typography.caption)
+                        .lineLimit(2)
+                        .truncationMode(.middle)
+                        .textSelection(.enabled)
+                    if let dir = kokoroCacheDir, FileManager.default.fileExists(atPath: dir) {
+                        Button {
+                            NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: dir)
+                        } label: {
+                            Image(systemName: "folder").font(.system(size: 11))
+                        }
+                        .buttonStyle(.borderless)
+                        .help("Show in Finder")
+                        .accessibilityLabel("Show Kokoro voice files in Finder")
+                    }
+                }
+                .foregroundStyle(Theme.TextColor.secondary)
+            } else {
+                InlineNotice(kind: .info, text: kokoroMissingText)
+            }
+            if let message = appState.kokoroStatus?.message, !message.isEmpty {
+                Text(message)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(appState.kokoroStatus?.downloadStatus == "invalid"
+                        || appState.kokoroStatus?.downloadStatus == "folder_missing"
+                        ? Theme.Tone.warning.color : Theme.TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var kokoroFilesText: String {
+        var line = "On this Mac"
+        if let mb = appState.kokoroStatus?.sizeMb, mb > 0 { line += ", uses \(Format.megabytes(mb))" }
+        if let dir = kokoroCacheDir {
+            line += appState.kokoroStatus?.source == "folder" ? " · Your folder: \(Format.path(dir))" : " · Files: \(Format.path(dir))"
+        }
+        return line
+    }
+
+    private var kokoroMissingText: String {
+        if appState.kokoroStatus?.canDownload == false {
+            return "The voice model is not available yet. Check the model below."
+        }
+        let size = appState.kokoroDownloadSizeText
+        return appState.config.tts.enabled
+            ? "The Kokoro voice is not on this Mac yet. It downloads \(size) to this Mac."
+            : "Turning this on downloads the Kokoro voice, \(size), to this Mac."
+    }
+
     private var ttsConflicts: [String: String] {
         var map: [String: String] = [:]
         let bindings: [(String, String)] = [
@@ -137,15 +240,19 @@ struct VoicePanel: View {
         ) {
             SettingRow(
                 title: "Model",
-                subtitle: "Hugging Face model ID. The default runs offline after setup; a changed model downloads on the next speak."
+                subtitle: ModelFieldCopy.subtitle("mlx-community/Kokoro-82M-bf16") + " A new voice downloads right away, with progress above."
             ) {
-                DeferredTextField(label: "mlx-community/Kokoro-…", initialValue: appState.config.kokoroTts.model) { v in
-                    appState.config.kokoroTts.model = v
-                    appState.ipcClient?.sendConfigUpdate(section: "kokoro_tts", key: "model", value: v)
+                DeferredTextField(label: "Model", placeholder: "mlx-community/Kokoro-82M-bf16", initialValue: appState.config.kokoroTts.model) { v in
+                    let trimmed = v.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    appState.config.kokoroTts.model = trimmed
+                    appState.commitModelField(section: "kokoro_tts", key: "model", value: trimmed)
                 }
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 280)
             }
+
+            FieldErrorRow(section: "kokoro_tts", key: "model")
         }
     }
 
@@ -172,7 +279,7 @@ struct VoicePanel: View {
             ToggleRow(
                 title: "Remove speech fillers (um, uh, er…)",
                 subtitle: appState.config.dictation.enabled
-                    ? "The filler list is English. Turn this off when dictating in languages where those are real words."
+                    ? "Removes uh, umm and hmm in any language, and um, er, ah and oh between pauses in English. Nothing next to a number is removed."
                     : "Requires \"Speak punctuation and whitespace\" to be on.",
                 isOn: appState.config.dictation.stripFillers
             ) { v in
@@ -240,7 +347,7 @@ struct DictationCommandsEditor: View {
                     GridRow {
                         Text(command.phrase)
                             .font(Theme.Typography.body)
-                            .foregroundStyle(command.isCustom ? .primary : .secondary)
+                            .foregroundStyle(command.isCustom ? Color.primary : Theme.TextColor.secondary)
                         KeyCap(label: visualize(command.replacement))
                         HStack(spacing: Theme.Spacing.xs) {
                             if command.isCustom {
@@ -268,7 +375,7 @@ struct DictationCommandsEditor: View {
                                     focusReplacement = true
                                 } label: {
                                     Image(systemName: "pencil.circle")
-                                        .foregroundStyle(.secondary)
+                                        .foregroundStyle(Theme.TextColor.secondary)
                                         .symbolRenderingMode(.hierarchical)
                                 }
                                 .buttonStyle(.plain)
@@ -298,22 +405,23 @@ struct DictationCommandsEditor: View {
             HStack(spacing: Theme.Spacing.s) {
                 TextField("Spoken phrase (e.g. next bullet)", text: $newPhrase)
                     .textFieldStyle(.roundedBorder)
-                    .disableAutocorrection(true)
+                    .autocorrectionDisabled()
                 Image(systemName: "arrow.right")
                     .font(.caption2)
-                    .foregroundStyle(.tertiary)
-                TextField("Replacement (\\n = new line, empty = remove)", text: $newReplacement)
+                    .foregroundStyle(Theme.TextColor.tertiary)
+                    .accessibilityHidden(true)
+                TextField("Replacement", text: $newReplacement)
                     .textFieldStyle(.roundedBorder)
                     .focused($focusReplacement)
-                    .disableAutocorrection(true)
+                    .autocorrectionDisabled()
                     .onSubmit { commitCommand() }
                 Button("Add") { commitCommand() }
                     .buttonStyle(.borderedProminent)
                     .disabled(newPhrase.trimmingCharacters(in: .whitespaces).isEmpty)
             }
-            Text("Overrides a default when the phrase matches. Use \\n for a new line, \\t for a tab.")
+            Text("Overrides a default when the phrase matches. Use \\n for a new line and \\t for a tab. Leave it empty to remove the phrase.")
                 .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
         }
     }
 
@@ -325,7 +433,7 @@ struct DictationCommandsEditor: View {
             HStack(spacing: Theme.Spacing.s) {
                 TextField("Try it: \"hello comma world period\"", text: $testInput)
                     .textFieldStyle(.roundedBorder)
-                    .disableAutocorrection(true)
+                    .autocorrectionDisabled()
                     .onSubmit { runTest() }
                 Button("Test") { runTest() }
                     .disabled(testInput.trimmingCharacters(in: .whitespaces).isEmpty)
@@ -334,7 +442,7 @@ struct DictationCommandsEditor: View {
                 HStack(alignment: .top, spacing: Theme.Spacing.s) {
                     Text("Out")
                         .font(Theme.Typography.captionEmphasized)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.TextColor.secondary)
                     Text(result.output.isEmpty ? "(empty)" : result.output)
                         .font(Theme.Typography.bodyEmphasized)
                         .textSelection(.enabled)

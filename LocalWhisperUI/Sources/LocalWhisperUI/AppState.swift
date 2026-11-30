@@ -14,20 +14,76 @@ final class AppState {
     var statusText: String = "Starting…"
     // Latched so the idle state_update (sent ~1.5s after done) can't wipe "Copied!"/"Pasted!".
     var doneStatusText: String = ""
-    // Latched so errors (e.g. "Update failed: git pull error") stay visible
-    // in the menu until the user does something that produces new activity.
+    // Latched so an error stays readable in the menu after the overlay hides.
+    // Cleared by new activity, a dismiss, a reconnect, or after two minutes.
     var latchedErrorText: String = ""
     var history: [HistoryEntry] = []
     var config: AppConfig = .defaultConfig
     var engines: [EngineStatus] = []
     var connectionState: ConnectionState = .connecting
-    // Keyed by target id: "parakeet_v3", "qwen3_asr", "kokoro_tts". Progress
-    // rows listen on this so the bar sits under the section that triggered
-    // the download, not in the overlay.
+    // Keyed by target id: engine ids and "kokoro_tts". Progress rows listen on
+    // this so the bar sits under the section that triggered the download.
     var downloadStates: [String: DownloadProgress] = [:]
+    /// Free space on the disk that holds the models, from the service.
+    var freeDiskBytes: Int64?
+    /// Why the active engine cannot transcribe right now, from the service.
+    private(set) var engineProblem: String?
+    /// The model library catalog and the Qwen3-ASR variants, with disk state.
+    private(set) var mlxModels: [CatalogModel] = []
+    private(set) var qwenModels: [CatalogModel] = []
+    /// Disk state of the Kokoro voice.
+    private(set) var kokoroStatus: VoiceModelStatus?
     // Live tester results (Vocabulary / Voice panels).
     var replacementTestResult: PipelineTestResult?
     var dictationTestResult: PipelineTestResult?
+    // Latest answers from the service for the remote-server card.
+    var remoteKeyResult: RemoteResult?
+    var remoteTestResult: RemoteResult?
+    /// Models the remote server listed on the last successful check.
+    var remoteModels: [String] = []
+
+    /// Engine switch this app asked for and the service has not finished.
+    /// Lives here, not in a view, so every surface shows the same state and
+    /// it survives navigating between panels.
+    private(set) var pendingEngineSwitch: String?
+    /// Engine switch the service reports as running, whoever started it.
+    private(set) var serviceSwitchingTo: String?
+    /// Switch to send once the download being canceled has stopped. The
+    /// service refuses a second change while one runs.
+    private(set) var queuedEngineSwitch: String?
+    /// Model field commits the service refused, keyed "section.key".
+    private(set) var fieldErrors: [String: String] = [:]
+    private var pendingFieldCommit: (key: String, sentAt: Date)?
+    /// Why the last attempt for a target failed. Kept until a retry, a
+    /// dismiss, or a success, so the reason stays readable after the service
+    /// moves on.
+    private(set) var targetErrors: [String: String] = [:]
+    /// Engine whose switch failed most recently, for the menu.
+    private(set) var lastFailedTarget: String?
+    private(set) var removingEngines: Set<String> = []
+    /// Single models being removed, keyed "engine/model".
+    private(set) var removingModels: Set<String> = []
+
+    /// Permission state reported by the service, which holds the grants.
+    private(set) var permissions: PermissionsStatus?
+    /// A permission request is waiting for the service's next report.
+    private(set) var awaitingPermissionKind: String?
+
+    /// Settings panel another surface wants shown next.
+    var settingsRequest: SettingsSection?
+    /// Remote server settings are open below the engine list.
+    var showRemoteSetup = false
+    /// Model library settings are open while another engine is in use.
+    var showModelLibrary = false
+
+    enum ServiceStartState: Equatable {
+        case idle
+        case starting
+        case failed(String)
+    }
+    /// Result of the menu's Start button.
+    private(set) var serviceStartState: ServiceStartState = .idle
+    private var startWatchdog: Task<Void, Never>?
 
     // Called whenever phase changes. Set by OverlayWindowController.
     var onPhaseChange: ((AppPhase) -> Void)?
@@ -35,6 +91,16 @@ final class AppState {
     var onStateUpdate: ((AppPhase) -> Void)?
 
     private(set) var ipcClient: IPCClient?
+    private var latchExpiry: Task<Void, Never>?
+    private var pendingSwitchSafety: Task<Void, Never>?
+    private var notificationAuthorizationRequested = false
+
+    /// Downloads bigger than this ask for confirmation with size and free space.
+    static let confirmDownloadBytes: Int64 = 500 * 1_000_000
+
+    /// Registry order. Cards and menus keep this order so nothing jumps
+    /// under the cursor when the active engine changes.
+    static let engineOrder = ["parakeet_v3", "qwen3_asr", "mlx", "apple_speech", "whisperkit", "remote"]
 
     init() {}
 
@@ -49,70 +115,22 @@ final class AppState {
         switch message {
         case .configSnapshot(let config):
             self.config = config
+            // The answer to a model field commit: a refusal arrives as an
+            // error first, so a snapshot without one means it was accepted.
+            pendingFieldCommit = nil
+            if config.ui.notificationsEnabled { requestNotificationAuthorizationIfNeeded() }
 
         case .stateUpdate(let phase, let duration, let rms, let text, let statusText):
-            let oldPhase = self.phase
-            let normalizedStatus = (statusText ?? defaultStatusText(for: phase)).normalizingEllipsis
-            self.phase = phase
-            self.statusText = normalizedStatus
-            if let text {
-                self.lastText = text
-            }
-            self.rmsLevel = rms
-            self.durationSeconds = duration
-
-            switch phase {
-            case .done:
-                self.doneStatusText = normalizedStatus
-            default:
-                self.doneStatusText = ""
-            }
-
-            switch phase {
-            case .error:
-                self.latchedErrorText = normalizedStatus
-            case .recording, .processing, .speaking, .done:
-                // Any new activity — including a successful result — replaces
-                // the stale error. (Done used to preserve it, so "Copied!"
-                // flipped back to an old failure message afterwards.)
-                self.latchedErrorText = ""
-            case .idle:
-                // Preserve the latched error through the trailing idle tick.
-                break
-            }
-
-            if phase != oldPhase {
-                onPhaseChange?(phase)
-            }
-            onStateUpdate?(phase)
+            applyStateUpdate(phase: phase, duration: duration, rms: rms, text: text, statusText: statusText)
 
         case .historyUpdate(let entries):
             self.history = entries
 
-        case .enginesStatus(let engines):
-            // Stable order: active first, then registry order.
-            self.engines = engines.sorted { a, b in
-                if a.active != b.active { return a.active && !b.active }
-                return a.id < b.id
-            }
+        case .enginesStatus(let engines, let extras):
+            applyEngines(engines, extras: extras)
 
         case .downloadProgress(let progress):
-            // Keep terminal states ("ready"/"canceled") around briefly so the
-            // UI can flash the outcome. Before removing, verify the stored
-            // snapshot is still the same terminal one — a NEW download for
-            // the same target started within the delay must not have its
-            // fresh progress bar deleted by this stale cleanup task.
-            downloadStates[progress.target] = progress
-            if progress.phase == "ready" || progress.phase == "canceled" {
-                let terminalPhase = progress.phase
-                Task { @MainActor [weak self] in
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    guard let self else { return }
-                    if self.downloadStates[progress.target]?.phase == terminalPhase {
-                        self.downloadStates.removeValue(forKey: progress.target)
-                    }
-                }
-            }
+            applyDownload(progress)
 
         case .replacementTestResult(let result):
             self.replacementTestResult = result
@@ -120,21 +138,39 @@ final class AppState {
         case .dictationTestResult(let result):
             self.dictationTestResult = result
 
+        case .remoteResult(let result):
+            if result.action == "test" {
+                self.remoteTestResult = result
+                if !result.models.isEmpty { self.remoteModels = result.models }
+            } else {
+                self.remoteKeyResult = result
+            }
+
+        case .permissionsStatus(let status):
+            self.permissions = status
+            awaitingPermissionKind = nil
+
         case .connectionChanged(let state):
             self.connectionState = state
             switch state {
             case .connected:
                 // A fresh connection starts clean: errors latched against the
                 // previous service instance are no longer meaningful.
-                self.latchedErrorText = ""
+                clearLatchedError()
+                startWatchdog?.cancel()
+                serviceStartState = .idle
             case .disconnected:
-                // A download that was in flight when the service died will
-                // never send another progress message — drop the frozen bars
-                // so engine cards don't show a dead "Downloading" state.
-                for (target, progress) in self.downloadStates
-                where progress.phase == "downloading" || progress.phase == "preparing" || progress.phase == "warming" {
-                    self.downloadStates.removeValue(forKey: target)
+                // A download or switch in flight when the service died will
+                // never report again: drop it instead of showing a dead bar.
+                for (target, progress) in downloadStates where progress.isActive {
+                    downloadStates.removeValue(forKey: target)
                 }
+                finishPendingSwitch()
+                serviceSwitchingTo = nil
+                queuedEngineSwitch = nil
+                awaitingPermissionKind = nil
+                removingEngines = []
+                removingModels = []
             case .connecting:
                 break
             }
@@ -149,54 +185,452 @@ final class AppState {
         }
     }
 
+    private func applyStateUpdate(phase: AppPhase, duration: Double, rms: Double, text: String?, statusText: String?) {
+        let oldPhase = self.phase
+        let normalizedStatus = (statusText ?? defaultStatusText(for: phase)).normalizingEllipsis
+        self.phase = phase
+        self.statusText = normalizedStatus
+        if let text {
+            self.lastText = text
+        }
+        self.rmsLevel = rms
+        self.durationSeconds = duration
+
+        switch phase {
+        case .done:
+            self.doneStatusText = normalizedStatus
+        default:
+            self.doneStatusText = ""
+        }
+
+        switch phase {
+        case .error:
+            latchError(normalizedStatus)
+            if let field = pendingFieldCommit, Date().timeIntervalSince(field.sentAt) < 10 {
+                // A model field the service refused: say so next to the field.
+                fieldErrors[field.key] = normalizedStatus
+                pendingFieldCommit = nil
+            } else if let target = pendingEngineSwitch {
+                // The service reports a failed or refused switch as an error.
+                recordFailure(target: target, message: normalizedStatus)
+                finishPendingSwitch()
+            }
+            removingEngines = []
+            removingModels = []
+        case .recording, .processing, .speaking, .done:
+            // Any new activity replaces the stale error.
+            clearLatchedError()
+        case .idle:
+            break
+        }
+
+        if phase != oldPhase {
+            onPhaseChange?(phase)
+        }
+        onStateUpdate?(phase)
+    }
+
+    private func applyEngines(_ incoming: [EngineStatus], extras: EnginesStatusExtras) {
+        engines = incoming.sorted { a, b in
+            let ia = Self.engineOrder.firstIndex(of: a.id) ?? Int.max
+            let ib = Self.engineOrder.firstIndex(of: b.id) ?? Int.max
+            return ia == ib ? a.id < b.id : ia < ib
+        }
+        if let free = extras.freeDiskBytes { freeDiskBytes = free }
+        serviceSwitchingTo = extras.switchingTo
+        engineProblem = extras.problem
+        mlxModels = extras.mlxModels
+        qwenModels = extras.qwenModels
+        kokoroStatus = extras.kokoro
+        removingEngines = []
+        removingModels = []
+
+        if let target = pendingEngineSwitch, let engine = engine(target),
+           engine.active, engine.isReadyToUse {
+            targetErrors[target] = nil
+            if lastFailedTarget == target { lastFailedTarget = nil }
+            clearLatchedError()
+            finishPendingSwitch()
+        }
+
+        // A failed download is cleared once that engine is active or on disk.
+        for (target, progress) in downloadStates where progress.isFailed {
+            if let engine = engine(target), engine.active || engine.downloaded {
+                downloadStates.removeValue(forKey: target)
+            }
+        }
+        sendQueuedSwitchIfIdle()
+    }
+
+    private func applyDownload(_ progress: DownloadProgress) {
+        let target = progress.target
+        downloadStates[target] = progress
+        switch progress.phase {
+        case "error":
+            let fallback = progress.failedWhileLoading ? "Could not load the model." : "The download failed."
+            recordFailure(target: target, message: progress.error.flatMap { $0.isEmpty ? nil : $0 } ?? fallback)
+            if pendingEngineSwitch == target { finishPendingSwitch() }
+        case "canceled":
+            if pendingEngineSwitch == target { finishPendingSwitch() }
+            targetErrors[target] = nil
+            sendQueuedSwitchIfIdle()
+        case "ready":
+            targetErrors[target] = nil
+            if lastFailedTarget == target { lastFailedTarget = nil }
+        default:
+            break
+        }
+        // Keep terminal states briefly so the card can show the outcome. A
+        // new download for the same target within the delay must keep its
+        // fresh bar, so only remove the same terminal snapshot.
+        if progress.phase == "ready" || progress.phase == "canceled" {
+            let terminalPhase = progress.phase
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(2.5))
+                guard let self else { return }
+                if self.downloadStates[target]?.phase == terminalPhase {
+                    self.downloadStates.removeValue(forKey: target)
+                }
+            }
+        }
+    }
+
     private func defaultStatusText(for phase: AppPhase) -> String {
         switch phase {
         case .idle: return ""
         case .recording: return "Recording…"
         case .processing: return "Transcribing…"
         case .done: return "Done"
-        case .error: return "Error"
+        case .error: return "Something went wrong."
         case .speaking: return "Speaking…"
         }
     }
 
-    // MARK: - Computed
+    // MARK: - Errors
 
-    var menuStatusLabel: String {
-        // Intentionally stable strings during recording/processing. If this
-        // label changed per state_update (10+/sec during recording), the whole
-        // MenuBarView would re-render on every tick, which destroys hover
-        // state: the cursor "jumps" and submenus refuse to open. Live duration
-        // lives on the overlay pill, not here.
-        switch phase {
-        case .idle:
-            if !latchedErrorText.isEmpty { return latchedErrorText }
-            return statusText.isEmpty ? "Ready" : statusText
-        case .recording:
-            return "Recording…"
-        case .processing:
-            return "Transcribing…"
-        case .done:
-            // Shortcut transforms send "Replaced! (+12 chars)", paste-mode
-            // dictation sends "Pasted!" — show what actually happened
-            // instead of claiming "Copied!" for everything.
-            return doneStatusText.isEmpty ? "Copied!" : doneStatusText
-        case .error:
-            let text = latchedErrorText.isEmpty ? statusText : latchedErrorText
-            return text.isEmpty ? "Error" : text
-        case .speaking:
-            return "Speaking…"
+    private func latchError(_ text: String) {
+        latchedErrorText = text
+        latchExpiry?.cancel()
+        latchExpiry = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(120))
+            guard let self, !Task.isCancelled, self.latchedErrorText == text else { return }
+            self.latchedErrorText = ""
         }
     }
 
+    func clearLatchedError() {
+        latchExpiry?.cancel()
+        latchExpiry = nil
+        latchedErrorText = ""
+    }
+
+    private func recordFailure(target: String, message: String) {
+        targetErrors[target] = message
+        if target != "kokoro_tts" { lastFailedTarget = target }
+    }
+
+    /// Why the last attempt for this engine or download failed, if it did.
+    func failure(for target: String) -> String? {
+        targetErrors[target]
+    }
+
+    /// Hides a failure the user has read. The service is not involved.
+    func dismissFailure(for target: String) {
+        targetErrors[target] = nil
+        if lastFailedTarget == target { lastFailedTarget = nil }
+        if downloadStates[target]?.isFailed == true {
+            downloadStates.removeValue(forKey: target)
+        }
+    }
+
+    // MARK: - Engine switching
+
+    /// The engine a switch is running for, from this app or the service.
+    var switchingEngineID: String? {
+        pendingEngineSwitch ?? serviceSwitchingTo
+    }
+
+    /// Any engine download or switch is running. The service refuses a second
+    /// one while busy, so every surface gates its controls on this.
+    var isEngineOperationInFlight: Bool {
+        switchingEngineID != nil || queuedEngineSwitch != nil || downloadStates.contains { key, value in
+            key != "kokoro_tts" && value.isActive
+        }
+    }
+
+    /// An engine download that can be stopped to make room for another choice.
+    var cancelableEngineDownload: DownloadProgress? {
+        downloadStates.values.first { $0.target != "kokoro_tts" && $0.isActive && $0.canCancel }
+    }
+
+    /// Engine controls stay usable while a running download can be canceled:
+    /// picking another engine cancels it first.
+    var canStartEngineChange: Bool {
+        connectionState == .connected && queuedEngineSwitch == nil
+            && (!isEngineOperationInFlight || cancelableEngineDownload != nil)
+    }
+
+    /// Sends a switch the caller has already gated. See `gate(for:)`. When a
+    /// cancelable download for another engine is running, it is canceled and
+    /// this switch follows once the service confirms.
+    func requestEngineSwitch(_ id: String) {
+        guard connectionState == .connected, queuedEngineSwitch == nil else { return }
+        if isEngineOperationInFlight {
+            guard let running = cancelableEngineDownload, running.target != id else { return }
+            queuedEngineSwitch = id
+            ipcClient?.sendCancelDownload(running.target)
+            return
+        }
+        targetErrors[id] = nil
+        if lastFailedTarget == id { lastFailedTarget = nil }
+        if downloadStates[id]?.isFailed == true { downloadStates.removeValue(forKey: id) }
+        pendingEngineSwitch = id
+        ipcClient?.sendEngineSwitch(id)
+        // Only a guard against a service that never answers: every success,
+        // failure and cancel arrives as a message and ends the switch sooner.
+        pendingSwitchSafety?.cancel()
+        pendingSwitchSafety = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(30 * 60))
+            guard let self, !Task.isCancelled, self.pendingEngineSwitch == id else { return }
+            self.finishPendingSwitch()
+        }
+    }
+
+    private func finishPendingSwitch() {
+        pendingSwitchSafety?.cancel()
+        pendingSwitchSafety = nil
+        pendingEngineSwitch = nil
+    }
+
+    private func sendQueuedSwitchIfIdle() {
+        guard let queued = queuedEngineSwitch else { return }
+        let stillBusy = switchingEngineID != nil
+            || downloadStates.contains { $0.key != "kokoro_tts" && $0.value.isActive }
+        guard !stillBusy else { return }
+        queuedEngineSwitch = nil
+        requestEngineSwitch(queued)
+    }
+
+    /// Asks the service to retry the engine in use: it downloads missing
+    /// files or loads the engine again.
+    func retryActiveEngine() {
+        guard let id = activeEngine?.id else { return }
+        requestEngineSwitch(id)
+    }
+
+    /// The active engine cannot transcribe: the service's reason.
+    var activeEngineProblem: String? {
+        guard connectionState == .connected else { return nil }
+        return engineProblem
+    }
+
+    var activeEngineReady: Bool {
+        activeEngine?.isReadyToUse == true && activeEngineProblem == nil
+    }
+
+    // MARK: - Model fields
+
+    /// Sends a model id or folder. The service checks it and answers with an
+    /// error when it is neither a known repo nor a usable folder.
+    func commitModelField(section: String, key: String, value: String) {
+        let fieldKey = "\(section).\(key)"
+        fieldErrors[fieldKey] = nil
+        pendingFieldCommit = (fieldKey, Date())
+        ipcClient?.sendConfigUpdate(section: section, key: key, value: value)
+    }
+
+    func fieldError(section: String, key: String) -> String? {
+        fieldErrors["\(section).\(key)"]
+    }
+
+    func dismissFieldError(section: String, key: String) {
+        fieldErrors["\(section).\(key)"] = nil
+    }
+
+    func requestRemoveCache(_ id: String) {
+        guard connectionState == .connected else { return }
+        removingEngines.insert(id)
+        ipcClient?.sendEngineRemoveCache(id)
+    }
+
+    /// Removes one downloaded model of a multi-model engine. The service
+    /// refuses the one in use and folders the user owns.
+    func requestRemoveModel(engine: String, model: String) {
+        guard connectionState == .connected else { return }
+        removingModels.insert("\(engine)/\(model)")
+        ipcClient?.sendEngineRemoveCache(engine, model: model)
+    }
+
+    func isRemovingModel(engine: String, model: String) -> Bool {
+        removingModels.contains("\(engine)/\(model)")
+    }
+
+    func cancelDownload(_ target: String) {
+        ipcClient?.sendCancelDownload(target)
+    }
+
+    func retryKokoroDownload() {
+        targetErrors["kokoro_tts"] = nil
+        if downloadStates["kokoro_tts"]?.isFailed == true { downloadStates.removeValue(forKey: "kokoro_tts") }
+        ipcClient?.sendRetryDownload("kokoro_tts")
+    }
+
+    // MARK: - Permissions
+
+    /// The service shows the macOS prompt (or opens System Settings) and then
+    /// sends a fresh permissions_status.
+    func requestPermission(_ kind: String) {
+        awaitingPermissionKind = kind
+        ipcClient?.sendAction("request_\(kind)_permission")
+    }
+
+    /// "granted", "denied" or nil when not known yet.
+    func permissionState(_ kind: String) -> String? {
+        guard let permissions else { return nil }
+        let value = kind == "microphone" ? permissions.microphone : permissions.accessibility
+        return value == "granted" || value == "denied" ? value : nil
+    }
+
+    // MARK: - Service start
+
+    /// Runs `wh start` through a login shell so Homebrew and venv installs
+    /// both resolve, then waits for the connection. Says why when it fails.
+    func startService() {
+        if case .starting = serviceStartState { return }
+        serviceStartState = .starting
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
+        process.arguments = ["-l", "-c", "command wh start"]
+        process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
+        process.terminationHandler = { [weak self] finished in
+            let status = finished.terminationStatus
+            Task { @MainActor in self?.serviceStartCommandFinished(status: status) }
+        }
+        do {
+            try process.run()
+        } catch {
+            serviceStartState = .failed("Could not run the start command. Open Terminal and run wh start.")
+            return
+        }
+        startWatchdog?.cancel()
+        startWatchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(25))
+            guard let self, !Task.isCancelled, self.connectionState != .connected,
+                  self.serviceStartState == .starting else { return }
+            self.serviceStartState = .failed("The service did not start. Open Terminal and run wh start to see why.")
+        }
+    }
+
+    private func serviceStartCommandFinished(status: Int32) {
+        guard serviceStartState == .starting, connectionState != .connected else { return }
+        switch status {
+        case 0:
+            break
+        case 127:
+            startWatchdog?.cancel()
+            serviceStartState = .failed("The wh command was not found. Run setup again, or start the service from Terminal.")
+        default:
+            startWatchdog?.cancel()
+            serviceStartState = .failed("wh start failed. Open Terminal and run wh start to see why.")
+        }
+    }
+
+    // MARK: - Notifications
+
+    func requestNotificationAuthorizationIfNeeded() {
+        guard !notificationAuthorizationRequested else { return }
+        notificationAuthorizationRequested = true
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
+    }
+
+    // MARK: - Lookups
+
+    func engine(_ id: String) -> EngineStatus? {
+        engines.first { $0.id == id }
+    }
+
+    var activeEngine: EngineStatus? {
+        engines.first { $0.active } ?? engine(config.transcription.engine)
+    }
+
+    /// Display name for an engine id or download target.
+    func targetName(_ id: String) -> String {
+        if id == "kokoro_tts" { return "Kokoro voice" }
+        if let engine = engine(id) {
+            // The library's name alone does not say which model it is.
+            if engine.isModelLibrary, let label = engine.modelLabel, !label.isEmpty {
+                return "\(engine.name) (\(label))"
+            }
+            return engine.name
+        }
+        switch id {
+        case "parakeet_v3":  return "Parakeet-TDT v3"
+        case "qwen3_asr":    return "Qwen3-ASR"
+        case "apple_speech": return "Apple SpeechTranscriber"
+        case "whisperkit":   return "WhisperKit"
+        case "mlx":          return "Model library"
+        case "remote":       return "Remote server"
+        default:             return id
+        }
+    }
+
+    /// What turning on Read aloud downloads, from the service when it knows.
+    var kokoroDownloadSizeText: String {
+        if let bytes = kokoroStatus?.downloadSizeBytes, bytes > 0 { return Format.bytes(bytes) }
+        return "about 360 MB"
+    }
+
+    /// Host that recordings go to, when the active engine is off this Mac.
+    var offDeviceHost: String? {
+        guard let engine = activeEngine, engine.sendsAudioOffDevice else { return nil }
+        return engine.host ?? engine.locationLabel ?? "a remote server"
+    }
+
+    /// The download the menu should show: engine downloads first.
+    var prominentDownload: DownloadProgress? {
+        let active = downloadStates.values.filter(\.isActive)
+        return active.first { $0.target != "kokoro_tts" } ?? active.first
+    }
+
+    /// Service narration while idle ("Loading Qwen3-ASR…", permission
+    /// results). "Ready" and the startup placeholder say nothing new.
+    var idleStatusDetail: String? {
+        let text = statusText.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty, text != "Ready", text != "Starting…", text != latchedErrorText else { return nil }
+        return text
+    }
+
+    // MARK: - Menu bar
+
     var menuBarIconName: String {
+        if connectionState == .disconnected { return "waveform.slash" }
         switch phase {
-        case .idle: return "waveform"
+        case .idle:
+            if isEngineOperationInFlight { return "arrow.down.circle" }
+            return activeEngineProblem == nil ? "waveform" : "exclamationmark.triangle"
         case .recording: return "waveform.badge.mic"
         case .processing: return "ellipsis"
         case .done: return "checkmark.circle.fill"
         case .error: return "exclamationmark.triangle.fill"
         case .speaking: return "speaker.wave.2.fill"
+        }
+    }
+
+    /// What VoiceOver says for the menu bar item.
+    var menuBarAccessibilityLabel: String {
+        if connectionState == .disconnected { return "Local Whisper, service not running" }
+        if connectionState == .connecting { return "Local Whisper, connecting" }
+        switch phase {
+        case .idle:
+            if let id = switchingEngineID { return "Local Whisper, switching to \(targetName(id))" }
+            if isEngineOperationInFlight { return "Local Whisper, downloading a model" }
+            return activeEngineProblem == nil ? "Local Whisper, ready" : "Local Whisper, the speech engine needs attention"
+        case .recording: return "Local Whisper, recording"
+        case .processing: return "Local Whisper, transcribing"
+        case .done: return "Local Whisper, done"
+        case .error: return "Local Whisper, error"
+        case .speaking: return "Local Whisper, speaking"
         }
     }
 

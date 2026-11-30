@@ -22,11 +22,11 @@ struct RecordingPanel: View {
         SettingsCard(
             icon: "hand.tap.fill",
             title: "Trigger",
-            description: "Press to start. Press again — or release, in hold mode — to stop."
+            description: "Double-tap to start, tap once to stop. Or hold the key and release it to stop."
         ) {
             SettingRow(
                 title: "Trigger key",
-                subtitle: "Double-tap starts a recording; holding past the threshold records until release."
+                subtitle: "The key you double-tap or hold to dictate."
             ) {
                 Picker("Trigger key", selection: Binding(
                     get: { appState.config.hotkey.key },
@@ -104,7 +104,7 @@ struct RecordingPanel: View {
             combo.split(separator: "+").last.map(String.init) == trigger
         }.map(\.1)
         guard !clashing.isEmpty else { return nil }
-        return "The \(trigger.uppercased()) trigger intercepts every combo on that key — \(clashing.joined(separator: ", ")) will stop working until rebound in Shortcuts."
+        return "The \(trigger.uppercased()) trigger takes every combo on that key, so \(clashing.joined(separator: ", ")) will not work until you change it in Shortcuts."
     }
 
     // MARK: - Audio

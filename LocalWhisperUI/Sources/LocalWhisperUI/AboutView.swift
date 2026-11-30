@@ -14,7 +14,7 @@ struct AboutView: View {
     }()
 
     private var version: String {
-        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "1.0"
+        Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? ""
     }
 
     private var build: String {
@@ -75,13 +75,13 @@ struct AboutView: View {
                     .font(Theme.Typography.title)
                 Text(versionLine)
                     .font(Theme.Typography.mono)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .textSelection(.enabled)
             }
 
-            Text("Local-first voice transcription for macOS.\nNo hosted speech API, no telemetry. Setup downloads models.")
+            Text("Voice transcription for macOS that runs on this Mac by default.\nA remote server is used only if you set one up and choose it. No telemetry.")
                 .font(Theme.Typography.body)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .multilineTextAlignment(.center)
                 .lineSpacing(3)
                 .padding(.horizontal, Theme.Spacing.l)
@@ -89,6 +89,8 @@ struct AboutView: View {
     }
 
     private var versionLine: String {
+        // A bare development binary has no Info.plist and no version.
+        if version.isEmpty { return "Development build" }
         if build.isEmpty || build == version {
             return "Version \(version)"
         }
@@ -132,12 +134,22 @@ struct AboutView: View {
             sectionLabel("Built on", icon: "shippingbox.fill")
             VStack(alignment: .leading, spacing: Theme.Spacing.m) {
                 creditCategory(title: "Speech", entries: [
-                    ("Parakeet-TDT", "NVIDIA NeMo",  "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"),
-                    ("parakeet-mlx", "senstella",    "https://github.com/senstella/parakeet-mlx"),
-                    ("Qwen3-ASR",    "Alibaba Qwen", "https://github.com/QwenLM/Qwen3-ASR"),
-                    ("WhisperKit",   "argmaxinc",    "https://github.com/argmaxinc/WhisperKit"),
-                    ("Kokoro-82M",   "hexgrad",      "https://huggingface.co/hexgrad/Kokoro-82M"),
+                    ("Parakeet-TDT",     "NVIDIA NeMo",  "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"),
+                    ("parakeet-mlx",     "senstella",    "https://github.com/senstella/parakeet-mlx"),
+                    ("mlx-audio",        "Blaizzy",      "https://github.com/Blaizzy/mlx-audio"),
+                    ("Fluid Speech Pro", "FluidVoice",   "https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-mlx"),
+                    ("Whisper",          "OpenAI",       "https://github.com/openai/whisper"),
+                    ("Nemotron",         "NVIDIA",       "https://huggingface.co/nvidia"),
+                    ("Qwen3-ASR",        "Alibaba Qwen", "https://github.com/QwenLM/Qwen3-ASR"),
+                    ("WhisperKit",       "argmaxinc",    "https://github.com/argmaxinc/WhisperKit"),
+                    ("Kokoro-82M",       "hexgrad",      "https://huggingface.co/hexgrad/Kokoro-82M"),
                 ])
+                // Required by the Fluid Speech Pro licence (CC BY 4.0).
+                Text("Fluid Speech Pro by FluidVoice. Built on NVIDIA Parakeet TDT 0.6B v3 and Moondream Parakeet Ultra.")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
                 Divider().padding(.vertical, 2)
                 creditCategory(title: "Grammar", entries: [
                     ("Apple Foundation Models", "developer.apple.com", "https://developer.apple.com/documentation/foundationmodels"),
@@ -154,11 +166,11 @@ struct AboutView: View {
     private func sectionLabel(_ text: String, icon: String) -> some View {
         HStack(spacing: 6) {
             Image(systemName: icon)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .symbolRenderingMode(.hierarchical)
             Text(text)
                 .font(Theme.Typography.captionEmphasized)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .textCase(.uppercase)
         }
         .padding(.bottom, Theme.Spacing.m)
@@ -173,16 +185,16 @@ struct AboutView: View {
                 HStack(spacing: Theme.Spacing.s) {
                     Text(name)
                         .font(Theme.Typography.body)
-                    Text("·").foregroundStyle(.tertiary)
+                    Text("·").foregroundStyle(Theme.TextColor.tertiary)
                     Text(attribution)
                         .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.TextColor.secondary)
                     Spacer()
                     Button {
                         openExternal(url)
                     } label: {
                         Image(systemName: "arrow.up.forward.app")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.TextColor.secondary)
                     }
                     .buttonStyle(.plain)
                     .help(url)
@@ -198,14 +210,14 @@ struct AboutView: View {
         HStack(spacing: Theme.Spacing.l - 2) {
             Image(systemName: "person.crop.circle")
                 .font(.system(size: 36))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .symbolRenderingMode(.hierarchical)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Made by Soroush Yousefpour")
                     .font(Theme.Typography.bodyEmphasized)
                 Text("PolyForm Noncommercial 1.0.0. Sole author. No telemetry.")
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             }
             Spacer()
             Button("gabrimatic.info") {
@@ -231,7 +243,7 @@ struct AboutView: View {
                     .font(Theme.Typography.bodyEmphasized)
                 Text("Walk through onboarding again at any time.")
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             }
             Spacer()
             Button("Replay") {

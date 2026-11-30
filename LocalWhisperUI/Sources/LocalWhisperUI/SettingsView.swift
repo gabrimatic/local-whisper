@@ -44,6 +44,7 @@ struct SettingsView: View {
             if let forced = LaunchFlags.initialPanel {
                 selection = forced
             }
+            applySettingsRequest()
             ActivationPolicy.shared.acquire()
             // Clear focus so DeferredTextFields don't swallow the Right Option
             // hotkey while the Settings window is key. Without this, double-tap
@@ -61,6 +62,16 @@ struct SettingsView: View {
             // in one panel can't continue intercepting hotkeys.
             hostWindow?.makeFirstResponder(nil)
         }
+        .onChange(of: appState.settingsRequest) { _, _ in
+            applySettingsRequest()
+        }
+    }
+
+    /// Another surface (menu, onboarding) asked for a specific panel.
+    private func applySettingsRequest() {
+        guard let requested = appState.settingsRequest else { return }
+        selection = requested
+        appState.settingsRequest = nil
     }
 
     // MARK: - Detail panels
@@ -116,7 +127,8 @@ private struct SettingsSidebar: View {
                     ForEach(SettingsSection.groups, id: \.title) { group in
                         VStack(alignment: .leading, spacing: 3) {
                             Text(group.title)
-                                .font(.system(size: 10.5, weight: .semibold))
+                                .font(Theme.Typography.captionEmphasized)
+                                .accessibilityAddTraits(.isHeader)
                                 .kerning(0.8)
                                 .foregroundStyle(Theme.Surface.sidebarTextTertiary)
                                 .padding(.horizontal, Theme.Spacing.m)
@@ -176,7 +188,7 @@ private struct SettingsSidebar: View {
 
             VStack(alignment: .leading, spacing: 1) {
                 Text("Local Whisper")
-                    .font(.system(size: 14, weight: .semibold, design: .rounded))
+                    .font(Font.system(.body, design: .rounded).weight(.semibold))
                     .foregroundStyle(Theme.Surface.sidebarTextPrimary)
                 Text("Settings")
                     .font(Theme.Typography.caption)
@@ -210,7 +222,7 @@ private struct SettingsSidebar: View {
     private var connectionColor: Color {
         switch appState.connectionState {
         case .connected:    return Theme.Brand.mintDark
-        case .connecting:   return .secondary
+        case .connecting:   return Theme.Surface.sidebarTextSecondary
         case .disconnected: return Color(hex: 0xFFB454)
         }
     }
@@ -316,7 +328,7 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     var subtitle: String {
         switch self {
         case .recording:    return "Trigger key, microphone handling, and audio cleanup."
-        case .transcription: return "Choose and tune the on-device speech engine."
+        case .transcription: return "Choose where speech becomes text: a model on this Mac, or one on a server you pick."
         case .grammar:      return "An optional cleanup pass over every transcript."
         case .voice:        return "Read text aloud and speak punctuation while dictating."
         case .vocabulary:   return "Teach Local Whisper your names, jargon, and slang."

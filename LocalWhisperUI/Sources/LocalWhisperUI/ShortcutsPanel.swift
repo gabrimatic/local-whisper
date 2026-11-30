@@ -77,12 +77,12 @@ struct ShortcutsPanel: View {
         SettingsCard(
             icon: "command",
             title: "Keybindings",
-            description: "Click a field and press the new combination. Changes bind immediately — no restart."
+            description: "Click a field and press the new combination. Changes apply right away."
         ) {
             WideRow {
                 ShortcutRecorderField(
                     title: "Proofread",
-                    description: "Mechanical fixes: spelling, punctuation, capitalisation.",
+                    description: "Mechanical fixes: spelling, punctuation, capitalization.",
                     icon: "checkmark.seal.fill",
                     tint: Theme.Tone.success.color,
                     value: appState.config.shortcuts.proofread,
@@ -159,8 +159,8 @@ struct ShortcutsPanel: View {
         ) {
             WideRow {
                 VStack(alignment: .leading, spacing: Theme.Spacing.s) {
-                    cheatRow(label: "Start / stop recording", keys: triggerKeys)
-                    cheatRow(label: "Hold to record, release to paste", keys: triggerKeys)
+                    cheatRow(label: "Double-tap to start, tap once to stop", keys: triggerKeys)
+                    cheatRow(label: "Hold to record, release to stop", keys: triggerKeys)
                     cheatRow(label: "Stop recording (alternative)", keys: ["␣"])
                     cheatRow(label: "Cancel recording",       keys: ["⎋"])
                     if appState.config.shortcuts.enabled {
@@ -181,8 +181,8 @@ struct ShortcutsPanel: View {
                         cheatRow(label: "Stop speaking",           keys: ["⎋"])
                     }
                     Divider()
-                    cheatRow(label: "Open Settings",          keys: ["⌘", ","])
-                    cheatRow(label: "Quit",                    keys: ["⌘", "Q"])
+                    cheatRow(label: "Open Settings (menu open)", keys: ["⌘", ","])
+                    cheatRow(label: "Quit (menu open)",          keys: ["⌘", "Q"])
                 }
             }
         }

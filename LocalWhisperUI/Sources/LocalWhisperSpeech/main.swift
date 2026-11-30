@@ -82,7 +82,13 @@ private func run(arguments: [String]) async throws -> HelperResponse {
     case "status":
         return .status(await AppleSpeechService.status(localeIdentifier: locale))
     case "install":
-        return .status(try await AppleSpeechService.install(localeIdentifier: locale))
+        // With --progress, download progress goes to stderr as one JSON
+        // object per line, so stdout keeps its single-result contract.
+        let reportsProgress = arguments.contains("--progress")
+        return .status(try await AppleSpeechService.install(
+            localeIdentifier: locale,
+            onProgress: reportsProgress ? emitProgress : nil
+        ))
     case "release":
         return .status(try await AppleSpeechService.release(localeIdentifier: locale))
     case "transcribe":
@@ -104,6 +110,12 @@ private func run(arguments: [String]) async throws -> HelperResponse {
             message: "Unknown command \(command). Use status, install, release, or transcribe."
         )
     }
+}
+
+private func emitProgress(fraction: Double, completed: Int64, total: Int64) {
+    let safeFraction = fraction.isFinite ? min(max(fraction, 0), 1) : 0
+    let line = "{\"type\":\"progress\",\"fraction\":\(safeFraction),\"completed\":\(completed),\"total\":\(total)}\n"
+    FileHandle.standardError.write(Data(line.utf8))
 }
 
 private func emit(_ response: HelperResponse) {

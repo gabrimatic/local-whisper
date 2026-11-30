@@ -2,46 +2,73 @@ import SwiftUI
 
 // MARK: - Shared UI components
 
-// Deferred text field: binds locally, sends config update only on Return or focus loss.
-// When `initialValue` changes from the outside (e.g. a config_snapshot arrives) and the
-// field isn't focused, the local buffer syncs so the field never shows stale data.
+// Deferred text field: binds locally, sends config update only on Return, focus
+// loss, or when the field goes away (panel switch, window close). When
+// `initialValue` changes from the outside (e.g. a config_snapshot arrives) and
+// the field isn't focused, the local buffer syncs so it never shows stale data.
 struct DeferredTextField: View {
+    /// Accessible name. Falls back to the enclosing SettingRow title.
     let label: String
+    /// Grey hint inside the empty field. Defaults to the label.
     let placeholder: String
     let initialValue: String
+    /// Returns false to refuse a value; the field then shows the saved one again.
+    let shouldAccept: ((String) -> Bool)?
     let onCommit: (String) -> Void
 
+    @Environment(\.settingRowTitle) private var rowTitle
     @State private var localValue: String
     @FocusState private var isFocused: Bool
 
-    init(label: String, placeholder: String = "", initialValue: String, onCommit: @escaping (String) -> Void) {
+    init(
+        label: String,
+        placeholder: String = "",
+        initialValue: String,
+        shouldAccept: ((String) -> Bool)? = nil,
+        onCommit: @escaping (String) -> Void
+    ) {
         self.label = label
         self.placeholder = placeholder
         self.initialValue = initialValue
+        self.shouldAccept = shouldAccept
         self.onCommit = onCommit
         _localValue = State(initialValue: initialValue)
     }
 
     var body: some View {
-        TextField(label, text: $localValue, prompt: Text(label).foregroundStyle(.tertiary))
-            .labelsHidden()
-            .focused($isFocused)
-            .onSubmit { commit() }
-            .onChange(of: isFocused) { _, focused in
-                if !focused { commit() }
-            }
-            .onChange(of: initialValue) { _, newValue in
-                if !isFocused { localValue = newValue }
-            }
+        TextField(
+            accessibleName,
+            text: $localValue,
+            prompt: Text(placeholder.isEmpty ? label : placeholder).foregroundStyle(Theme.TextColor.tertiary)
+        )
+        .labelsHidden()
+        .focused($isFocused)
+        .onSubmit { commit() }
+        .onChange(of: isFocused) { _, focused in
+            if !focused { commit() }
+        }
+        .onChange(of: initialValue) { _, newValue in
+            if !isFocused { localValue = newValue }
+        }
+        .onDisappear { commit() }
+        .accessibilityLabel(accessibleName)
+    }
+
+    private var accessibleName: String {
+        rowTitle ?? label
     }
 
     // Only real changes commit. Click-in/click-out used to fire a no-op
-    // config write — which, for engine model fields, made the service unload
+    // config write, which for engine model fields made the service unload
     // and reload the whole engine. (No lastSent-style de-dup here: the
     // service skips unchanged writes itself, and a de-dup that never reset
     // silently swallowed legitimate re-commits after a server-side revert.)
     private func commit() {
         guard localValue != initialValue else { return }
+        if let shouldAccept, !shouldAccept(localValue) {
+            localValue = initialValue
+            return
+        }
         onCommit(localValue)
     }
 }
@@ -51,11 +78,12 @@ struct DeferredIntTextField: View {
     let placeholder: String
     let initialValue: Int
     /// When set, typed values clamp into this range and the FIELD shows the
-    /// clamped value — otherwise the display could keep a number that was
+    /// clamped value, otherwise the display could keep a number that was
     /// never saved.
     let clamp: ClosedRange<Int>?
     let onCommit: (Int) -> Void
 
+    @Environment(\.settingRowTitle) private var rowTitle
     @State private var localValue: String
     @FocusState private var isFocused: Bool
 
@@ -69,16 +97,22 @@ struct DeferredIntTextField: View {
     }
 
     var body: some View {
-        TextField(label, text: $localValue, prompt: Text(label).foregroundStyle(.tertiary))
-            .labelsHidden()
-            .focused($isFocused)
-            .onSubmit { commit() }
-            .onChange(of: isFocused) { _, focused in
-                if !focused { commit() }
-            }
-            .onChange(of: initialValue) { _, newValue in
-                if !isFocused { localValue = newValue == 0 ? "" : "\(newValue)" }
-            }
+        TextField(
+            rowTitle ?? label,
+            text: $localValue,
+            prompt: Text(placeholder.isEmpty ? label : placeholder).foregroundStyle(Theme.TextColor.tertiary)
+        )
+        .labelsHidden()
+        .focused($isFocused)
+        .onSubmit { commit() }
+        .onChange(of: isFocused) { _, focused in
+            if !focused { commit() }
+        }
+        .onChange(of: initialValue) { _, newValue in
+            if !isFocused { localValue = newValue == 0 ? "" : "\(newValue)" }
+        }
+        .onDisappear { commit() }
+        .accessibilityLabel(rowTitle ?? label)
     }
 
     private func commit() {
@@ -100,13 +134,15 @@ struct DeferredIntTextField: View {
 
 // TextEditor variant for multi-line deferred input (e.g. WhisperKit custom prompt).
 struct DeferredTextEditor: View {
+    let label: String
     let initialValue: String
     let onCommit: (String) -> Void
 
     @State private var localValue: String
     @FocusState private var isFocused: Bool
 
-    init(initialValue: String, onCommit: @escaping (String) -> Void) {
+    init(label: String, initialValue: String, onCommit: @escaping (String) -> Void) {
+        self.label = label
         self.initialValue = initialValue
         self.onCommit = onCommit
         _localValue = State(initialValue: initialValue)
@@ -116,11 +152,17 @@ struct DeferredTextEditor: View {
         TextEditor(text: $localValue)
             .focused($isFocused)
             .onChange(of: isFocused) { _, focused in
-                if !focused, localValue != initialValue { onCommit(localValue) }
+                if !focused { commit() }
             }
             .onChange(of: initialValue) { _, newValue in
                 if !isFocused { localValue = newValue }
             }
+            .onDisappear { commit() }
+            .accessibilityLabel(label)
+    }
+
+    private func commit() {
+        if localValue != initialValue { onCommit(localValue) }
     }
 }
 
@@ -128,7 +170,9 @@ struct DeferredTextEditor: View {
 //
 // A plain Slider bound straight to a config Binding fires an IPC write and
 // a full config.toml rewrite on EVERY drag tick (dozens per second). This
-// wrapper keeps drags local and commits once, on release.
+// wrapper keeps drags local and commits once, on release. Keyboard and
+// VoiceOver adjustments never start a drag, so they commit after a short
+// pause instead.
 struct CommitSlider<Label: View>: View {
     let range: ClosedRange<Double>
     let step: Double
@@ -136,8 +180,10 @@ struct CommitSlider<Label: View>: View {
     let onCommit: (Double) -> Void
     @ViewBuilder let label: (Double) -> Label
 
+    @Environment(\.settingRowTitle) private var rowTitle
     @State private var localValue: Double
     @State private var dragging = false
+    @State private var pendingCommit: Task<Void, Never>?
 
     init(
         value: Double,
@@ -156,21 +202,58 @@ struct CommitSlider<Label: View>: View {
 
     var body: some View {
         HStack(spacing: Theme.Spacing.s) {
-            Slider(value: $localValue, in: range, step: step) { editing in
+            // Continuous track: a stepped Slider draws a tick for every step,
+            // which turned fine ranges into rows of dots. Values snap to the
+            // step on display and on commit instead.
+            Slider(value: $localValue, in: range) {
+                Text(rowTitle ?? "Value")
+            } onEditingChanged: { editing in
                 dragging = editing
                 if !editing {
-                    onCommit(localValue)
+                    pendingCommit?.cancel()
+                    commit()
                 }
             }
+            .labelsHidden()
             .controlSize(.small)
             // Fixed track width: sliders next to short labels otherwise
             // stretch across the whole card and every row looks different.
             .frame(width: 210)
-            label(localValue)
+            .accessibilityLabel(rowTitle ?? "Value")
+            label(snapped(localValue))
+                .accessibilityHidden(true)
         }
         .onChange(of: value) { _, newValue in
             if !dragging { localValue = newValue }
         }
+        .onChange(of: localValue) { _, _ in
+            guard !dragging else { return }
+            pendingCommit?.cancel()
+            pendingCommit = Task { @MainActor in
+                try? await Task.sleep(for: .milliseconds(450))
+                guard !Task.isCancelled, !dragging else { return }
+                commit()
+            }
+        }
+        .onDisappear {
+            pendingCommit?.cancel()
+            commit()
+        }
+    }
+
+    private func snapped(_ raw: Double) -> Double {
+        guard step > 0 else { return raw }
+        let steps = ((raw - range.lowerBound) / step).rounded()
+        // Round away binary noise so 0.1 + 0.2 shows as 0.3.
+        let value = ((range.lowerBound + steps * step) * 1_000_000).rounded() / 1_000_000
+        return min(max(value, range.lowerBound), range.upperBound)
+    }
+
+    private func commit() {
+        let final = snapped(localValue)
+        localValue = final
+        guard final != value else { return }
+        onCommit(final)
     }
 }
 
@@ -184,36 +267,17 @@ struct StepperRowControl: View {
     var displayWidth: CGFloat = 70
     let onChange: @MainActor @Sendable (Int) -> Void
 
+    @Environment(\.settingRowTitle) private var rowTitle
+
     var body: some View {
         HStack(spacing: Theme.Spacing.s) {
             Text(display)
                 .monoStat(width: displayWidth)
-            Stepper("", value: Binding(get: { value }, set: { onChange($0) }), in: range, step: step)
+                .accessibilityHidden(true)
+            Stepper(rowTitle ?? "Value", value: Binding(get: { value }, set: { onChange($0) }), in: range, step: step)
                 .labelsHidden()
-        }
-    }
-}
-
-// MARK: - Restart hint row
-
-struct RestartNote: View {
-    @Environment(AppState.self) private var appState
-    var message: String = "Requires a service restart to take effect."
-
-    var body: some View {
-        HStack(spacing: Theme.Spacing.s) {
-            Image(systemName: "arrow.triangle.2.circlepath")
-                .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
-            Text(message)
-                .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
-            Spacer()
-            Button("Restart Service") {
-                appState.ipcClient?.sendAction("restart")
-            }
-            .buttonStyle(.bordered)
-            .controlSize(.small)
+                .accessibilityLabel(rowTitle ?? "Value")
+                .accessibilityValue(display)
         }
     }
 }
@@ -232,9 +296,10 @@ struct InlineNotice: View {
                 .foregroundStyle(tint)
                 .symbolRenderingMode(.hierarchical)
                 .padding(.top, 1)
+                .accessibilityHidden(true)
             Text(text)
                 .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
@@ -244,6 +309,17 @@ struct InlineNotice: View {
             RoundedRectangle(cornerRadius: Theme.Radius.small + 2)
                 .strokeBorder(tint.opacity(0.16), lineWidth: 1)
         )
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(accessibilityPrefix + text)
+    }
+
+    private var accessibilityPrefix: String {
+        switch kind {
+        case .info:    return ""
+        case .warning: return "Warning: "
+        case .error:   return "Error: "
+        case .success: return ""
+        }
     }
 
     private var icon: String {
@@ -278,6 +354,7 @@ struct StatusPill: View {
             Circle()
                 .fill(tone.color)
                 .frame(width: 6, height: 6)
+                .accessibilityHidden(true)
             Text(text)
                 .font(Theme.Typography.captionEmphasized)
                 .lineLimit(1)
@@ -297,7 +374,7 @@ struct StatusPill: View {
 
     private var foreground: Color {
         switch tone {
-        case .neutral: return .secondary
+        case .neutral: return Theme.TextColor.secondary
         default:       return tone.color
         }
     }
@@ -310,8 +387,8 @@ extension Text {
     func monoStat(width: CGFloat) -> some View {
         self
             .font(Theme.Typography.mono)
-            .foregroundStyle(.secondary)
-            .frame(width: width, alignment: .trailing)
+            .foregroundStyle(Theme.TextColor.secondary)
+            .frame(minWidth: width, alignment: .trailing)
             .monospacedDigit()
     }
 }
@@ -320,36 +397,51 @@ extension Text {
 
 struct DownloadProgressBar: View {
     let progress: DownloadProgress
-    @Environment(\.colorScheme) private var colorScheme
+    /// Shown in the accessibility label, e.g. "Qwen3-ASR".
+    var subject: String = "Model"
+    /// Apple SpeechTranscriber reports a 0 to 1000 scale, not bytes.
+    var showsBytes: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: Theme.Spacing.s) {
                 Text(phaseLabel)
                     .font(Theme.Typography.captionEmphasized)
-                    .foregroundStyle(toneColor)
+                    .foregroundStyle(tone.color)
                 Spacer(minLength: Theme.Spacing.s)
                 Text(byteLabel)
                     .font(Theme.Typography.mono)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .monospacedDigit()
             }
 
-            if isIndeterminate {
-                ProgressView()
-                    .progressViewStyle(.linear)
-                    .tint(toneColor)
-            } else {
-                ProgressView(value: clampedValue, total: 1.0)
-                    .progressViewStyle(.linear)
-                    .tint(toneColor)
+            if progress.isActive {
+                Group {
+                    if isIndeterminate {
+                        ProgressView()
+                    } else {
+                        ProgressView(value: clampedValue, total: 1.0)
+                    }
+                }
+                .progressViewStyle(.linear)
+                .tint(tone.color)
+                .accessibilityLabel("\(subject) \(phaseLabel.lowercased())")
+                .accessibilityValue(isIndeterminate ? "" : "\(Int(clampedValue * 100)) percent")
             }
 
-            if let error = progress.error, !error.isEmpty {
+            if let timing = timingLabel {
+                Text(timing)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .monospacedDigit()
+            }
+
+            if let error = progress.error, !error.isEmpty, progress.isFailed {
                 Text(error)
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(Theme.Tone.danger.color(for: colorScheme))
+                    .foregroundStyle(Theme.Tone.danger.color)
                     .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
             }
         }
         .padding(.top, 2)
@@ -360,7 +452,7 @@ struct DownloadProgressBar: View {
     }
 
     private var isIndeterminate: Bool {
-        progress.phase == "preparing" || progress.phase == "warming" || progress.total <= 0
+        progress.phase != "downloading" || (progress.total <= 0 && progress.percent <= 0)
     }
 
     private var tone: Theme.Tone {
@@ -368,53 +460,110 @@ struct DownloadProgressBar: View {
         case "error":    return .danger
         case "ready":    return .success
         case "canceled": return .warning
-        case "warming":  return .info
         default:         return .info
         }
-    }
-
-    private var toneColor: Color {
-        tone.color(for: colorScheme)
     }
 
     private var phaseLabel: String {
         switch progress.phase {
         case "preparing":   return "Preparing download…"
         case "downloading": return "Downloading…"
-        case "warming":     return "Warming up…"
+        case "verifying":   return "Checking the files…"
+        case "warming":     return "Loading the model…"
         case "ready":       return "Ready"
-        case "canceled":    return "Canceled"
-        case "error":       return "Download failed"
+        case "canceled":    return "Download canceled"
+        case "error":       return progress.failedWhileLoading ? "Could not load the model" : "Download failed"
         default:            return progress.phase.capitalized
         }
     }
 
     private var byteLabel: String {
-        let percentText: String
-        if progress.total > 0 && progress.phase == "downloading" {
-            percentText = " · \(Int(clampedValue * 100)) %"
-        } else {
-            percentText = ""
+        guard progress.phase == "downloading" || progress.phase == "preparing" || progress.phase == "verifying" else {
+            return ""
+        }
+        if !showsBytes {
+            return progress.phase == "downloading" ? "\(Int(clampedValue * 100))%" : ""
         }
         if progress.total > 0 {
-            return "\(formatMB(progress.bytes)) / \(formatMB(progress.total))\(percentText)"
+            let percent = progress.phase == "downloading" ? " · \(Int(clampedValue * 100))%" : ""
+            return "\(Format.bytes(progress.bytes)) of \(Format.bytes(progress.total))\(percent)"
         }
         if progress.bytes > 0 {
-            return formatMB(progress.bytes)
+            return Format.bytes(progress.bytes)
         }
         return ""
     }
 
-    private func formatMB(_ bytes: Int64) -> String {
-        let mb = Double(bytes) / (1024.0 * 1024.0)
-        if mb >= 1024 {
-            let gb = mb / 1024.0
-            return String(format: "%.2f GB", gb)
+    private var timingLabel: String? {
+        guard progress.phase == "downloading", showsBytes else { return nil }
+        var parts: [String] = []
+        if let speed = progress.speedBps, speed > 0 { parts.append(Format.speed(speed)) }
+        if let eta = progress.etaSeconds, eta > 0 { parts.append(Format.timeLeft(eta)) }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+}
+
+// MARK: - Failure row (reason, retry, dismiss)
+
+struct FailureNotice: View {
+    let title: String
+    let reason: String
+    var retryLabel: String? = "Try again"
+    var retryDisabled = false
+    var onRetry: (() -> Void)?
+    /// Nil for live problems the user cannot dismiss, only fix.
+    let onDismiss: (() -> Void)?
+
+    var body: some View {
+        HStack(alignment: .top, spacing: Theme.Spacing.s) {
+            Image(systemName: "xmark.octagon.fill")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(Theme.Tone.danger.color)
+                .padding(.top, 1)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(Theme.Typography.captionEmphasized)
+                    .foregroundStyle(Theme.Tone.danger.color)
+                Text(reason)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .textSelection(.enabled)
+            }
+            .accessibilityElement(children: .combine)
+            Spacer(minLength: Theme.Spacing.s)
+            if let retryLabel, let onRetry {
+                Button(retryLabel, action: onRetry)
+                    .buttonStyle(.bordered)
+                    .controlSize(.small)
+                    .disabled(retryDisabled)
+            }
+            if let onDismiss {
+                Button(action: onDismiss) {
+                    Image(systemName: "xmark")
+                        .font(.system(size: 10, weight: .bold))
+                }
+                .buttonStyle(.borderless)
+                .help("Dismiss")
+                .accessibilityLabel("Dismiss")
+            }
         }
-        if mb >= 100 {
-            return String(format: "%.0f MB", mb)
-        }
-        return String(format: "%.1f MB", mb)
+        .padding(Theme.Spacing.s + 2)
+        .background(Theme.Tone.danger.color.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.small + 2))
+        .overlay(
+            RoundedRectangle(cornerRadius: Theme.Radius.small + 2)
+                .strokeBorder(Theme.Tone.danger.color.opacity(0.18), lineWidth: 1)
+        )
+    }
+}
+
+// MARK: - Reduce Motion helpers
+
+extension View {
+    /// Number roll on value change, skipped under Reduce Motion.
+    func numericTransition(_ reduceMotion: Bool) -> some View {
+        contentTransition(reduceMotion ? .identity : .numericText())
     }
 }
 

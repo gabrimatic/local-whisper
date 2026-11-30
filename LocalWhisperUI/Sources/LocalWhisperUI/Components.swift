@@ -24,7 +24,7 @@ struct PanelScaffold<Content: View>: View {
                     if let subtitle {
                         Text(subtitle)
                             .font(Theme.Typography.body)
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(Theme.TextColor.secondary)
                     }
                 }
                 .padding(.bottom, Theme.Spacing.xs)
@@ -89,7 +89,7 @@ struct SettingsCard<Content: View>: View {
                 if let description {
                     Text(description)
                         .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -125,17 +125,25 @@ struct SettingRow<Control: View>: View {
                 if let subtitle {
                     Text(subtitle)
                         .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
             Spacer(minLength: Theme.Spacing.l)
             control()
                 .labelsHidden()
+                // Controls with hidden labels take the row title as their
+                // VoiceOver name.
+                .environment(\.settingRowTitle, title)
         }
         .padding(.horizontal, Theme.Spacing.l)
         .padding(.vertical, 11)
     }
+}
+
+extension EnvironmentValues {
+    /// Title of the SettingRow a control sits in.
+    @Entry var settingRowTitle: String? = nil
 }
 
 /// Toggle row: switch on the right, label + description on the left.
@@ -181,13 +189,14 @@ struct EmptyStateView: View {
         VStack(spacing: Theme.Spacing.xs + 2) {
             Image(systemName: icon)
                 .font(.system(size: 22, weight: .regular))
-                .foregroundStyle(.tertiary)
+                .foregroundStyle(Theme.TextColor.tertiary)
                 .symbolRenderingMode(.hierarchical)
+                .accessibilityHidden(true)
             Text(title)
                 .font(Theme.Typography.bodyEmphasized)
             Text(message)
                 .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .multilineTextAlignment(.center)
         }
         .frame(maxWidth: .infinity)
@@ -221,14 +230,15 @@ struct ChoiceCard: View {
                     }
                     Text(subtitle)
                         .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
                 Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
                     .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(isSelected ? Theme.Brand.accent : Color.secondary.opacity(0.4))
+                    .foregroundStyle(isSelected ? Theme.Brand.accent : Theme.TextColor.tertiary)
                     .symbolRenderingMode(.hierarchical)
+                    .accessibilityHidden(true)
             }
             .padding(Theme.Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -289,13 +299,14 @@ struct QuickToggleChip: View {
                 RoundedRectangle(cornerRadius: Theme.Radius.small + 2, style: .continuous)
                     .strokeBorder(isOn ? Theme.Brand.accent.opacity(0.35) : Theme.Surface.stroke, lineWidth: 1)
             )
-            .foregroundStyle(isOn ? .primary : .secondary)
+            .foregroundStyle(isOn ? Color.primary : Theme.TextColor.secondary)
             .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.small + 2))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
         .animation(Theme.Motion.hover, value: hovering)
-        .accessibilityLabel("\(title), \(isOn ? "on" : "off")")
+        .accessibilityLabel(title)
+        .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(.isToggle)
     }
 }

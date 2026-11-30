@@ -5,6 +5,7 @@ import AppKit
 
 struct AdvancedPanel: View {
     @Environment(AppState.self) private var appState
+    @State private var doctorError: String?
 
     var body: some View {
         PanelScaffold(
@@ -34,7 +35,6 @@ struct AdvancedPanel: View {
                         appState.ipcClient?.sendAction("restart")
                     }
                     .buttonStyle(.bordered)
-                    .controlSize(.small)
                     .disabled(appState.connectionState != .connected)
                     .help("Relaunch the background recording / transcription service. Reloads models cleanly.")
                 }
@@ -42,27 +42,21 @@ struct AdvancedPanel: View {
             SettingRow(title: "Engine") {
                 Text(engineDisplay)
                     .font(Theme.Typography.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .multilineTextAlignment(.trailing)
             }
             SettingRow(title: "Grammar") {
                 Text(backendDisplay)
                     .font(Theme.Typography.body)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             }
         }
     }
 
     private var engineDisplay: String {
-        if let active = appState.engines.first(where: { $0.active }) {
-            return active.name
-        }
-        switch appState.config.transcription.engine {
-        case "parakeet_v3": return "Parakeet-TDT v3"
-        case "qwen3_asr":   return "Qwen3-ASR"
-        case "apple_speech": return "Apple SpeechTranscriber"
-        case "whisperkit":  return "WhisperKit"
-        default:            return appState.config.transcription.engine
-        }
+        let name = appState.activeEngine?.name ?? appState.targetName(appState.config.transcription.engine)
+        if let host = appState.offDeviceHost { return "\(name) · \(host)" }
+        return "\(name) · this Mac"
     }
 
     private var backendDisplay: String {
@@ -83,20 +77,10 @@ struct AdvancedPanel: View {
             title: "Permissions",
             description: "Ask macOS for the access needed by global dictation."
         ) {
-            WideRow {
-                HStack(spacing: Theme.Spacing.s) {
-                    Button {
-                        appState.ipcClient?.sendAction("request_microphone_permission")
-                    } label: {
-                        Label("Request microphone", systemImage: "mic.fill")
-                    }
-                    Button {
-                        appState.ipcClient?.sendAction("request_accessibility_permission")
-                    } label: {
-                        Label("Request accessibility", systemImage: "keyboard.fill")
-                    }
-                }
+            PermissionRow(kind: "microphone", title: "Microphone", icon: "mic.fill")
+            PermissionRow(kind: "accessibility", title: "Accessibility", icon: "keyboard.fill")
 
+            WideRow {
                 InlineNotice(
                     kind: .info,
                     text: "Use these when macOS did not show the prompt during setup. If access was denied before, the matching System Settings page opens."
@@ -117,7 +101,7 @@ struct AdvancedPanel: View {
                 title: "Backup directory",
                 subtitle: "Transcription history and audio recordings live here. Restart required after changing."
             ) {
-                DeferredTextField(label: "~/.whisper", initialValue: appState.config.backup.directory) { v in
+                DeferredTextField(label: "Backup directory", placeholder: "~/.whisper", initialValue: appState.config.backup.directory) { v in
                     let trimmed = v.trimmingCharacters(in: .whitespaces)
                     // An empty directory would send history to the service's
                     // working directory — refuse rather than persist garbage.
@@ -139,11 +123,45 @@ struct AdvancedPanel: View {
                     Button {
                         NSWorkspace.shared.selectFile(AppDirectories.config, inFileViewerRootedAtPath: "")
                     } label: {
-                        Label("Reveal config.toml", systemImage: "doc.text.magnifyingglass")
+                        Label("Show config.toml", systemImage: "doc.text.magnifyingglass")
                     }
                 }
             }
+
+            SettingRow(
+                title: "Speech models",
+                subtitle: modelsSubtitle
+            ) {
+                Button {
+                    let path = FileManager.default.fileExists(atPath: AppDirectories.models)
+                        ? AppDirectories.models : AppDirectories.whisper
+                    NSWorkspace.shared.open(URL(fileURLWithPath: path))
+                } label: {
+                    Label("Open models folder", systemImage: "folder")
+                }
+            }
+
+            WideRow {
+                InlineNotice(
+                    kind: .info,
+                    text: "Each engine card on the Transcription panel shows its folder. Models in your own folders stay where they are, and macOS keeps Apple SpeechTranscriber languages itself."
+                )
+            }
         }
+    }
+
+    private var modelsSubtitle: String {
+        // Engines with several models report each one in their own list.
+        let multiModel: Set<String> = appState.qwenModels.isEmpty ? ["mlx"] : ["mlx", "qwen3_asr"]
+        let single = appState.engines
+            .filter { $0.downloaded && !$0.isAppleManaged && !$0.isRemote && !$0.isFolder && !multiModel.contains($0.id) }
+            .compactMap(\.sizeMb)
+        let catalogs = (appState.mlxModels + appState.qwenModels).filter(\.downloaded).compactMap(\.sizeMb)
+        let used = (single + catalogs).reduce(0, +)
+        var line = "Downloaded models live in \(Format.path(AppDirectories.models))."
+        if used > 0 { line += " They use \(Format.megabytes(used))." }
+        if let free = appState.freeDiskBytes { line += " \(Format.bytes(free)) is free." }
+        return line
     }
 
     // MARK: - Lifecycle
@@ -200,24 +218,76 @@ struct AdvancedPanel: View {
                     }
                 }
 
+                if let doctorError {
+                    InlineNotice(kind: .warning, text: doctorError)
+                }
+
                 InlineNotice(
                     kind: .info,
-                    text: "If something feels off, the doctor command checks dependencies, models, permissions, and the service. To update Local Whisper, run `wh update` in Terminal."
+                    text: "If something feels off, the doctor checks dependencies, models, permissions, and the service. To update, use Check for updates in the menu bar."
                 )
             }
         }
     }
 
+    /// Opens Terminal with a small command file. Terminal runs .command files
+    /// on open, which needs no Apple Events permission.
     private func runWhInTerminal(_ command: String) {
-        let script = """
-        tell application "Terminal"
-            activate
-            do script "wh \(command)"
-        end tell
-        """
-        if let appleScript = NSAppleScript(source: script) {
-            var error: NSDictionary?
-            appleScript.executeAndReturnError(&error)
+        doctorError = nil
+        let file = FileManager.default.temporaryDirectory
+            .appendingPathComponent("local-whisper-\(command).command")
+        let script = "#!/bin/zsh -l\nwh \(command)\n"
+        do {
+            try script.write(to: file, atomically: true, encoding: .utf8)
+            try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
+        } catch {
+            doctorError = "Could not prepare the command. Open Terminal and run wh \(command)."
+            return
+        }
+        guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
+            doctorError = "Terminal was not found. Run wh \(command) in your terminal app."
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.activates = true
+        NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: configuration) { _, error in
+            guard error != nil else { return }
+            Task { @MainActor in
+                doctorError = "Terminal did not open. Run wh \(command) in your terminal app."
+            }
+        }
+    }
+}
+
+// MARK: - Permission row
+
+/// One permission with its last known state and a request button. The
+/// service owns the grants, so the state comes from its replies.
+private struct PermissionRow: View {
+    @Environment(AppState.self) private var appState
+    let kind: String
+    let title: String
+    let icon: String
+
+    var body: some View {
+        SettingRow(title: title, subtitle: stateText) {
+            Button {
+                appState.requestPermission(kind)
+            } label: {
+                Label(appState.permissionState(kind) == "granted" ? "Check again" : "Request access", systemImage: icon)
+            }
+            .disabled(appState.connectionState != .connected)
+            .accessibilityLabel("Request \(title.lowercased()) access")
+        }
+    }
+
+    private var stateText: String {
+        if appState.connectionState != .connected { return "Start the service to check this." }
+        if appState.awaitingPermissionKind == kind { return "Waiting for macOS…" }
+        switch appState.permissionState(kind) {
+        case "granted": return "Allowed."
+        case "denied": return "Not allowed. Turn on Local Whisper in System Settings, Privacy & Security, \(title)."
+        default: return "Not decided yet. Request access to see the macOS prompt."
         }
     }
 }

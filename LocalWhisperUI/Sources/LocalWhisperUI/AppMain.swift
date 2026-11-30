@@ -1,6 +1,5 @@
 import SwiftUI
 import AppKit
-import UserNotifications
 
 // MARK: - Shared app state (singleton for delegate bridge)
 
@@ -21,11 +20,18 @@ enum AppWindowID {
 //   --onboarding         present onboarding even when already completed
 //   --panel-preview      open the menu bar panel content in a plain window
 //   --appearance light|dark   force the app's appearance
+//   --snapshot <folder>  render every panel to PNG files off screen, then quit
 
 enum LaunchFlags {
     static let openSettings = CommandLine.arguments.contains("--settings")
     static let showOnboarding = CommandLine.arguments.contains("--onboarding")
     static let panelPreview = CommandLine.arguments.contains("--panel-preview")
+
+    static var isDebugLaunch: Bool {
+        openSettings || showOnboarding || panelPreview
+            || CommandLine.arguments.contains("--appearance")
+            || CommandLine.arguments.contains("--snapshot")
+    }
 
     static var initialPanel: SettingsSection? {
         guard let index = CommandLine.arguments.firstIndex(of: "--settings"),
@@ -50,13 +56,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var overlayController: OverlayWindowController?
     private var wakeObserver: NSObjectProtocol?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        // One menu bar app at a time. The service starts its own copy each
+        // time it launches, so pressing Start (or opening the app by hand)
+        // used to leave two icons fighting over the one service connection.
+        // The copy that was here first keeps running; this one leaves.
+        // Debug and screenshot launches run beside the real app on purpose.
+        if LaunchFlags.isDebugLaunch { return }
+        if SingleInstance.olderInstanceIsRunning() {
+            exit(EXIT_SUCCESS)
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         let state = sharedAppState
-        // Debug/screenshot launches skip the notification prompt — it would
-        // sit modally over every capture.
-        if !LaunchFlags.openSettings && !LaunchFlags.panelPreview && !LaunchFlags.showOnboarding {
-            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in }
-        }
+        // Notification permission is asked for only once the user turns
+        // notifications on (see AppState.requestNotificationAuthorizationIfNeeded).
 
         Task { @MainActor in
             if let appearance = LaunchFlags.forcedAppearance {
@@ -69,6 +84,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             self.overlayController = OverlayWindowController(appState: state)
 
             self.installSleepWakeObservers(for: state)
+
+            if let folder = SnapshotRunner.outputFolder {
+                await SnapshotRunner.run(state: state, into: folder)
+            }
             // First-run onboarding is opened by MenuBarLabel.onAppear — the
             // only launch-time hook with openWindow access.
         }
@@ -97,12 +116,35 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     }
 }
 
+// MARK: - Single instance
+
+enum SingleInstance {
+    /// Another copy of this app that started earlier is still running.
+    static func olderInstanceIsRunning() -> Bool {
+        let me = NSRunningApplication.current
+        let myExecutable = Bundle.main.executableURL?.lastPathComponent
+        let myLaunch = me.launchDate ?? Date()
+        return NSWorkspace.shared.runningApplications.contains { app in
+            guard app.processIdentifier != me.processIdentifier, !app.isTerminated else { return false }
+            let sameApp: Bool
+            if let id = Bundle.main.bundleIdentifier {
+                sameApp = app.bundleIdentifier == id
+            } else {
+                sameApp = myExecutable != nil && app.executableURL?.lastPathComponent == myExecutable
+            }
+            guard sameApp else { return false }
+            let theirs = app.launchDate ?? .distantPast
+            // Ties go to the lower pid so exactly one copy survives.
+            return theirs < myLaunch || (theirs == myLaunch && app.processIdentifier < me.processIdentifier)
+        }
+    }
+}
+
 // MARK: - App entry point
 
 @main
 struct LocalWhisperUIApp: App {
     @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private var appState: AppState { sharedAppState }
 
     var body: some Scene {
@@ -111,7 +153,11 @@ struct LocalWhisperUIApp: App {
                 .environment(appState)
                 .tint(Theme.Brand.accent)
         } label: {
-            MenuBarLabel(iconName: appState.menuBarIconName, phase: appState.phase, reduceMotion: reduceMotion)
+            MenuBarLabel(
+                iconName: appState.menuBarIconName,
+                phase: appState.phase,
+                accessibilityLabel: appState.menuBarAccessibilityLabel
+            )
         }
         .menuBarExtraStyle(.window)
 
@@ -131,7 +177,7 @@ struct LocalWhisperUIApp: App {
                 .environment(appState)
                 .tint(Theme.Brand.accent)
         }
-        .defaultSize(width: 620, height: 600)
+        .defaultSize(width: 640, height: 660)
         .windowResizability(.contentSize)
         .windowStyle(.hiddenTitleBar)
         .defaultLaunchBehavior(.suppressed)
@@ -171,12 +217,16 @@ private struct MenuBarBounce<V: Equatable>: ViewModifier {
 private struct MenuBarLabel: View {
     let iconName: String
     let phase: AppPhase
-    let reduceMotion: Bool
+    let accessibilityLabel: String
     @Environment(\.openWindow) private var openWindow
+    // Read here, inside a view: the App struct does not receive live
+    // accessibility settings.
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         Image(systemName: iconName)
             .modifier(MenuBarBounce(value: phase, reduceMotion: reduceMotion))
+            .accessibilityLabel(accessibilityLabel)
             .onAppear {
                 if LaunchFlags.panelPreview {
                     openWindow(id: "panel-preview")

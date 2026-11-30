@@ -10,7 +10,7 @@ struct GrammarPanel: View {
     var body: some View {
         PanelScaffold(
             title: "Grammar",
-            subtitle: "An optional cleanup pass that fixes punctuation, capitalisation, and obvious slips."
+            subtitle: "An optional cleanup pass that fixes punctuation, capitalization, and obvious slips."
         ) {
             masterCard
             if appState.config.grammar.enabled {
@@ -80,7 +80,7 @@ struct GrammarPanel: View {
                     icon: "shippingbox.fill",
                     tint: Theme.Brand.accent,
                     title: "Ollama",
-                    subtitle: "Local LLM served by the Ollama app at localhost.",
+                    subtitle: "An LLM served by the Ollama app, on this Mac or another computer you choose.",
                     isSelected: appState.config.grammar.backend == "ollama"
                 ) {
                     selectBackend("ollama")
@@ -89,7 +89,7 @@ struct GrammarPanel: View {
                     icon: "server.rack",
                     tint: Theme.Brand.accent,
                     title: "LM Studio",
-                    subtitle: "OpenAI-compatible local server from LM Studio's Developer tab.",
+                    subtitle: "LM Studio's OpenAI-compatible server, on this Mac or another computer you choose.",
                     isSelected: appState.config.grammar.backend == "lm_studio"
                 ) {
                     selectBackend("lm_studio")
@@ -175,35 +175,54 @@ struct OllamaSection: View {
     @State private var fetching = false
     @State private var reachable = false
     @State private var lastAutoFetched: String = ""
+    @State private var addressError: String?
 
     var body: some View {
         SettingsCard(
             icon: "shippingbox",
             title: "Ollama",
-            description: "Talks to the Ollama server on this Mac."
+            description: serverDescription
         ) {
             WideRow {
                 connectionRow
             }
 
-            SettingRow(title: "URL", subtitle: "Generate endpoint used for cleanup requests.") {
-                DeferredTextField(label: "URL", initialValue: appState.config.ollama.url) { value in
-                    appState.config.ollama.url = value
-                    appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "url", value: value)
-                }
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 260)
-            }
-
-            SettingRow(title: "Check URL", subtitle: "Root endpoint probed to see whether the server is up.") {
-                DeferredTextField(label: "http://localhost:11434/", initialValue: appState.config.ollama.checkUrl) { value in
-                    appState.config.ollama.checkUrl = value
-                    appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "check_url", value: value)
+            SettingRow(title: "Address", subtitle: "The endpoint the service sends cleanup requests to. This Mac or your local network can use http; anything else needs https.") {
+                DeferredTextField(
+                    label: "Address",
+                    placeholder: "http://localhost:11434/api/generate",
+                    initialValue: appState.config.ollama.url,
+                    shouldAccept: { acceptAddress($0) }
+                ) { value in
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    appState.config.ollama.url = trimmed
+                    appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "url", value: trimmed)
                     lastAutoFetched = ""
                     Task { await autoFetchIfNeeded() }
                 }
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 260)
+            }
+
+            SettingRow(title: "Check address", subtitle: "Probed by the service to see whether the server is up.") {
+                DeferredTextField(
+                    label: "Check address",
+                    placeholder: "http://localhost:11434/",
+                    initialValue: appState.config.ollama.checkUrl,
+                    shouldAccept: { acceptAddress($0) }
+                ) { value in
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    appState.config.ollama.checkUrl = trimmed
+                    appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "check_url", value: trimmed)
+                }
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 260)
+            }
+
+            if let addressError {
+                WideRow {
+                    InlineNotice(kind: .warning, text: addressError)
+                }
             }
 
             SettingRow(title: "Model") {
@@ -251,7 +270,7 @@ struct OllamaSection: View {
                             title: "Context window",
                             subtitle: "Tokens the model can hold at once. 0 uses the model default; larger uses more RAM."
                         ) {
-                            DeferredIntTextField(label: "0 = default", initialValue: appState.config.ollama.numCtx) { v in
+                            DeferredIntTextField(label: "Context window", placeholder: "0 = default", initialValue: appState.config.ollama.numCtx) { v in
                                 appState.config.ollama.numCtx = v
                                 appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "num_ctx", value: v)
                             }
@@ -261,9 +280,9 @@ struct OllamaSection: View {
 
                         SettingRow(
                             title: "Keep alive",
-                            subtitle: "How long Ollama keeps the model loaded after the last request — 30s, 5m, 1h."
+                            subtitle: "How long Ollama keeps the model loaded after the last request, such as 30s, 5m or 1h."
                         ) {
-                            DeferredTextField(label: "60m", initialValue: appState.config.ollama.keepAlive) { v in
+                            DeferredTextField(label: "Keep alive", placeholder: "60m", initialValue: appState.config.ollama.keepAlive) { v in
                                 appState.config.ollama.keepAlive = v
                                 appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "keep_alive", value: v)
                             }
@@ -332,13 +351,30 @@ struct OllamaSection: View {
         .task { await autoFetchIfNeeded() }
     }
 
+    private var serverDescription: String {
+        guard let host = HostRule.origin(of: appState.config.ollama.url)?.host(percentEncoded: false) else {
+            return "Talks to the server at the address below."
+        }
+        switch HostRule.place(of: host) {
+        case .thisMac: return "Talks to the server on this Mac. Transcripts stay on this Mac."
+        case .localNetwork: return "Talks to \(host) on your local network. Transcripts are sent there for cleanup."
+        case .internet: return "Talks to \(host) over the internet. Transcripts are sent there for cleanup."
+        }
+    }
+
+    /// Refuses an address the service would refuse, and says why.
+    private func acceptAddress(_ value: String) -> Bool {
+        addressError = HostRule.grammarServerError(value).map { "Not saved. \($0)" }
+        return addressError == nil
+    }
+
     private var connectionRow: some View {
         HStack(spacing: Theme.Spacing.s) {
             if fetching {
                 ProgressView().controlSize(.small)
                 Text("Checking server…")
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             } else if !models.isEmpty {
                 StatusPill(text: "Connected · \(models.count) model\(models.count == 1 ? "" : "s")", tone: .success)
             } else if reachable {
@@ -354,7 +390,7 @@ struct OllamaSection: View {
 
     @MainActor
     private func autoFetchIfNeeded() async {
-        let key = appState.config.ollama.checkUrl
+        let key = appState.config.ollama.url
         if key.isEmpty { return }
         if key == lastAutoFetched && !models.isEmpty { return }
         lastAutoFetched = key
@@ -367,10 +403,10 @@ struct OllamaSection: View {
         fetchError = nil
         defer { fetching = false }
 
-        let baseUrl = appState.config.ollama.checkUrl
-            .trimmingCharacters(in: .init(charactersIn: "/"))
-        guard let url = URL(string: "\(baseUrl)/api/tags") else {
-            fetchError = "Invalid check URL: \(baseUrl)/api/tags"
+        // Probe the same server the service sends cleanup requests to.
+        guard let origin = HostRule.origin(of: appState.config.ollama.url),
+              let url = URL(string: origin.absoluteString.trimmingCharacters(in: .init(charactersIn: "/")) + "/api/tags") else {
+            fetchError = "The address is not a valid URL. Enter one like http://localhost:11434/api/generate."
             return
         }
 
@@ -417,35 +453,54 @@ struct LMStudioSection: View {
     @State private var fetching = false
     @State private var reachable = false
     @State private var lastAutoFetched: String = ""
+    @State private var addressError: String?
 
     var body: some View {
         SettingsCard(
             icon: "server.rack",
             title: "LM Studio",
-            description: "Talks to LM Studio's OpenAI-compatible local server."
+            description: serverDescription
         ) {
             WideRow {
                 connectionRow
             }
 
-            SettingRow(title: "URL", subtitle: "Chat-completions endpoint used for cleanup requests.") {
-                DeferredTextField(label: "URL", initialValue: appState.config.lmStudio.url) { value in
-                    appState.config.lmStudio.url = value
-                    appState.ipcClient?.sendConfigUpdate(section: "lm_studio", key: "url", value: value)
-                }
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 260)
-            }
-
-            SettingRow(title: "Check URL", subtitle: "Root endpoint probed to see whether the server is up.") {
-                DeferredTextField(label: "http://localhost:1234/", initialValue: appState.config.lmStudio.checkUrl) { value in
-                    appState.config.lmStudio.checkUrl = value
-                    appState.ipcClient?.sendConfigUpdate(section: "lm_studio", key: "check_url", value: value)
+            SettingRow(title: "Address", subtitle: "The chat-completions endpoint the service uses. This Mac or your local network can use http; anything else needs https.") {
+                DeferredTextField(
+                    label: "Address",
+                    placeholder: "http://localhost:1234/v1/chat/completions",
+                    initialValue: appState.config.lmStudio.url,
+                    shouldAccept: { acceptAddress($0) }
+                ) { value in
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    appState.config.lmStudio.url = trimmed
+                    appState.ipcClient?.sendConfigUpdate(section: "lm_studio", key: "url", value: trimmed)
                     lastAutoFetched = ""
                     Task { await autoFetchIfNeeded() }
                 }
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 260)
+            }
+
+            SettingRow(title: "Check address", subtitle: "Probed by the service to see whether the server is up.") {
+                DeferredTextField(
+                    label: "Check address",
+                    placeholder: "http://localhost:1234/",
+                    initialValue: appState.config.lmStudio.checkUrl,
+                    shouldAccept: { acceptAddress($0) }
+                ) { value in
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    appState.config.lmStudio.checkUrl = trimmed
+                    appState.ipcClient?.sendConfigUpdate(section: "lm_studio", key: "check_url", value: trimmed)
+                }
+                .textFieldStyle(.roundedBorder)
+                .frame(width: 260)
+            }
+
+            if let addressError {
+                WideRow {
+                    InlineNotice(kind: .warning, text: addressError)
+                }
             }
 
             SettingRow(title: "Model") {
@@ -541,13 +596,30 @@ struct LMStudioSection: View {
         .task { await autoFetchIfNeeded() }
     }
 
+    private var serverDescription: String {
+        guard let host = HostRule.origin(of: appState.config.lmStudio.url)?.host(percentEncoded: false) else {
+            return "Talks to the server at the address below."
+        }
+        switch HostRule.place(of: host) {
+        case .thisMac: return "Talks to the server on this Mac. Transcripts stay on this Mac."
+        case .localNetwork: return "Talks to \(host) on your local network. Transcripts are sent there for cleanup."
+        case .internet: return "Talks to \(host) over the internet. Transcripts are sent there for cleanup."
+        }
+    }
+
+    /// Refuses an address the service would refuse, and says why.
+    private func acceptAddress(_ value: String) -> Bool {
+        addressError = HostRule.grammarServerError(value).map { "Not saved. \($0)" }
+        return addressError == nil
+    }
+
     private var connectionRow: some View {
         HStack(spacing: Theme.Spacing.s) {
             if fetching {
                 ProgressView().controlSize(.small)
                 Text("Checking server…")
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             } else if !models.isEmpty {
                 StatusPill(text: "Connected · \(models.count) model\(models.count == 1 ? "" : "s")", tone: .success)
             } else if reachable {
@@ -563,7 +635,7 @@ struct LMStudioSection: View {
 
     @MainActor
     private func autoFetchIfNeeded() async {
-        let key = appState.config.lmStudio.checkUrl
+        let key = appState.config.lmStudio.url
         if key.isEmpty { return }
         if key == lastAutoFetched && !models.isEmpty { return }
         lastAutoFetched = key
@@ -576,10 +648,10 @@ struct LMStudioSection: View {
         fetchError = nil
         defer { fetching = false }
 
-        let baseUrl = appState.config.lmStudio.checkUrl
-            .trimmingCharacters(in: .init(charactersIn: "/"))
-        guard let url = URL(string: "\(baseUrl)/v1/models") else {
-            fetchError = "Invalid check URL: \(baseUrl)/v1/models"
+        // Probe the same server the service sends cleanup requests to.
+        guard let origin = HostRule.origin(of: appState.config.lmStudio.url),
+              let url = URL(string: origin.absoluteString.trimmingCharacters(in: .init(charactersIn: "/")) + "/v1/models") else {
+            fetchError = "The address is not a valid URL. Enter one like http://localhost:1234/v1/chat/completions."
             return
         }
 

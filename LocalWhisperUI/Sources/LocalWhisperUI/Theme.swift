@@ -84,37 +84,50 @@ enum Theme {
         static let hover = Color.dynamic(light: nsHex(0x000000, 0.045), dark: nsHex(0xFFFFFF, 0.05))
 
         // Sidebar is always graphite, independent of system appearance.
+        // Text opacities keep at least 4.5:1 against the graphite fill.
         static let sidebarTop = Brand.graphiteDeep
         static let sidebarBottom = Color(hex: 0x0E141B)
         static let sidebarStroke = Color.white.opacity(0.07)
         static let sidebarTextPrimary = Color.white.opacity(0.92)
-        static let sidebarTextSecondary = Color.white.opacity(0.55)
-        static let sidebarTextTertiary = Color.white.opacity(0.35)
+        static let sidebarTextSecondary = Color.white.opacity(0.66)
+        static let sidebarTextTertiary = Color.white.opacity(0.60)
+    }
+
+    // MARK: Text
+
+    /// The system secondary and tertiary label colors fall under 4.5:1 on
+    /// the light card and window fills. These keep small text readable in
+    /// both appearances.
+    enum TextColor {
+        static let secondary = Color.dynamic(light: nsHex(0x000000, 0.66), dark: nsHex(0xFFFFFF, 0.70))
+        static let tertiary = Color.dynamic(light: nsHex(0x000000, 0.58), dark: nsHex(0xFFFFFF, 0.58))
     }
 
     // MARK: Typography
+    //
+    // Built on text styles so sizes follow the system's text size settings.
 
     enum Typography {
         /// Hero numbers (Activity stat cards) and About hero.
-        static let display = Font.system(size: 28, weight: .semibold, design: .rounded)
+        static let display = Font.system(.largeTitle, design: .rounded).weight(.semibold)
         /// Panel page titles.
-        static let pageTitle = Font.system(size: 22, weight: .bold, design: .rounded)
+        static let pageTitle = Font.system(.title, design: .rounded).weight(.bold)
         /// Window-level titles (About heading, onboarding steps).
-        static let title = Font.system(size: 20, weight: .semibold, design: .rounded)
+        static let title = Font.system(.title2, design: .rounded).weight(.semibold)
         /// Card titles / section headers above cards.
-        static let sectionHeader = Font.system(size: 13, weight: .semibold)
+        static let sectionHeader = Font.body.weight(.semibold)
         /// Card titles inside panels.
-        static let headline = Font.system(size: 15, weight: .semibold)
+        static let headline = Font.title3.weight(.semibold)
         /// Default body text.
-        static let body = Font.system(size: 13, weight: .regular)
-        static let bodyEmphasized = Font.system(size: 13, weight: .medium)
+        static let body = Font.body
+        static let bodyEmphasized = Font.body.weight(.medium)
         /// Supporting text under a label.
-        static let caption = Font.system(size: 11.5, weight: .regular)
-        static let captionEmphasized = Font.system(size: 11.5, weight: .medium)
+        static let caption = Font.callout
+        static let captionEmphasized = Font.callout.weight(.medium)
         /// Monospaced for numeric stats and key glyphs.
-        static let mono = Font.system(size: 12, weight: .regular, design: .monospaced)
-        static let monoLarge = Font.system(size: 17, weight: .semibold, design: .monospaced)
-        static let monoSmall = Font.system(size: 11, weight: .regular, design: .monospaced)
+        static let mono = Font.system(.callout, design: .monospaced)
+        static let monoLarge = Font.system(.title3, design: .monospaced).weight(.semibold)
+        static let monoSmall = Font.system(.subheadline, design: .monospaced)
     }
 
     // MARK: Spacing (multiples of 4)
@@ -159,7 +172,7 @@ enum Theme {
         @MainActor
         var color: Color {
             switch self {
-            case .neutral: return .secondary
+            case .neutral: return TextColor.secondary
             case .success: return Color.dynamic(light: nsHex(0x1E7D45), dark: nsHex(0x4CD97B))
             case .warning: return Color.dynamic(light: nsHex(0xA05A00), dark: nsHex(0xFFB454))
             case .danger:  return Color.dynamic(light: nsHex(0xB3261E), dark: nsHex(0xFF6B5E))
@@ -257,7 +270,23 @@ enum KeyboardGlyph {
         tokens(for: raw).joined()
     }
 
-    /// Trigger keys are physical key sides ("alt_r"), not modifier combos —
+    /// Spoken name of a trigger key, e.g. "Right Option (⌥)".
+    static func triggerName(for key: String) -> String {
+        switch key {
+        case "alt_r":     return "Right Option (⌥)"
+        case "alt_l":     return "Left Option (⌥)"
+        case "ctrl_r":    return "Right Control (⌃)"
+        case "ctrl_l":    return "Left Control (⌃)"
+        case "cmd_r":     return "Right Command (⌘)"
+        case "cmd_l":     return "Left Command (⌘)"
+        case "shift_r":   return "Right Shift (⇧)"
+        case "shift_l":   return "Left Shift (⇧)"
+        case "caps_lock": return "Caps Lock"
+        default:          return key.uppercased()
+        }
+    }
+
+    /// Trigger keys are physical key sides ("alt_r"), not modifier combos:
     /// render them with the side qualifier next to the symbol.
     static func triggerTokens(for key: String) -> [String] {
         switch key {

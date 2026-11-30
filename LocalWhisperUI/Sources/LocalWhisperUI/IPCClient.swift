@@ -129,7 +129,17 @@ final class IPCClient: @unchecked Sendable {
                 if self.isRunning {
                     self.scheduleReconnect()
                 }
-            case .preparing, .setup, .waiting:
+            case .waiting:
+                // A refused or missing socket parks the connection here, and
+                // Network only retries on a network path change, which never
+                // happens for a Unix socket. Treat it as down and retry on our
+                // own backoff.
+                self.isReady = false
+                self.publishConnectionState(.disconnected)
+                if self.isRunning {
+                    self.scheduleReconnect()
+                }
+            case .preparing, .setup:
                 self.isReady = false
                 self.publishConnectionState(.connecting)
             default:
@@ -277,8 +287,30 @@ final class IPCClient: @unchecked Sendable {
         send(EngineSwitchMessage(engine: engine))
     }
 
-    func sendEngineRemoveCache(_ engine: String) {
-        send(EngineRemoveCacheMessage(engine: engine))
+    func sendEngineRemoveCache(_ engine: String, model: String? = nil) {
+        send(EngineRemoveCacheMessage(engine: engine, model: model))
+    }
+
+    func sendCancelDownload(_ target: String) {
+        sendAction("cancel_download", id: target)
+    }
+
+    func sendRetryDownload(_ target: String) {
+        sendAction("retry_download", id: target)
+    }
+
+    func sendRemoteSetKey(_ key: String) {
+        // Never queued: a secret must not sit in a retry buffer waiting for
+        // a reconnect.
+        send(RemoteSetKeyMessage(key: key))
+    }
+
+    func sendRemoteClearKey() {
+        send(RemoteClearKeyMessage())
+    }
+
+    func sendRemoteTest() {
+        send(RemoteTestMessage())
     }
 
     func sendBackendSwitch(_ backend: String) {

@@ -10,10 +10,10 @@ import AppKit
 struct MenuBarPanel: View {
     @Environment(AppState.self) private var appState
     @Environment(\.openWindow) private var openWindow
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var panelWindow: NSWindow?
     @State private var copiedEntryID: String?
-    @State private var startingService = false
+    /// A remote or large-download switch waiting on a yes inside the panel.
+    @State private var pendingGate: EngineSwitchGate?
 
     private static let panelWidth: CGFloat = 336
     private static let recentCount = 5
@@ -25,7 +25,7 @@ struct MenuBarPanel: View {
                 .padding(.top, Theme.Spacing.m + 2)
                 .padding(.bottom, Theme.Spacing.m)
 
-            StatusHero(startingService: $startingService, onStartService: startService)
+            StatusHero(onOpenSettings: { openSettings(section: $0) })
                 .padding(.horizontal, Theme.Spacing.l)
                 .padding(.bottom, Theme.Spacing.m)
 
@@ -36,6 +36,17 @@ struct MenuBarPanel: View {
             pickers
                 .padding(.horizontal, Theme.Spacing.l)
                 .padding(.bottom, Theme.Spacing.s)
+
+            if let pendingGate {
+                SwitchConfirmation(gate: pendingGate) { confirmed in
+                    if confirmed, let id = gateEngineID(pendingGate) {
+                        appState.requestEngineSwitch(id)
+                    }
+                    self.pendingGate = nil
+                }
+                .padding(.horizontal, Theme.Spacing.l)
+                .padding(.bottom, Theme.Spacing.m)
+            }
 
             PanelDivider()
 
@@ -55,6 +66,9 @@ struct MenuBarPanel: View {
             }
         )
         .onExitCommand { closePanel() }
+        .onChange(of: appState.isEngineOperationInFlight) { _, busy in
+            if busy { pendingGate = nil }
+        }
     }
 
     // MARK: - Header
@@ -72,7 +86,8 @@ struct MenuBarPanel: View {
             .accessibilityHidden(true)
 
             Text("Local Whisper")
-                .font(.system(size: 13.5, weight: .semibold, design: .rounded))
+                .font(Font.system(.body, design: .rounded).weight(.semibold))
+                .accessibilityAddTraits(.isHeader)
 
             Spacer(minLength: 0)
 
@@ -90,7 +105,7 @@ struct MenuBarPanel: View {
 
     private var phasePillText: String {
         switch appState.phase {
-        case .idle:       return "Ready"
+        case .idle:       return appState.activeEngineProblem == nil ? "Ready" : "Needs attention"
         case .recording:  return "Recording"
         case .processing: return "Working"
         case .done:       return "Done"
@@ -105,7 +120,7 @@ struct MenuBarPanel: View {
         case .disconnected: return .warning
         case .connected:
             switch appState.phase {
-            case .idle:       return .success
+            case .idle:       return appState.activeEngineProblem == nil ? .success : .warning
             case .recording:  return .danger
             case .processing: return .info
             case .done:       return .success
@@ -129,6 +144,7 @@ struct MenuBarPanel: View {
                     appState.config.ui.autoPaste = newValue
                     appState.ipcClient?.sendConfigUpdate(section: "ui", key: "auto_paste", value: newValue)
                 }
+                .help("Types the transcription where your cursor is, instead of only copying it.")
                 QuickToggleChip(
                     icon: "character.book.closed.fill",
                     title: "Replacements",
@@ -160,6 +176,7 @@ struct MenuBarPanel: View {
                     appState.config.ui.soundsEnabled = newValue
                     appState.ipcClient?.sendConfigUpdate(section: "ui", key: "sounds_enabled", value: newValue)
                 }
+                .help("Plays short start, stop and error sounds.")
             }
         }
     }
@@ -169,86 +186,169 @@ struct MenuBarPanel: View {
     private var pickers: some View {
         VStack(spacing: 2) {
             PanelPickerRow(icon: "waveform", title: "Engine") {
-                Picker("Engine", selection: engineBinding) {
-                    ForEach(engineChoices, id: \.id) { choice in
-                        Text(choice.name).tag(choice.id)
+                Menu {
+                    Picker("Engine", selection: engineBinding) {
+                        ForEach(engineChoices, id: \.id) { choice in
+                            Text(choice.label).tag(choice.id)
+                        }
                     }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                    Divider()
+                    Button("Engine settings…") { openSettings(section: .transcription) }
+                } label: {
+                    Text(engineMenuTitle)
+                        .lineLimit(1)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                .menuStyle(.button)
                 .controlSize(.small)
                 .fixedSize()
-                .disabled(appState.connectionState != .connected)
+                .disabled(!appState.canStartEngineChange)
+                .accessibilityLabel("Engine")
+                .accessibilityValue(engineMenuTitle)
             }
-            .help("The model that converts your speech into text.")
+            .help(engineHelp)
 
             PanelPickerRow(icon: "text.badge.checkmark", title: "Grammar") {
-                Picker("Grammar", selection: grammarBinding) {
-                    Text("Apple Intelligence").tag("apple_intelligence")
-                    Text("Ollama").tag("ollama")
-                    Text("LM Studio").tag("lm_studio")
-                    Divider()
-                    Text("Off").tag("none")
+                // Same control as the engine menu so the two rows line up.
+                Menu {
+                    Picker("Grammar", selection: grammarBinding) {
+                        Text("Apple Intelligence").tag("apple_intelligence")
+                        Text("Ollama").tag("ollama")
+                        Text("LM Studio").tag("lm_studio")
+                        Divider()
+                        Text("Off").tag("none")
+                    }
+                    .pickerStyle(.inline)
+                    .labelsHidden()
+                } label: {
+                    Text(grammarMenuTitle)
+                        .lineLimit(1)
                 }
-                .pickerStyle(.menu)
-                .labelsHidden()
+                .menuStyle(.button)
                 .controlSize(.small)
                 .fixedSize()
                 .disabled(appState.connectionState != .connected)
+                .accessibilityLabel("Grammar")
+                .accessibilityValue(grammarMenuTitle)
             }
             .help("Cleans up punctuation, capitalization, and obvious mistakes after transcription.")
         }
     }
 
+    private var grammarMenuTitle: String {
+        guard appState.config.grammar.enabled else { return "Off" }
+        switch appState.config.grammar.backend {
+        case "apple_intelligence": return "Apple Intelligence"
+        case "ollama":             return "Ollama"
+        case "lm_studio":          return "LM Studio"
+        default:                   return appState.config.grammar.backend
+        }
+    }
+
     private var replacementsHelp: String {
         let count = appState.config.replacements.rules.count
-        if count == 0 { return "Rewrites specific words after transcription. No rules yet — add them in Settings → Vocabulary." }
+        if count == 0 { return "Rewrites specific words after transcription. No rules yet. Add them in Settings, Vocabulary." }
         return "Rewrites specific words after transcription (\(count) rule\(count == 1 ? "" : "s"))."
     }
 
     private var readAloudHelp: String {
         let combo = appState.config.tts.speakShortcut
-        if combo.isEmpty { return "Reads the selected text aloud. Set a shortcut in Settings → Voice." }
+        if combo.isEmpty { return "Reads the selected text aloud. Set a shortcut in Settings, Voice." }
         return "Select text in any app and press \(KeyboardGlyph.display(combo)) to hear it spoken."
     }
 
     private struct EngineChoice {
         let id: String
-        let name: String
+        let label: String
     }
 
+    /// Every engine with a short honest suffix: where it runs, or what it
+    /// still needs before it can be used.
     private var engineChoices: [EngineChoice] {
-        // Live registry from the service when available (includes every
-        // installed engine); static fallback otherwise.
-        if !appState.engines.isEmpty {
-            var choices = appState.engines.map { EngineChoice(id: $0.id, name: $0.name) }
-            let current = appState.config.transcription.engine
-            if !choices.contains(where: { $0.id == current }) {
-                choices.append(EngineChoice(id: current, name: current))
-            }
-            return choices
-        }
-        var choices = [
-            EngineChoice(id: "parakeet_v3", name: "Parakeet-TDT v3"),
-            EngineChoice(id: "qwen3_asr", name: "Qwen3-ASR"),
-            EngineChoice(id: "apple_speech", name: "Apple Speech"),
-            EngineChoice(id: "whisperkit", name: "WhisperKit"),
-        ]
+        var choices = appState.engines.map { EngineChoice(id: $0.id, label: menuLabel(for: $0)) }
         let current = appState.config.transcription.engine
         if !choices.contains(where: { $0.id == current }) {
-            choices.append(EngineChoice(id: current, name: current))
+            choices.append(EngineChoice(id: current, label: appState.targetName(current)))
         }
         return choices
     }
 
+    private func menuLabel(for engine: EngineStatus) -> String {
+        if engine.isRemote {
+            guard engine.isConfiguredRemote, let host = engine.host else { return "\(engine.name) · Not set up" }
+            switch engine.location {
+            case "internet": return "\(engine.name) · Internet (\(host))"
+            case "lan":      return "\(engine.name) · Local network (\(host))"
+            default:         return "\(engine.name) · This Mac (\(host))"
+            }
+        }
+        if engine.available == false { return "\(engine.name) · Unavailable" }
+        if engine.hasUnusableModel { return "\(engine.name) · Check its model in Settings" }
+        let named = engine.isModelLibrary ? (engine.modelLabel.map { "\(engine.name) (\($0))" } ?? engine.name) : engine.name
+        if engine.downloaded || engine.active { return named }
+        if engine.isAppleManaged { return "\(engine.name) · Downloads through macOS" }
+        if engine.serviceDownloads {
+            return engine.downloadSizeBytes.map { "\(named) · Download \(Format.bytes($0))" } ?? "\(named) · Not downloaded"
+        }
+        return "\(engine.name) · Downloads on first use"
+    }
+
+    private var engineMenuTitle: String {
+        if let switching = appState.switchingEngineID {
+            return "\(appState.targetName(switching))…"
+        }
+        let current = appState.activeEngine
+        let name = appState.targetName(current?.id ?? appState.config.transcription.engine)
+        if let current, current.isRemote, let host = current.host, current.sendsAudioOffDevice {
+            return "\(name) · \(host)"
+        }
+        return name
+    }
+
+    private var engineHelp: String {
+        if appState.isEngineOperationInFlight && !appState.canStartEngineChange {
+            return "An engine change is running. The picker unlocks when it finishes."
+        }
+        if appState.cancelableEngineDownload != nil {
+            return "A model is downloading. Picking another engine cancels that download first."
+        }
+        if let host = appState.offDeviceHost { return "Recordings are sent to \(host) for transcription." }
+        return "The model that turns your speech into text. It runs on this Mac."
+    }
+
     private var engineBinding: Binding<String> {
         Binding(
-            get: { appState.config.transcription.engine },
-            set: { newValue in
-                appState.config.transcription.engine = newValue
-                appState.ipcClient?.sendEngineSwitch(newValue)
-            }
+            get: { appState.switchingEngineID ?? appState.config.transcription.engine },
+            set: { handleEngineSelection($0) }
         )
+    }
+
+    /// Same gate as the Settings cards. Confirmations happen inside the
+    /// panel; a remote server that is not set up opens Settings.
+    private func handleEngineSelection(_ id: String) {
+        let gate = appState.gate(for: id)
+        switch gate {
+        case .proceed:
+            pendingGate = nil
+            appState.requestEngineSwitch(id)
+        case .alreadyActive:
+            pendingGate = nil
+        case .needsSetup:
+            pendingGate = nil
+            appState.showRemoteSetup = true
+            openSettings(section: .transcription)
+        case .unavailable, .confirmRemote, .confirmDownload:
+            pendingGate = gate
+        }
+    }
+
+    private func gateEngineID(_ gate: EngineSwitchGate) -> String? {
+        switch gate {
+        case .confirmRemote(let consent): return consent.engineID
+        case .confirmDownload(let consent): return consent.notEnoughSpace ? nil : consent.engineID
+        default: return nil
+        }
     }
 
     private var grammarBinding: Binding<String> {
@@ -272,14 +372,16 @@ struct MenuBarPanel: View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
                 Text("RECENT")
-                    .font(.system(size: 10, weight: .semibold))
+                    .font(Theme.Typography.captionEmphasized)
                     .kerning(0.8)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .accessibilityLabel("Recent transcriptions")
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
                 if !appState.history.isEmpty {
                     Text("\(appState.history.count) saved")
                         .font(Theme.Typography.caption)
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.TextColor.secondary)
                         .monospacedDigit()
                 }
             }
@@ -289,10 +391,11 @@ struct MenuBarPanel: View {
             if appState.history.isEmpty {
                 HStack(spacing: Theme.Spacing.s) {
                     Image(systemName: "tray")
-                        .foregroundStyle(.tertiary)
+                        .foregroundStyle(Theme.TextColor.secondary)
+                        .accessibilityHidden(true)
                     Text("Transcriptions will appear here.")
                         .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.TextColor.secondary)
                 }
                 .padding(.horizontal, Theme.Spacing.l)
                 .padding(.vertical, Theme.Spacing.s)
@@ -316,7 +419,7 @@ struct MenuBarPanel: View {
     private var footer: some View {
         HStack(spacing: Theme.Spacing.s) {
             Button {
-                openSettings()
+                openSettings(section: nil)
             } label: {
                 Label("Settings…", systemImage: "gearshape.fill")
                     .font(Theme.Typography.bodyEmphasized)
@@ -342,12 +445,10 @@ struct MenuBarPanel: View {
                 .keyboardShortcut("c", modifiers: [.command, .shift])
                 Divider()
                 Button("Open transcripts folder") {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: AppDirectories.historyDir(appState.config)))
-                    closePanel()
+                    openFolder(AppDirectories.historyDir(appState.config))
                 }
                 Button("Open audio folder") {
-                    NSWorkspace.shared.open(URL(fileURLWithPath: AppDirectories.audioDir(appState.config)))
-                    closePanel()
+                    openFolder(AppDirectories.audioDir(appState.config))
                 }
                 Button("Open service log") {
                     let path = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/service.log")
@@ -373,14 +474,16 @@ struct MenuBarPanel: View {
                 Image(systemName: "ellipsis.circle")
                     .font(.system(size: 13, weight: .medium))
             }
-            .menuStyle(.borderlessButton)
+            .menuStyle(.button)
+            .buttonStyle(.borderless)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("More actions")
+            .accessibilityLabel("More actions")
 
-            FooterIconButton(icon: "power", help: "Quit Local Whisper") {
+            FooterIconButton(icon: "power", help: "Quit Local Whisper and its background service") {
                 appState.ipcClient?.sendAction("quit")
-                // Give the async socket write a beat to flush — terminating
+                // Give the async socket write a beat to flush: terminating
                 // immediately raced it and could leave the service running
                 // headless with no menu bar icon.
                 DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
@@ -393,7 +496,8 @@ struct MenuBarPanel: View {
 
     // MARK: - Actions
 
-    private func openSettings() {
+    private func openSettings(section: SettingsSection?) {
+        if let section { appState.settingsRequest = section }
         openWindow(id: AppWindowID.settings)
         ActivationPolicy.shared.acquire()
         // The settings root view holds its own acquire in onAppear; this one
@@ -405,30 +509,21 @@ struct MenuBarPanel: View {
         closePanel()
     }
 
+    private func openFolder(_ path: String) {
+        // A folder that does not exist yet opens its parent instead of failing silently.
+        let target = FileManager.default.fileExists(atPath: path) ? path : (path as NSString).deletingLastPathComponent
+        NSWorkspace.shared.open(URL(fileURLWithPath: target))
+        closePanel()
+    }
+
     private func copyEntry(_ entry: HistoryEntry) {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.setString(entry.text, forType: .string)
         copiedEntryID = entry.id
         Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 1_200_000_000)
+            try? await Task.sleep(for: .seconds(1.2))
             if copiedEntryID == entry.id { copiedEntryID = nil }
-        }
-    }
-
-    private func startService() {
-        guard !startingService else { return }
-        startingService = true
-        // Fire-and-forget through a login shell so Homebrew and venv installs
-        // of `wh` both resolve. The IPC client keeps reconnecting; the pill
-        // flips to Connected when the service is up.
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-l", "-c", "command wh start >/dev/null 2>&1 &"]
-        try? process.run()
-        Task { @MainActor in
-            try? await Task.sleep(nanoseconds: 8_000_000_000)
-            startingService = false
         }
     }
 
@@ -437,13 +532,100 @@ struct MenuBarPanel: View {
     }
 }
 
+// MARK: - Inline switch confirmation
+
+/// The menu's version of the Settings confirmation dialogs: same wording,
+/// shown inside the panel so it never hides behind other windows.
+private struct SwitchConfirmation: View {
+    let gate: EngineSwitchGate
+    let onFinish: (Bool) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            HStack(alignment: .top, spacing: Theme.Spacing.s) {
+                Image(systemName: icon)
+                    .foregroundStyle(tint)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(title)
+                        .font(Theme.Typography.bodyEmphasized)
+                    Text(message)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(Theme.TextColor.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .accessibilityElement(children: .combine)
+            HStack(spacing: Theme.Spacing.s) {
+                Spacer(minLength: 0)
+                if let confirm = confirmLabel {
+                    Button("Cancel") { onFinish(false) }
+                        .controlSize(.small)
+                        .keyboardShortcut(.cancelAction)
+                    Button(confirm) { onFinish(true) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .keyboardShortcut(.defaultAction)
+                } else {
+                    Button("OK") { onFinish(false) }
+                        .buttonStyle(.borderedProminent)
+                        .controlSize(.small)
+                        .keyboardShortcut(.defaultAction)
+                }
+            }
+        }
+        .padding(Theme.Spacing.m)
+        .tintedCard(tint, radius: Theme.Radius.medium)
+    }
+
+    private var title: String {
+        switch gate {
+        case .confirmRemote(let consent): return consent.title
+        case .confirmDownload(let consent): return consent.title
+        case .unavailable: return "Not available on this Mac"
+        default: return ""
+        }
+    }
+
+    private var message: String {
+        switch gate {
+        case .confirmRemote(let consent): return consent.message
+        case .confirmDownload(let consent): return consent.message
+        case .unavailable(let reason): return reason
+        default: return ""
+        }
+    }
+
+    private var confirmLabel: String? {
+        switch gate {
+        case .confirmRemote(let consent): return consent.confirmLabel
+        case .confirmDownload(let consent): return consent.notEnoughSpace ? nil : consent.confirmLabel
+        default: return nil
+        }
+    }
+
+    private var icon: String {
+        switch gate {
+        case .confirmRemote: return "globe"
+        case .confirmDownload: return "arrow.down.circle"
+        default: return "exclamationmark.triangle.fill"
+        }
+    }
+
+    private var tint: Color {
+        switch gate {
+        case .confirmDownload: return Theme.Brand.sky
+        default: return Theme.Tone.warning.color
+        }
+    }
+}
+
 // MARK: - Status hero
 
 private struct StatusHero: View {
     @Environment(AppState.self) private var appState
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Binding var startingService: Bool
-    let onStartService: () -> Void
+    let onOpenSettings: (SettingsSection?) -> Void
 
     @State private var rmsHistory: [Double] = Array(repeating: 0, count: 36)
 
@@ -464,7 +646,9 @@ private struct StatusHero: View {
             .onChange(of: appState.phase) { _, newPhase in
                 if newPhase == .recording { rmsHistory = Array(repeating: 0, count: 36) }
             }
-            .accessibilityElement(children: .combine)
+            // Contain, not combine: a combined element swallowed the Start
+            // and Cancel buttons for VoiceOver.
+            .accessibilityElement(children: .contain)
     }
 
     @ViewBuilder
@@ -475,8 +659,8 @@ private struct StatusHero: View {
             switch appState.phase {
             case .idle:       idleContent
             case .recording:  recordingContent
-            case .processing: workingContent(icon: nil, label: appState.statusText.isEmpty ? "Transcribing…" : appState.statusText)
-            case .speaking:   workingContent(icon: "speaker.wave.2.fill", label: appState.statusText.isEmpty ? "Speaking…" : appState.statusText)
+            case .processing: workingContent(icon: nil, label: appState.statusText.isEmpty ? "Transcribing…" : appState.statusText, sending: true)
+            case .speaking:   workingContent(icon: "speaker.wave.2.fill", label: appState.statusText.isEmpty ? "Speaking…" : appState.statusText, sending: false)
             case .done:       doneContent
             case .error:      errorContent
             }
@@ -484,93 +668,293 @@ private struct StatusHero: View {
     }
 
     private var disconnectedContent: some View {
-        HStack(spacing: Theme.Spacing.m) {
-            Image(systemName: "bolt.slash.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Theme.Tone.warning.color)
-                .symbolRenderingMode(.hierarchical)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(appState.connectionState == .connecting ? "Connecting to service…" : "Service not running")
-                    .font(Theme.Typography.bodyEmphasized)
-                Text("Dictation is unavailable until the background service is up.")
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-            if appState.connectionState == .disconnected {
-                Button(startingService ? "Starting…" : "Start") {
-                    onStartService()
+        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+            HStack(spacing: Theme.Spacing.m) {
+                Image(systemName: "bolt.slash.fill")
+                    .font(.system(size: 16, weight: .semibold))
+                    .foregroundStyle(Theme.Tone.warning.color)
+                    .symbolRenderingMode(.hierarchical)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 1) {
+                    Text(appState.connectionState == .connecting ? "Connecting to the service…" : "Service not running")
+                        .font(Theme.Typography.bodyEmphasized)
+                    Text("Dictation is unavailable until the background service is up.")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(Theme.TextColor.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                .buttonStyle(.borderedProminent)
-                .controlSize(.small)
-                .disabled(startingService)
+                Spacer(minLength: 0)
+                if appState.connectionState == .disconnected {
+                    Button(appState.serviceStartState == .starting ? "Starting…" : "Start") {
+                        appState.startService()
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .controlSize(.small)
+                    .disabled(appState.serviceStartState == .starting)
+                }
+            }
+            if case .failed(let reason) = appState.serviceStartState {
+                Text(reason)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.Tone.warning.color)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
+    // MARK: Idle
+
+    @ViewBuilder
     private var idleContent: some View {
-        HStack(spacing: Theme.Spacing.m) {
+        if let download = appState.prominentDownload {
+            downloadContent(download)
+        } else if let switching = appState.switchingEngineID {
+            busyContent(title: "Switching to \(appState.targetName(switching))…")
+        } else if let problem = appState.activeEngineProblem {
+            engineProblemContent(problem)
+        } else if let failed = appState.lastFailedTarget, let reason = appState.failure(for: failed) {
+            problemContent(
+                title: appState.engine(failed)?.active == true
+                    ? "The last \(appState.targetName(failed)) change did not apply"
+                    : "Could not switch to \(appState.targetName(failed))",
+                detail: reason,
+                onDismiss: { appState.dismissFailure(for: failed) },
+                settings: .transcription
+            )
+        } else if !appState.latchedErrorText.isEmpty {
+            problemContent(
+                title: appState.latchedErrorText,
+                detail: nil,
+                onDismiss: { appState.clearLatchedError() },
+                settings: nil
+            )
+        } else {
+            readyContent
+        }
+    }
+
+    private var readyContent: some View {
+        HStack(alignment: .top, spacing: Theme.Spacing.m) {
             Image(systemName: "mic.fill")
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.Brand.accent)
                 .symbolRenderingMode(.hierarchical)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 3) {
-                Text(idleTitle)
+                Text(readyTitle)
                     .font(Theme.Typography.bodyEmphasized)
                     .lineLimit(2)
                 HStack(spacing: 4) {
                     Text("Double-tap")
                         .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.TextColor.secondary)
                     ForEach(Array(KeyboardGlyph.triggerTokens(for: appState.config.hotkey.key).enumerated()), id: \.offset) { _, token in
                         KeyCap(label: token)
                     }
                     Text("to dictate")
                         .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
+                        .foregroundStyle(Theme.TextColor.secondary)
+                }
+                .accessibilityElement(children: .ignore)
+                .accessibilityLabel("Double-tap \(KeyboardGlyph.triggerName(for: appState.config.hotkey.key)) to dictate")
+                if let detail = appState.idleStatusDetail {
+                    Text(detail)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(Theme.TextColor.secondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let host = appState.offDeviceHost {
+                    RemoteAudioMarker(text: "Recordings go to \(host)")
                 }
             }
             Spacer(minLength: 0)
         }
     }
 
-    private var idleTitle: String {
-        if !appState.latchedErrorText.isEmpty { return appState.latchedErrorText }
-        return "Ready"
+    private var readyTitle: String {
+        guard let engine = appState.activeEngine else { return "Ready to dictate" }
+        if engine.hasUnusableModel { return "\(engine.name) needs a valid model" }
+        if !engine.isReadyToUse {
+            return engine.isRemote ? "\(engine.name) is not set up" : "\(engine.name) needs its model"
+        }
+        return "Ready to dictate"
     }
 
-    private var recordingContent: some View {
-        HStack(spacing: Theme.Spacing.m) {
-            Image(systemName: "record.circle.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.Tone.danger.color)
-                .symbolRenderingMode(.hierarchical)
-            Text(formattedDuration)
-                .font(Theme.Typography.monoLarge)
-                .monospacedDigit()
-                .contentTransition(.numericText())
-            WaveformBars(samples: rmsHistory)
-                .frame(maxWidth: .infinity)
-                .frame(height: 24)
+    private func downloadContent(_ download: DownloadProgress) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs + 2) {
+            HStack(spacing: Theme.Spacing.s) {
+                Image(systemName: "arrow.down.circle.fill")
+                    .foregroundStyle(Theme.Brand.sky)
+                    .accessibilityHidden(true)
+                Text(appState.targetName(download.target))
+                    .font(Theme.Typography.bodyEmphasized)
+                    .lineLimit(1)
+                Spacer(minLength: 0)
+                if download.canCancel {
+                    Button("Cancel") { appState.cancelDownload(download.target) }
+                        .controlSize(.small)
+                        .help("Stop this download and keep the current engine.")
+                }
+            }
+            DownloadProgressBar(
+                progress: download,
+                subject: appState.targetName(download.target),
+                showsBytes: download.target != "apple_speech"
+            )
+            if download.target != "kokoro_tts" {
+                Text("Dictation keeps using the current engine until this is ready.")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+            }
         }
     }
 
-    private func workingContent(icon: String?, label: String) -> some View {
-        HStack(spacing: Theme.Spacing.m) {
-            if let icon {
-                Image(systemName: icon)
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.Brand.accent)
-                    .symbolRenderingMode(.hierarchical)
-            } else {
-                ProgressView()
-                    .controlSize(.small)
+    /// The engine in use cannot transcribe. The fix is one button away: the
+    /// service retries (or downloads) when asked to switch to the same engine.
+    private func engineProblemContent(_ problem: String) -> some View {
+        let engine = appState.activeEngine
+        let needsDownload = engine.map { !$0.downloaded && $0.serviceDownloads } ?? false
+        let large = engine.flatMap { appState.downloadConsent(engineID: $0.id, name: $0.name, sizeBytes: $0.downloadSizeBytes) } != nil
+        return HStack(alignment: .top, spacing: Theme.Spacing.m) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.Tone.warning.color)
+                .symbolRenderingMode(.hierarchical)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("\(engine?.name ?? "The speech engine") cannot transcribe")
+                    .font(Theme.Typography.bodyEmphasized)
+                    .fixedSize(horizontal: false, vertical: true)
+                Text(problem)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .lineLimit(4)
+                    .fixedSize(horizontal: false, vertical: true)
+                HStack(spacing: Theme.Spacing.s) {
+                    if needsDownload && large {
+                        // Big downloads confirm size and free space in Settings.
+                        Button("Download…") { onOpenSettings(.transcription) }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                    } else {
+                        Button(needsDownload ? "Download" : "Try again") { appState.retryActiveEngine() }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.small)
+                            .disabled(!appState.canStartEngineChange)
+                    }
+                    Button("Open Settings") { onOpenSettings(.transcription) }
+                        .buttonStyle(.link)
+                        .font(Theme.Typography.caption)
+                }
             }
-            Text(label)
-                .font(Theme.Typography.bodyEmphasized)
-                .lineLimit(2)
             Spacer(minLength: 0)
+        }
+    }
+
+    private func busyContent(title: String) -> some View {
+        HStack(alignment: .top, spacing: Theme.Spacing.m) {
+            ProgressView()
+                .controlSize(.small)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(Theme.Typography.bodyEmphasized)
+                    .lineLimit(2)
+                Text(appState.idleStatusDetail ?? "Dictation keeps using the current engine until this is ready.")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func problemContent(title: String, detail: String?, onDismiss: @escaping () -> Void, settings: SettingsSection?) -> some View {
+        HStack(alignment: .top, spacing: Theme.Spacing.m) {
+            Image(systemName: "exclamationmark.triangle.fill")
+                .font(.system(size: 15, weight: .semibold))
+                .foregroundStyle(Theme.Tone.warning.color)
+                .symbolRenderingMode(.hierarchical)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(Theme.Typography.bodyEmphasized)
+                    .lineLimit(3)
+                    .fixedSize(horizontal: false, vertical: true)
+                if let detail {
+                    Text(detail)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(Theme.TextColor.secondary)
+                        .lineLimit(4)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                if let settings {
+                    Button("Open Settings") { onOpenSettings(settings) }
+                        .buttonStyle(.link)
+                        .font(Theme.Typography.caption)
+                }
+            }
+            .accessibilityElement(children: .contain)
+            Spacer(minLength: 0)
+            Button(action: onDismiss) {
+                Image(systemName: "xmark")
+                    .font(.system(size: 10, weight: .bold))
+            }
+            .buttonStyle(.borderless)
+            .help("Dismiss")
+            .accessibilityLabel("Dismiss")
+        }
+    }
+
+    // MARK: Active phases
+
+    private var recordingContent: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+            HStack(spacing: Theme.Spacing.m) {
+                Image(systemName: "record.circle.fill")
+                    .font(.system(size: 15, weight: .semibold))
+                    .foregroundStyle(Theme.Tone.danger.color)
+                    .symbolRenderingMode(.hierarchical)
+                    .accessibilityHidden(true)
+                Text(formattedDuration)
+                    .font(Theme.Typography.monoLarge)
+                    .monospacedDigit()
+                    .numericTransition(reduceMotion)
+                    .accessibilityLabel("Recording, \(Int(appState.durationSeconds)) seconds")
+                WaveformBars(samples: rmsHistory)
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 24)
+            }
+            if let host = appState.offDeviceHost {
+                RemoteAudioMarker(text: "Sent to \(host) when you stop")
+            }
+        }
+    }
+
+    private func workingContent(icon: String?, label: String, sending: Bool) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+            HStack(spacing: Theme.Spacing.m) {
+                if let icon {
+                    Image(systemName: icon)
+                        .font(.system(size: 15, weight: .semibold))
+                        .foregroundStyle(Theme.Brand.accent)
+                        .symbolRenderingMode(.hierarchical)
+                        .accessibilityHidden(true)
+                } else {
+                    ProgressView()
+                        .controlSize(.small)
+                        .accessibilityHidden(true)
+                }
+                Text(label)
+                    .font(Theme.Typography.bodyEmphasized)
+                    .lineLimit(2)
+                Spacer(minLength: 0)
+            }
+            if sending, let host = appState.offDeviceHost {
+                RemoteAudioMarker(text: "Sending audio to \(host)")
+            }
         }
     }
 
@@ -580,6 +964,7 @@ private struct StatusHero: View {
                 .font(.system(size: 16, weight: .semibold))
                 .foregroundStyle(Theme.Tone.success.color)
                 .symbolRenderingMode(.hierarchical)
+                .accessibilityHidden(true)
             Text(appState.doneStatusText.isEmpty ? "Copied!" : appState.doneStatusText)
                 .font(Theme.Typography.bodyEmphasized)
                 .lineLimit(2)
@@ -593,6 +978,7 @@ private struct StatusHero: View {
                 .font(.system(size: 15, weight: .semibold))
                 .foregroundStyle(Theme.Tone.warning.color)
                 .symbolRenderingMode(.hierarchical)
+                .accessibilityHidden(true)
             Text(errorLabel)
                 .font(Theme.Typography.bodyEmphasized)
                 .lineLimit(3)
@@ -636,6 +1022,27 @@ private struct StatusHero: View {
     }
 }
 
+// MARK: - Off-device marker
+
+/// Small, quiet reminder that recordings leave this Mac with the current engine.
+struct RemoteAudioMarker: View {
+    let text: String
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: "arrow.up.forward.circle")
+                .font(.system(size: 10, weight: .semibold))
+                .accessibilityHidden(true)
+            Text(text)
+                .font(Theme.Typography.caption)
+                .lineLimit(1)
+                .truncationMode(.middle)
+        }
+        .foregroundStyle(Theme.Tone.warning.color)
+        .accessibilityElement(children: .combine)
+    }
+}
+
 // MARK: - Waveform bars (menu panel hero)
 
 private struct WaveformBars: View {
@@ -667,10 +1074,12 @@ private struct PanelPickerRow<Control: View>: View {
         HStack(spacing: Theme.Spacing.s) {
             Image(systemName: icon)
                 .font(.system(size: 11, weight: .semibold))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .frame(width: 16)
+                .accessibilityHidden(true)
             Text(title)
                 .font(Theme.Typography.body)
+                .accessibilityHidden(true)
             Spacer(minLength: Theme.Spacing.s)
             control()
         }
@@ -689,58 +1098,69 @@ private struct RecentRow: View {
     @State private var hovering = false
 
     var body: some View {
-        Button(action: onCopy) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.s) {
-                Text(timeAgo(entry.timestamp))
-                    .font(Theme.Typography.monoSmall)
-                    .foregroundStyle(.tertiary)
-                    .frame(width: 52, alignment: .leading)
-                Text(truncated(entry.text, limit: 64))
-                    .font(Theme.Typography.body)
-                    .foregroundStyle(.primary)
-                    .lineLimit(1)
-                    .truncationMode(.tail)
-                Spacer(minLength: 0)
-                if copied {
-                    Label("Copied", systemImage: "checkmark")
-                        .font(Theme.Typography.captionEmphasized)
-                        .foregroundStyle(Theme.Brand.accent)
-                        .labelStyle(.titleAndIcon)
-                        .transition(.opacity)
-                } else if hovering {
-                    HStack(spacing: 6) {
-                        if let onReveal {
-                            Image(systemName: "waveform.circle")
-                                .foregroundStyle(.secondary)
-                                .onTapGesture(perform: onReveal)
-                                .help("Reveal the audio recording in Finder.")
-                        }
+        HStack(spacing: 2) {
+            Button(action: onCopy) {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.s) {
+                    Text(timeAgo(entry.timestamp))
+                        .font(Theme.Typography.monoSmall)
+                        .foregroundStyle(Theme.TextColor.secondary)
+                        .frame(width: 58, alignment: .leading)
+                    Text(truncated(entry.text, limit: 64))
+                        .font(Theme.Typography.body)
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                        .truncationMode(.tail)
+                    Spacer(minLength: 0)
+                    if copied {
+                        Label("Copied", systemImage: "checkmark")
+                            .font(Theme.Typography.captionEmphasized)
+                            .foregroundStyle(Theme.Brand.accent)
+                            .labelStyle(.titleAndIcon)
+                            .transition(.opacity)
+                    } else if hovering {
                         Image(systemName: "doc.on.doc")
-                            .foregroundStyle(.secondary)
+                            .font(.system(size: 11, weight: .medium))
+                            .foregroundStyle(Theme.TextColor.secondary)
+                            .accessibilityHidden(true)
                     }
-                    .font(.system(size: 11, weight: .medium))
                 }
+                .padding(.horizontal, Theme.Spacing.s + 2)
+                .padding(.vertical, 5)
+                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.small))
             }
-            .padding(.horizontal, Theme.Spacing.s + 2)
-            .padding(.vertical, 5)
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.small))
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
-                    .fill(hovering ? Theme.Surface.hover : Color.clear)
-            )
+            .buttonStyle(.plain)
+            .help("Click to copy this transcription.")
+            .accessibilityLabel("Copy transcription from \(timeAgo(entry.timestamp)): \(truncated(entry.text, limit: 64))")
+
+            // A real button next to the row, so keyboard and VoiceOver reach it.
+            if let onReveal {
+                Button(action: onReveal) {
+                    Image(systemName: "waveform.circle")
+                        .font(.system(size: 12, weight: .medium))
+                        .foregroundStyle(Theme.TextColor.secondary)
+                        .frame(width: 22, height: 22)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .opacity(hovering ? 1 : 0.55)
+                .help("Show the audio recording in Finder.")
+                .accessibilityLabel("Show audio from \(timeAgo(entry.timestamp)) in Finder")
+                .padding(.trailing, 4)
+            }
         }
-        .buttonStyle(.plain)
+        .background(
+            RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
+                .fill(hovering ? Theme.Surface.hover : Color.clear)
+        )
         .padding(.horizontal, Theme.Spacing.s)
         .onHover { hovering = $0 }
         .animation(Theme.Motion.hover, value: hovering)
         .animation(Theme.Motion.hover, value: copied)
-        .help("Click to copy this transcription.")
-        .accessibilityLabel("Copy transcription from \(timeAgo(entry.timestamp)): \(truncated(entry.text, limit: 64))")
     }
 
     private static let dateFormatter: DateFormatter = {
         let fmt = DateFormatter()
-        fmt.dateFormat = "MMM d"
+        fmt.setLocalizedDateFormatFromTemplate("MMM d")
         return fmt
     }()
 
@@ -774,7 +1194,7 @@ private struct FooterIconButton: View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .frame(width: 26, height: 24)
                 .background(
                     RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
@@ -797,5 +1217,6 @@ private struct PanelDivider: View {
         Rectangle()
             .fill(Theme.Surface.divider)
             .frame(height: 1)
+            .accessibilityHidden(true)
     }
 }

@@ -14,6 +14,7 @@ let package = Package(
     targets: [
         .executableTarget(
             name: "LocalWhisperUI",
+            dependencies: ["AppleSpeechCore"],
             path: "Sources/LocalWhisperUI"
         ),
         .target(

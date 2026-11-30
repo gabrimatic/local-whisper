@@ -5,6 +5,7 @@ import Charts
 
 struct ActivityPanel: View {
     @Environment(AppState.self) private var appState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var snapshot: ActivitySnapshot = .empty
     @State private var loading = false
 
@@ -54,7 +55,7 @@ struct ActivityPanel: View {
                     .symbolRenderingMode(.hierarchical)
                 Text(title)
                     .font(Theme.Typography.captionEmphasized)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .textCase(.uppercase)
             }
             Text(value)
@@ -62,11 +63,11 @@ struct ActivityPanel: View {
                 .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .contentTransition(.numericText())
+                .numericTransition(reduceMotion)
             if let footnote {
                 Text(footnote)
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.tertiary)
+                    .foregroundStyle(Theme.TextColor.tertiary)
                     .lineLimit(1)
             }
             Spacer(minLength: 0)
@@ -87,7 +88,7 @@ struct ActivityPanel: View {
                 Spacer()
                 Text("\(snapshot.monthWords.formatted(.number)) words · \(snapshot.monthSessions) sessions")
                     .font(Theme.Typography.caption.monospacedDigit())
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             }
             if snapshot.dailyBuckets.isEmpty {
                 emptyChart
@@ -149,7 +150,7 @@ struct ActivityPanel: View {
             if items.isEmpty {
                 Text(emptyText)
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .frame(maxWidth: .infinity, minHeight: 120, alignment: .center)
                     .multilineTextAlignment(.center)
             } else {
@@ -157,7 +158,7 @@ struct ActivityPanel: View {
                     ForEach(items.prefix(10).enumerated().map({ ($0.offset, $0.element) }), id: \.0) { index, item in
                         HStack {
                             Text("\(index + 1).")
-                                .foregroundStyle(.tertiary)
+                                .foregroundStyle(Theme.TextColor.tertiary)
                                 .frame(width: 22, alignment: .leading)
                                 .monospacedDigit()
                                 .font(Theme.Typography.mono)
@@ -168,7 +169,7 @@ struct ActivityPanel: View {
                             Spacer()
                             Text("\(item.count)")
                                 .font(Theme.Typography.mono)
-                                .foregroundStyle(.secondary)
+                                .foregroundStyle(Theme.TextColor.secondary)
                                 .monospacedDigit()
                         }
                     }
@@ -188,14 +189,14 @@ struct ActivityPanel: View {
                 ProgressView().controlSize(.small)
                 Text("Reading history…")
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             } else {
                 Image(systemName: "clock.arrow.circlepath")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .symbolRenderingMode(.hierarchical)
                 Text(snapshot.lastUpdatedFootnote)
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(Theme.TextColor.secondary)
             }
             Spacer()
             Button("Refresh") {
@@ -289,6 +290,9 @@ struct ActivitySnapshot: Sendable {
 
         let calendar = Calendar.current
         let now = Date()
+        let stemFormatter = DateFormatter()
+        stemFormatter.dateFormat = "yyyyMMdd_HHmmss_SSSSSS"
+        stemFormatter.locale = Locale(identifier: "en_US_POSIX")
         let todayStart = calendar.startOfDay(for: now)
         let weekStart = calendar.date(byAdding: .day, value: -6, to: todayStart) ?? todayStart
         let monthStart = calendar.date(byAdding: .day, value: -29, to: todayStart) ?? todayStart
@@ -306,6 +310,13 @@ struct ActivitySnapshot: Sendable {
         var wordCounts: [String: Int] = [:]
         var triggerCounts: [String: Int] = [:]
         var bucketByDate: [Date: (words: Int, sessions: Int)] = [:]
+        // Built once per refresh, not once per file.
+        let triggerPatterns: [(String, NSRegularExpression)] = replacementTriggers.compactMap { trigger in
+            guard !trigger.isEmpty,
+                  let regex = try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: trigger) + "\\b")
+            else { return nil }
+            return (trigger, regex)
+        }
 
         // Pre-seed 30-day buckets so empty days appear in the chart.
         for offset in 0..<30 {
@@ -316,7 +327,7 @@ struct ActivitySnapshot: Sendable {
 
         for file in files {
             guard let content = try? String(contentsOf: file, encoding: .utf8) else { continue }
-            let timestamp = parseTimestamp(file: file)
+            let timestamp = parseTimestamp(file: file, formatter: stemFormatter)
             let parsed = splitRawAndFinal(content)
             let text = parsed.fixed.isEmpty ? parsed.raw : parsed.fixed
 
@@ -349,15 +360,13 @@ struct ActivitySnapshot: Sendable {
 
             // Replacement-trigger detection: count occurrences of each trigger
             // in the raw text (pre-substitution). Match word-bounded, case-insensitive.
-            if !replacementTriggers.isEmpty {
+            if !triggerPatterns.isEmpty {
                 let raw = parsed.raw.lowercased()
-                for trigger in replacementTriggers where !trigger.isEmpty {
-                    if let regex = try? NSRegularExpression(pattern: "\\b" + NSRegularExpression.escapedPattern(for: trigger) + "\\b") {
-                        let range = NSRange(raw.startIndex..., in: raw)
-                        let count = regex.numberOfMatches(in: raw, range: range)
-                        if count > 0 {
-                            triggerCounts[trigger, default: 0] += count
-                        }
+                let range = NSRange(raw.startIndex..., in: raw)
+                for (trigger, regex) in triggerPatterns {
+                    let count = regex.numberOfMatches(in: raw, range: range)
+                    if count > 0 {
+                        triggerCounts[trigger, default: 0] += count
                     }
                 }
             }
@@ -395,13 +404,10 @@ struct ActivitySnapshot: Sendable {
         )
     }
 
-    private static func parseTimestamp(file: URL) -> Date {
+    private static func parseTimestamp(file: URL, formatter: DateFormatter) -> Date {
         let stem = file.deletingPathExtension().lastPathComponent
         let parts = stem.split(separator: "_")
         if parts.count >= 3 {
-            let formatter = DateFormatter()
-            formatter.dateFormat = "yyyyMMdd_HHmmss_SSSSSS"
-            formatter.locale = Locale(identifier: "en_US_POSIX")
             let candidate = "\(parts[0])_\(parts[1])_\(parts[2])"
             if let date = formatter.date(from: candidate) {
                 return date

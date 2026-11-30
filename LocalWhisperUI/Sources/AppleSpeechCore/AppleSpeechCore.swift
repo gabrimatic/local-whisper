@@ -115,9 +115,23 @@ public enum AppleSpeechService {
         }
     }
 
+    /// Locales SpeechTranscriber supports on this device, and the ones whose
+    /// model is already installed. Empty when the transcriber is unavailable.
+    @available(macOS 26.0, iOS 26.0, *)
+    public static func supportedLocaleIdentifiers() async -> (supported: [String], installed: Set<String>) {
+        guard SpeechTranscriber.isAvailable else { return ([], []) }
+        let canonical: (Locale) -> String? = { try? canonicalLocaleIdentifier($0.identifier) }
+        let supported = await SpeechTranscriber.supportedLocales.compactMap(canonical)
+        let installed = await SpeechTranscriber.installedLocales.compactMap(canonical)
+        return (Array(Set(supported)).sorted(), Set(installed))
+    }
+
     @available(macOS 26.0, iOS 26.0, *)
     @discardableResult
-    public static func install(localeIdentifier: String) async throws -> AppleSpeechStatus {
+    public static func install(
+        localeIdentifier: String,
+        onProgress: (@Sendable (Double, Int64, Int64) -> Void)? = nil
+    ) async throws -> AppleSpeechStatus {
         let (canonical, _, transcriber) = try await configuredTranscriber(
             localeIdentifier: localeIdentifier
         )
@@ -137,6 +151,18 @@ public enum AppleSpeechService {
         }
 
         if let request = try await AssetInventory.assetInstallationRequest(supporting: [transcriber]) {
+            // Polls the request's progress so callers can show a real bar
+            // while macOS downloads the asset.
+            let reporter: Task<Void, Never>? = onProgress.map { report in
+                Task {
+                    while !Task.isCancelled {
+                        let progress = request.progress
+                        report(progress.fractionCompleted, progress.completedUnitCount, progress.totalUnitCount)
+                        try? await Task.sleep(for: .milliseconds(500))
+                    }
+                }
+            }
+            defer { reporter?.cancel() }
             try await request.downloadAndInstall()
         }
 

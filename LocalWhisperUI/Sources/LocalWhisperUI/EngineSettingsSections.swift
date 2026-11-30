@@ -1,10 +1,132 @@
 import SwiftUI
+import AppleSpeechCore
 
 // MARK: - Per-engine settings cards
 //
 // Split out of TranscriptionPanel so the panel can focus on model management.
 // Each card owns a single engine's knobs and is rendered by TranscriptionPanel
-// below the engine cards, for the active engine only.
+// below the engine cards, for the active engine only. Parakeet and Qwen3-ASR
+// read these settings on every transcription, so nothing here needs a restart.
+
+/// Says what committing a new model id does.
+private struct NewModelNote: View {
+    var body: some View {
+        InlineNotice(kind: .info, text: "A new model downloads first, and dictation keeps working meanwhile.")
+    }
+}
+
+/// The service refused a committed model id or folder: says why, next to it.
+struct FieldErrorRow: View {
+    @Environment(AppState.self) private var appState
+    let section: String
+    let key: String
+
+    var body: some View {
+        if let error = appState.fieldError(section: section, key: key) {
+            WideRow {
+                FailureNotice(
+                    title: "Not saved",
+                    reason: error,
+                    retryLabel: nil,
+                    onRetry: nil,
+                    onDismiss: { appState.dismissFieldError(section: section, key: key) }
+                )
+            }
+        }
+    }
+}
+
+/// Shared wording for fields that take a Hugging Face id or a folder.
+enum ModelFieldCopy {
+    static func subtitle(_ example: String) -> String {
+        "A Hugging Face model ID such as \(example), or a folder on this Mac that starts with / or ~."
+    }
+}
+
+/// Downloaded models of a multi-model engine, each with its own Remove.
+struct DownloadedModelsRow: View {
+    @Environment(AppState.self) private var appState
+    let engineID: String
+    let models: [CatalogModel]
+    @State private var removalTarget: CatalogModel?
+
+    private var downloaded: [CatalogModel] { models.filter(\.downloaded) }
+
+    private var engineActive: Bool { appState.config.transcription.engine == engineID }
+
+    var body: some View {
+        if !downloaded.isEmpty {
+            WideRow {
+                VStack(alignment: .leading, spacing: Theme.Spacing.xs + 2) {
+                    Text("Downloaded models")
+                        .font(Theme.Typography.bodyEmphasized)
+                        .accessibilityAddTraits(.isHeader)
+                    ForEach(downloaded) { model in
+                        HStack(spacing: Theme.Spacing.s) {
+                            Text(model.name)
+                                .font(Theme.Typography.body)
+                            if let mb = model.sizeMb, mb > 0 {
+                                Text(Format.megabytes(mb))
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(Theme.TextColor.secondary)
+                                    .monospacedDigit()
+                            }
+                            if inUse(model) {
+                                Text("In use")
+                                    .font(Theme.Typography.captionEmphasized)
+                                    .foregroundStyle(Theme.Brand.accent)
+                            }
+                            Spacer(minLength: Theme.Spacing.s)
+                            if appState.isRemovingModel(engine: engineID, model: model.id) {
+                                ProgressView()
+                                    .controlSize(.small)
+                                    .accessibilityLabel("Removing \(model.name)")
+                            } else {
+                                Button("Remove", role: .destructive) { removalTarget = model }
+                                    .buttonStyle(.borderless)
+                                    .foregroundStyle(inUse(model) ? Theme.TextColor.tertiary : Theme.Tone.danger.color)
+                                    .controlSize(.small)
+                                    .disabled(inUse(model) || appState.connectionState != .connected)
+                                    .help(inUse(model)
+                                          ? "This model is in use. Switch to another one before removing it."
+                                          : "Delete this model's files from this Mac.")
+                                    .accessibilityLabel("Remove \(model.name)")
+                            }
+                        }
+                    }
+                }
+            }
+            .confirmationDialog(
+                "Remove \(removalTarget?.name ?? "this model")?",
+                isPresented: Binding(
+                    get: { removalTarget != nil },
+                    set: { if !$0 { removalTarget = nil } }
+                ),
+                titleVisibility: .visible
+            ) {
+                Button("Remove", role: .destructive) {
+                    if let target = removalTarget {
+                        appState.requestRemoveModel(engine: engineID, model: target.id)
+                    }
+                    removalTarget = nil
+                }
+                Button("Cancel", role: .cancel) { removalTarget = nil }
+            } message: {
+                Text(removalMessage)
+            }
+        }
+    }
+
+    private func inUse(_ model: CatalogModel) -> Bool {
+        engineActive && model.selected
+    }
+
+    private var removalMessage: String {
+        var line = "It downloads again if you choose it later."
+        if let mb = removalTarget?.sizeMb, mb > 0 { line = "Frees \(Format.megabytes(mb)) on this Mac. " + line }
+        return line
+    }
+}
 
 // MARK: - Parakeet-TDT
 
@@ -15,25 +137,30 @@ struct ParakeetSection: View {
         SettingsCard(
             icon: "waveform.badge.mic",
             title: "Parakeet-TDT v3 settings",
-            description: "Tuning knobs for the active engine."
+            description: "Changes apply to the next recording."
         ) {
             SettingRow(
                 title: "Model",
-                subtitle: "Hugging Face model ID. Use an mlx-community/parakeet-* checkpoint."
+                subtitle: ModelFieldCopy.subtitle("mlx-community/parakeet-tdt-0.6b-v3")
             ) {
                 DeferredTextField(
                     label: "Model",
+                    placeholder: "mlx-community/parakeet-tdt-0.6b-v3",
                     initialValue: appState.config.parakeet.model
                 ) { value in
-                    appState.config.parakeet.model = value
-                    appState.ipcClient?.sendConfigUpdate(section: "parakeet_v3", key: "model", value: value)
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    appState.config.parakeet.model = trimmed
+                    appState.commitModelField(section: "parakeet_v3", key: "model", value: trimmed)
                 }
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 280)
             }
 
+            FieldErrorRow(section: "parakeet_v3", key: "model")
+
             WideRow {
-                RestartNote()
+                NewModelNote()
             }
 
             WideRow {
@@ -216,47 +343,77 @@ struct ParakeetSection: View {
 
 struct Qwen3Section: View {
     @Environment(AppState.self) private var appState
+    /// Variant waiting on the download confirmation.
+    @State private var pendingVariant: PendingModel?
 
+    /// Used until the service sends its variant list with sizes.
     private let modelPresets: [(id: String, label: String)] = [
         ("mlx-community/Qwen3-ASR-1.7B-bf16", "1.7B · Higher quality"),
         ("mlx-community/Qwen3-ASR-0.6B-bf16", "0.6B · Lower memory and latency"),
     ]
 
+    private var variants: [CatalogModel] {
+        if !appState.qwenModels.isEmpty { return appState.qwenModels }
+        return modelPresets.map { CatalogModel(id: $0.id, name: $0.label) }
+    }
+
+    private func variantLabel(_ model: CatalogModel) -> String {
+        var parts = [model.name]
+        if model.downloaded {
+            parts.append("Downloaded")
+        } else if let bytes = model.bytesToDownload {
+            parts.append(Format.bytes(bytes))
+        }
+        return parts.joined(separator: " · ")
+    }
+
     var body: some View {
         SettingsCard(
             icon: "sparkle",
             title: "Qwen3-ASR settings",
-            description: "Multilingual local transcription through a community-maintained MLX runtime."
+            description: "Multilingual transcription on this Mac through a community-maintained MLX runtime. Changes apply to the next recording."
         ) {
             SettingRow(
                 title: "Variant",
                 subtitle: "1.7B is the higher-quality default. 0.6B uses less memory and responds faster."
             ) {
                 Picker("Variant", selection: modelPresetBinding) {
-                    ForEach(modelPresets, id: \.id) { preset in
-                        Text(preset.label).tag(preset.id)
+                    ForEach(variants) { variant in
+                        Text(variantLabel(variant)).tag(variant.id)
                     }
-                    Text("Custom MLX model").tag("custom")
+                    Text("Custom model or folder").tag("custom")
                 }
                 .pickerStyle(.menu)
                 .fixedSize()
+                .disabled(appState.isEngineOperationInFlight)
             }
 
             if modelPresetBinding.wrappedValue == "custom" {
                 SettingRow(
                     title: "Model ID",
-                    subtitle: "Advanced: enter a qwen3-asr-mlx-compatible Hugging Face model ID."
+                    subtitle: ModelFieldCopy.subtitle("a qwen3-asr-mlx-compatible repo")
                 ) {
                     DeferredTextField(
                         label: "Model ID",
+                        placeholder: "mlx-community/Qwen3-ASR-…",
                         initialValue: appState.config.qwen3Asr.model
                     ) { value in
-                        appState.config.qwen3Asr.model = value
-                        appState.ipcClient?.sendConfigUpdate(section: "qwen3_asr", key: "model", value: value)
+                        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        appState.config.qwen3Asr.model = trimmed
+                        appState.commitModelField(section: "qwen3_asr", key: "model", value: trimmed)
                     }
                     .textFieldStyle(.roundedBorder)
                     .frame(width: 280)
                 }
+            }
+
+            FieldErrorRow(section: "qwen3_asr", key: "model")
+
+            DownloadedModelsRow(engineID: "qwen3_asr", models: appState.qwenModels)
+
+            WideRow {
+                NewModelNote()
             }
 
             WideRow {
@@ -273,10 +430,6 @@ struct Qwen3Section: View {
             ) { value in
                 appState.config.qwen3Asr.useVocabulary = value
                 appState.ipcClient?.sendConfigUpdate(section: "qwen3_asr", key: "use_vocabulary", value: value)
-            }
-
-            WideRow {
-                RestartNote()
             }
 
             WideRow {
@@ -424,21 +577,345 @@ struct Qwen3Section: View {
                 .font(Theme.Typography.bodyEmphasized)
             }
         }
+        .confirmationDialog(
+            pendingVariant?.consent.title ?? "",
+            isPresented: Binding(
+                get: { pendingVariant != nil },
+                set: { if !$0 { pendingVariant = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if pendingVariant?.consent.notEnoughSpace == true {
+                Button("OK", role: .cancel) { pendingVariant = nil }
+            } else {
+                Button("Download and switch") {
+                    if let variant = pendingVariant { applyVariant(variant.id) }
+                    pendingVariant = nil
+                }
+                Button("Cancel", role: .cancel) { pendingVariant = nil }
+            }
+        } message: {
+            Text(pendingVariant?.consent.message ?? "")
+        }
     }
 
     private var modelPresetBinding: Binding<String> {
         Binding(
             get: {
-                modelPresets.contains(where: { $0.id == appState.config.qwen3Asr.model })
-                    ? appState.config.qwen3Asr.model
+                let current = appState.config.qwen3Asr.model
+                return variants.contains { $0.id.caseInsensitiveCompare(current) == .orderedSame }
+                    ? (variants.first { $0.id.caseInsensitiveCompare(current) == .orderedSame }?.id ?? current)
                     : "custom"
             },
             set: { value in
-                guard value != "custom" else { return }
-                appState.config.qwen3Asr.model = value
-                appState.ipcClient?.sendConfigUpdate(section: "qwen3_asr", key: "model", value: value)
+                guard value != "custom", value != appState.config.qwen3Asr.model,
+                      let variant = variants.first(where: { $0.id == value }) else { return }
+                // A variant that is already on this Mac, or a small one, just
+                // switches. Anything big asks first, with size and free space.
+                if !variant.downloaded,
+                   let consent = appState.downloadConsent(
+                    engineID: "qwen3_asr", name: "Qwen3-ASR \(variant.name)", sizeBytes: variant.bytesToDownload) {
+                    pendingVariant = PendingModel(id: value, consent: consent)
+                } else {
+                    applyVariant(value)
+                }
             }
         )
+    }
+
+    private func applyVariant(_ value: String) {
+        appState.config.qwen3Asr.model = value
+        appState.commitModelField(section: "qwen3_asr", key: "model", value: value)
+    }
+}
+
+/// A model choice waiting on the download confirmation.
+struct PendingModel: Equatable {
+    let id: String
+    let consent: DownloadConsent
+}
+
+// MARK: - Model library
+
+/// Spoken-language picker shared by engines that take a language code.
+struct LanguagePicker: View {
+    let selection: String
+    /// False for models that cannot detect the language themselves.
+    var allowsAuto = true
+    let onChange: (String) -> Void
+
+    static let common: [(code: String, name: String)] = [
+        ("en", "English"), ("es", "Spanish"), ("fr", "French"),
+        ("de", "German"), ("pt", "Portuguese"), ("it", "Italian"),
+    ]
+    static let other: [(code: String, name: String)] = [
+        ("fa", "Persian"), ("ar", "Arabic"), ("zh", "Chinese"), ("ja", "Japanese"),
+        ("ko", "Korean"), ("ru", "Russian"), ("tr", "Turkish"), ("nl", "Dutch"), ("hi", "Hindi"),
+    ]
+
+    private var isKnown: Bool {
+        (allowsAuto && selection == "auto")
+            || Self.common.contains { $0.code == selection }
+            || Self.other.contains { $0.code == selection }
+    }
+
+    var body: some View {
+        Picker("Language", selection: Binding(get: { selection }, set: { onChange($0) })) {
+            if allowsAuto {
+                Section("Auto") {
+                    Text("Detect from audio").tag("auto")
+                }
+            }
+            Section("Common") {
+                ForEach(Self.common, id: \.code) { Text($0.name).tag($0.code) }
+            }
+            Section("Other") {
+                ForEach(Self.other, id: \.code) { Text($0.name).tag($0.code) }
+            }
+            if !isKnown {
+                Section("Current") {
+                    Text(selection == "auto" ? "Not chosen" : (Locale.current.localizedString(forLanguageCode: selection) ?? selection))
+                        .tag(selection)
+                }
+            }
+        }
+        .pickerStyle(.menu)
+        .fixedSize()
+    }
+}
+
+struct MLXSection: View {
+    @Environment(AppState.self) private var appState
+    @State private var pendingModel: PendingModel?
+    /// Shows the custom field before a custom model has been saved.
+    @State private var customChosen = false
+
+    private var config: MLXConfig { appState.config.mlx }
+
+    private var isActive: Bool { appState.config.transcription.engine == "mlx" }
+
+    /// The catalog entry in use, if the configured model is one.
+    private var selected: CatalogModel? {
+        appState.mlxModels.first { $0.selected }
+            ?? appState.mlxModels.first { $0.id.caseInsensitiveCompare(config.model) == .orderedSame }
+    }
+
+    private var isCustom: Bool {
+        customChosen || (selected == nil && !config.model.isEmpty)
+    }
+
+    var body: some View {
+        SettingsCard(
+            icon: "books.vertical",
+            title: "Model library settings",
+            description: isActive
+                ? "Pick a model. It downloads to this Mac once and runs here. Changes apply to the next recording."
+                : "Pick the model to use, then choose Download & use on the Model library card above."
+        ) {
+            SettingRow(
+                title: "Model",
+                subtitle: appState.mlxModels.isEmpty
+                    ? "The model list appears once the background service is connected."
+                    : "Sizes are what still needs to download."
+            ) {
+                Picker("Model", selection: modelBinding) {
+                    ForEach(appState.mlxModels) { model in
+                        Text(choiceLabel(model)).tag(model.id)
+                    }
+                    Divider()
+                    Text("Custom model or folder").tag("custom")
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
+                // The service takes one model change at a time.
+                .disabled(isActive && appState.isEngineOperationInFlight)
+            }
+
+            if let selected, !isCustom {
+                WideRow {
+                    modelDetails(selected)
+                }
+            }
+
+            if isCustom {
+                SettingRow(
+                    title: "Custom model",
+                    subtitle: ModelFieldCopy.subtitle("mlx-community/whisper-large-v3-turbo")
+                ) {
+                    DeferredTextField(
+                        label: "Custom model",
+                        placeholder: "mlx-community/… or ~/Models/…",
+                        initialValue: selected == nil ? config.model : ""
+                    ) { value in
+                        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                        guard !trimmed.isEmpty else { return }
+                        appState.config.mlx.model = trimmed
+                        appState.commitModelField(section: "mlx", key: "model", value: trimmed)
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 280)
+                }
+            }
+
+            FieldErrorRow(section: "mlx", key: "model")
+
+            DownloadedModelsRow(engineID: "mlx", models: appState.mlxModels)
+
+            SettingRow(
+                title: "Language",
+                subtitle: needsLanguage
+                    ? "This model cannot detect the language. Choose the one you speak."
+                    : "Auto lets the model detect it. Setting it can improve accuracy."
+            ) {
+                LanguagePicker(selection: config.language, allowsAuto: !needsLanguage) { value in
+                    appState.config.mlx.language = value
+                    appState.ipcClient?.sendConfigUpdate(section: "mlx", key: "language", value: value)
+                }
+            }
+
+            if needsLanguage && config.language == "auto" {
+                WideRow {
+                    InlineNotice(kind: .warning, text: "Choose a language before you dictate. This model needs one.")
+                }
+            }
+
+            if selected?.supportsCleanMode == true && !isCustom {
+                ToggleRow(
+                    title: "Remove fillers and repeats",
+                    subtitle: "The model drops um, uh and repeated words itself, in any language it supports.",
+                    isOn: config.cleanMode
+                ) { value in
+                    appState.config.mlx.cleanMode = value
+                    appState.ipcClient?.sendConfigUpdate(section: "mlx", key: "clean_mode", value: value)
+                }
+            }
+
+            if selected?.supportsHints == true && !isCustom {
+                ToggleRow(
+                    title: "Use Vocabulary as hints",
+                    subtitle: "Passes your enabled Vocabulary spellings to the model so names come out right.",
+                    isOn: config.useVocabulary
+                ) { value in
+                    appState.config.mlx.useVocabulary = value
+                    appState.ipcClient?.sendConfigUpdate(section: "mlx", key: "use_vocabulary", value: value)
+                }
+            }
+
+            SettingRow(
+                title: "Timeout",
+                subtitle: "Maximum seconds to wait for transcription. 0 means no limit."
+            ) {
+                StepperRowControl(
+                    value: config.timeout,
+                    range: 0...600,
+                    step: 10,
+                    display: config.timeout == 0 ? "Unlimited" : "\(config.timeout)s"
+                ) { value in
+                    appState.config.mlx.timeout = value
+                    appState.ipcClient?.sendConfigUpdate(section: "mlx", key: "timeout", value: value)
+                }
+            }
+
+            if isActive {
+                WideRow {
+                    NewModelNote()
+                }
+            }
+        }
+        .confirmationDialog(
+            pendingModel?.consent.title ?? "",
+            isPresented: Binding(
+                get: { pendingModel != nil },
+                set: { if !$0 { pendingModel = nil } }
+            ),
+            titleVisibility: .visible
+        ) {
+            if pendingModel?.consent.notEnoughSpace == true {
+                Button("OK", role: .cancel) { pendingModel = nil }
+            } else {
+                Button("Download and switch") {
+                    if let model = pendingModel { applyModel(model.id) }
+                    pendingModel = nil
+                }
+                Button("Cancel", role: .cancel) { pendingModel = nil }
+            }
+        } message: {
+            Text(pendingModel?.consent.message ?? "")
+        }
+    }
+
+    private var needsLanguage: Bool {
+        selected?.needsLanguage == true && !isCustom
+    }
+
+    private func choiceLabel(_ model: CatalogModel) -> String {
+        var parts = [model.name]
+        if model.downloaded {
+            parts.append("Downloaded")
+        } else if let bytes = model.bytesToDownload {
+            parts.append(Format.bytes(bytes))
+        }
+        return parts.joined(separator: " · ")
+    }
+
+    private func modelDetails(_ model: CatalogModel) -> some View {
+        VStack(alignment: .leading, spacing: 3) {
+            if !model.summary.isEmpty {
+                Text(model.summary)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Text(detailParts(model).joined(separator: " · "))
+                .font(Theme.Typography.caption)
+                .foregroundStyle(Theme.TextColor.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func detailParts(_ model: CatalogModel) -> [String] {
+        var parts: [String] = []
+        if !model.languages.isEmpty { parts.append(model.languages) }
+        if model.downloaded {
+            if let mb = model.sizeMb, mb > 0 { parts.append("On this Mac, uses \(Format.megabytes(mb))") }
+            else { parts.append("On this Mac") }
+        } else if model.downloadStatus == "partial", let left = model.downloadSizeBytes {
+            parts.append("Partly downloaded, \(Format.bytes(left)) left")
+        } else if let bytes = model.bytesToDownload {
+            parts.append("Download: \(Format.bytes(bytes))")
+        }
+        if !model.license.isEmpty { parts.append("License: \(model.license)") }
+        return parts
+    }
+
+    private var modelBinding: Binding<String> {
+        Binding(
+            get: { isCustom ? "custom" : (selected?.id ?? "custom") },
+            set: { value in
+                if value == "custom" {
+                    customChosen = true
+                    return
+                }
+                customChosen = false
+                guard let model = appState.mlxModels.first(where: { $0.id == value }),
+                      value != selected?.id || selected == nil else { return }
+                // Only the engine in use downloads right away; otherwise the
+                // card's Download & use asks with size and free space.
+                if isActive, !model.downloaded,
+                   let consent = appState.downloadConsent(
+                    engineID: "mlx", name: model.name, sizeBytes: model.bytesToDownload) {
+                    pendingModel = PendingModel(id: value, consent: consent)
+                } else {
+                    applyModel(value)
+                }
+            }
+        )
+    }
+
+    private func applyModel(_ id: String) {
+        appState.config.mlx.model = id
+        appState.commitModelField(section: "mlx", key: "model", value: id)
     }
 }
 
@@ -446,6 +923,9 @@ struct Qwen3Section: View {
 
 struct AppleSpeechSection: View {
     @Environment(AppState.self) private var appState
+    @State private var supported: [String] = []
+    @State private var installed: Set<String> = []
+    @State private var loaded = false
 
     var body: some View {
         SettingsCard(
@@ -455,18 +935,38 @@ struct AppleSpeechSection: View {
         ) {
             SettingRow(
                 title: "Language",
-                subtitle: "BCP 47 locale such as en-US, de-DE, or fa-IR. SpeechTranscriber requires an explicit supported locale."
+                subtitle: supported.isEmpty
+                    ? "BCP 47 locale such as en-US, de-DE, or fa-IR. SpeechTranscriber needs a supported locale."
+                    : "Languages SpeechTranscriber supports on this Mac. A language that is not downloaded yet is fetched by macOS when you switch."
             ) {
-                DeferredTextField(
-                    label: "Locale",
-                    initialValue: appState.config.appleSpeech.locale
-                ) { value in
-                    let locale = value.trimmingCharacters(in: .whitespacesAndNewlines)
-                    appState.config.appleSpeech.locale = locale
-                    appState.ipcClient?.sendConfigUpdate(section: "apple_speech", key: "locale", value: locale)
+                if supported.isEmpty {
+                    DeferredTextField(
+                        label: "Language",
+                        placeholder: "en-US",
+                        initialValue: appState.config.appleSpeech.locale
+                    ) { value in
+                        setLocale(value)
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    .frame(width: 140)
+                } else {
+                    Picker("Language", selection: Binding(
+                        get: { appState.config.appleSpeech.locale },
+                        set: { setLocale($0) }
+                    )) {
+                        ForEach(sortedLocales, id: \.self) { id in
+                            Text(localeLabel(id)).tag(id)
+                        }
+                        if !supported.contains(appState.config.appleSpeech.locale) {
+                            Section("Current") {
+                                Text(appState.config.appleSpeech.locale).tag(appState.config.appleSpeech.locale)
+                            }
+                        }
+                    }
+                    .pickerStyle(.menu)
+                    .fixedSize()
+                    .disabled(appState.isEngineOperationInFlight)
                 }
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 140)
             }
 
             SettingRow(
@@ -487,10 +987,36 @@ struct AppleSpeechSection: View {
             WideRow {
                 InlineNotice(
                     kind: .info,
-                    text: "Audio stays on-device. Apple downloads, updates, and shares the language asset through macOS; Local Whisper does not manage the model files directly."
+                    text: "Audio stays on this Mac. macOS downloads, updates, and shares the language model; Local Whisper does not manage its files."
                 )
             }
         }
+        .task {
+            guard !loaded else { return }
+            loaded = true
+            let result = await AppleSpeechService.supportedLocaleIdentifiers()
+            supported = result.supported
+            installed = result.installed
+        }
+    }
+
+    private var sortedLocales: [String] {
+        supported.sorted { localeName($0).localizedCaseInsensitiveCompare(localeName($1)) == .orderedAscending }
+    }
+
+    private func localeName(_ id: String) -> String {
+        Locale.current.localizedString(forIdentifier: id) ?? id
+    }
+
+    private func localeLabel(_ id: String) -> String {
+        installed.contains(id) ? "\(localeName(id)) · downloaded" : localeName(id)
+    }
+
+    private func setLocale(_ value: String) {
+        let locale = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !locale.isEmpty, locale != appState.config.appleSpeech.locale else { return }
+        appState.config.appleSpeech.locale = locale
+        appState.ipcClient?.sendConfigUpdate(section: "apple_speech", key: "locale", value: locale)
     }
 }
 
@@ -498,6 +1024,7 @@ struct AppleSpeechSection: View {
 
 struct WhisperKitSection: View {
     @Environment(AppState.self) private var appState
+    @State private var addressError: String?
 
     private let modelPresets: [(id: String, label: String)] = [
         ("large-v3-v20240930_626MB", "Best accuracy"),
@@ -508,37 +1035,19 @@ struct WhisperKitSection: View {
         ("base", "Base"),
     ]
 
+    private static let knownLanguages: Set<String> = [
+        "auto", "en", "es", "fr", "de", "pt", "it", "fa", "ar", "zh", "ja", "ko", "ru",
+    ]
+
     var body: some View {
         SettingsCard(
             icon: "server.rack",
             title: "WhisperKit settings",
-            description: "Posts 30-second clips to a local server. Supports many languages."
+            description: "Runs on this Mac with the whisperkit-cli tool, and audio stays here. For a server on another machine, use the Remote server engine instead."
         ) {
-            SettingRow(title: "Server URL") {
-                DeferredTextField(label: "URL", initialValue: appState.config.whisper.url) { value in
-                    appState.config.whisper.url = value
-                    appState.ipcClient?.sendConfigUpdate(section: "whisper", key: "url", value: value)
-                }
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 280)
-            }
-
-            SettingRow(title: "Check URL") {
-                DeferredTextField(label: "http://localhost:50060/", initialValue: appState.config.whisper.checkUrl) { value in
-                    appState.config.whisper.checkUrl = value
-                    appState.ipcClient?.sendConfigUpdate(section: "whisper", key: "check_url", value: value)
-                }
-                .textFieldStyle(.roundedBorder)
-                .frame(width: 280)
-            }
-
-            WideRow {
-                RestartNote()
-            }
-
             SettingRow(
                 title: "Preset",
-                subtitle: "Argmax recommends Large v3 626 MB for maximum multilingual accuracy."
+                subtitle: "Argmax recommends Large v3 626 MB for maximum multilingual accuracy. A model that is not on this Mac yet downloads first."
             ) {
                 Picker("Preset", selection: modelPresetBinding) {
                     ForEach(modelPresets, id: \.id) { preset in
@@ -548,16 +1057,21 @@ struct WhisperKitSection: View {
                 }
                 .pickerStyle(.menu)
                 .fixedSize()
+                .disabled(appState.isEngineOperationInFlight)
             }
 
-            SettingRow(title: "Model") {
-                DeferredTextField(label: "Model", initialValue: appState.config.whisper.model) { value in
-                    appState.config.whisper.model = value
-                    appState.ipcClient?.sendConfigUpdate(section: "whisper", key: "model", value: value)
+            SettingRow(title: "Model", subtitle: "The WhisperKit model name. A new one downloads to this Mac before it is used.") {
+                DeferredTextField(label: "Model", placeholder: "large-v3-v20240930_626MB", initialValue: appState.config.whisper.model) { value in
+                    let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+                    guard !trimmed.isEmpty else { return }
+                    appState.config.whisper.model = trimmed
+                    appState.commitModelField(section: "whisper", key: "model", value: trimmed)
                 }
                 .textFieldStyle(.roundedBorder)
                 .frame(width: 280)
             }
+
+            FieldErrorRow(section: "whisper", key: "model")
 
             SettingRow(title: "Language") {
                 Picker("Language", selection: Binding(
@@ -585,6 +1099,11 @@ struct WhisperKitSection: View {
                         Text("Japanese").tag("ja")
                         Text("Korean").tag("ko")
                         Text("Russian").tag("ru")
+                    }
+                    if !Self.knownLanguages.contains(appState.config.whisper.language) {
+                        Section("Current") {
+                            Text(currentLanguageLabel).tag(appState.config.whisper.language)
+                        }
                     }
                 }
                 .pickerStyle(.menu)
@@ -701,11 +1220,11 @@ struct WhisperKitSection: View {
                             WideRow {
                                 Text("Custom prompt")
                                     .font(Theme.Typography.bodyEmphasized)
-                                DeferredTextEditor(initialValue: appState.config.whisper.prompt) { value in
+                                DeferredTextEditor(label: "Custom prompt", initialValue: appState.config.whisper.prompt) { value in
                                     appState.config.whisper.prompt = value
                                     appState.ipcClient?.sendConfigUpdate(section: "whisper", key: "prompt", value: value)
                                 }
-                                .font(.system(size: 12))
+                                .font(Theme.Typography.body)
                                 .frame(height: 60)
                                 .overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.Surface.stroke))
                             }
@@ -727,7 +1246,74 @@ struct WhisperKitSection: View {
                     appState.ipcClient?.sendConfigUpdate(section: "whisper", key: "timeout", value: Double(v))
                 }
             }
+
+            WideRow {
+                DisclosureGroup("Advanced") {
+                    VStack(spacing: 0) {
+                        SettingRow(
+                            title: "Server address",
+                            subtitle: "Where whisperkit-cli listens on this Mac. Must use localhost. The port here is the port it starts on."
+                        ) {
+                            DeferredTextField(
+                                label: "Server address",
+                                placeholder: "http://localhost:50060/v1/audio/transcriptions",
+                                initialValue: appState.config.whisper.url,
+                                shouldAccept: acceptAddress
+                            ) { value in
+                                commitAddress(value, key: "url")
+                            }
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 260)
+                        }
+
+                        SettingRow(
+                            title: "Check address",
+                            subtitle: "Probed to see whether whisperkit-cli is running."
+                        ) {
+                            DeferredTextField(
+                                label: "Check address",
+                                placeholder: "http://localhost:50060/",
+                                initialValue: appState.config.whisper.checkUrl,
+                                shouldAccept: acceptAddress
+                            ) { value in
+                                commitAddress(value, key: "check_url")
+                            }
+                            .textFieldStyle(.roundedBorder)
+                            .frame(width: 260)
+                        }
+
+                        if let addressError {
+                            InlineNotice(kind: .warning, text: addressError)
+                                .padding(.horizontal, Theme.Spacing.l)
+                                .padding(.bottom, Theme.Spacing.s)
+                        }
+                    }
+                    .padding(.top, Theme.Spacing.xs)
+                }
+                .font(Theme.Typography.bodyEmphasized)
+            }
         }
+    }
+
+    private var currentLanguageLabel: String {
+        let code = appState.config.whisper.language
+        return Locale.current.localizedString(forLanguageCode: code).map { "\($0) (\(code))" } ?? code
+    }
+
+    /// Refuses an address the service would refuse, and says why.
+    private func acceptAddress(_ value: String) -> Bool {
+        addressError = HostRule.thisMacError(value).map { "Not saved. \($0)" }
+        return addressError == nil
+    }
+
+    private func commitAddress(_ value: String, key: String) {
+        let trimmed = value.trimmingCharacters(in: .whitespacesAndNewlines)
+        if key == "url" {
+            appState.config.whisper.url = trimmed
+        } else {
+            appState.config.whisper.checkUrl = trimmed
+        }
+        appState.ipcClient?.sendConfigUpdate(section: "whisper", key: key, value: trimmed)
     }
 
     private var modelPresetBinding: Binding<String> {
