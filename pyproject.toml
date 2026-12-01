@@ -42,7 +42,7 @@ dependencies = [
     "misaki[en]>=0.9.4",
     # Kokoro/misaki pull pydantic through spaCy. Pydantic declares the
     # exact pydantic-core ABI wheel it can import safely.
-    "pydantic==2.14.1",
+    "pydantic==2.14.4",
 ]
 
 [project.optional-dependencies]
