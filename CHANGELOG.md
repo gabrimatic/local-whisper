@@ -4,7 +4,7 @@ This changelog tracks notable Local Whisper changes.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [Unreleased]
+## [1.13.0] - 2026-12-08
 
 ### Added
 
@@ -23,6 +23,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - A failed `wh whisper` always exits non-zero with one line on stderr. Synthesis and playback errors and an unknown voice used to end with no sound and exit 0; text with no words (such as `...`) is refused instead of played as a short breath. Ctrl+C exits 130.
 - `wh whisper` with `--output` or `--speed` refuses to run against an older service that would ignore the option and play the audio aloud.
 - ⌥T shows "TTS error" when synthesis or playback fails instead of going idle without a sound.
+
+### Builds
+
+- The macOS bundle includes the menu app and native speech helper for Apple Silicon.
+- No mobile builds ship with this release; the 1.11.1 Android preview APK stays current.
 
 ## [1.12.0] - 2026-11-30
 
