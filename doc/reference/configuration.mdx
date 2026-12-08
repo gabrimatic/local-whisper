@@ -194,7 +194,10 @@ speak_shortcut = "alt+t"
 
 [kokoro_tts]
 model = "mlx-community/Kokoro-82M-bf16"
-voice = "af_sky"
+# af_heart is the most natural voice. List them all: wh whisper --voices
+voice = "af_heart"
+# Speaking rate, 0.5 to 2.0. 1.0 is the voice's natural pace.
+speed = 1.0
 ```
 
 ## Environment variables

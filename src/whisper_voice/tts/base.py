@@ -6,6 +6,12 @@ import threading
 from abc import ABC, abstractmethod
 from collections.abc import Callable
 
+from ..config.schema import DEFAULT_TTS_VOICE
+
+
+class TTSError(RuntimeError):
+    """Speech could not be produced. The message is a sentence a user can act on."""
+
 
 class TTSProvider(ABC):
     @property
@@ -24,16 +30,30 @@ class TTSProvider(ABC):
 
     @abstractmethod
     def speak(self, text: str, stop_event: threading.Event,
-              speaker: str = "af_sky",
-              on_playback_start: Callable | None = None) -> None:
+              speaker: str = DEFAULT_TTS_VOICE,
+              on_playback_start: Callable | None = None,
+              speed: float = 1.0) -> None:
         """
         Synthesize and play text. Blocks until done or stop_event is set.
 
         on_playback_start is called (once) right before the first audio chunk
         starts playing, so callers can update the UI from "Generating..." to
         "Speaking..." at the correct moment.
+
+        Raises TTSError when synthesis or playback fails. Returns quietly
+        when stop_event stops it.
         """
         ...
+
+    def render(self, text: str, stop_event: threading.Event,
+               speaker: str = DEFAULT_TTS_VOICE,
+               speed: float = 1.0):
+        """Synthesize text without playing it.
+
+        Returns ``(audio, sample_rate)``: mono float32 samples in -1..1, or
+        None when stop_event stopped it. Raises TTSError on failure.
+        """
+        raise TTSError(f"{self.name} cannot write speech to a file.")
 
     @abstractmethod
     def refresh(self, model_id: str) -> None:

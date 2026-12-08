@@ -36,6 +36,26 @@ def _interactive_config() -> None:
         from whisper_voice.shortcuts import validate_shortcut
         return validate_shortcut(value)
 
+    def _validate_tts_voice(value: str):
+        from whisper_voice.tts.voices import VoiceError, check_voice, installed_voices
+
+        try:
+            available = installed_voices(_get("kokoro_tts", "model", "mlx-community/Kokoro-82M-bf16"))
+        except VoiceError:
+            return None  # Model not on disk yet: nothing to check against.
+        try:
+            check_voice(value.strip(), available)
+        except VoiceError as exc:
+            return str(exc)
+        return None
+
+    def _validate_tts_speed(value):
+        try:
+            parse_tts_speed(value)
+        except ValueError as exc:
+            return str(exc)
+        return None
+
     def _validate_remote_url(value: str):
         from whisper_voice.engines.remote_support import RemoteConfigError, resolve_endpoint
 
@@ -47,6 +67,7 @@ def _interactive_config() -> None:
             return str(exc)
         return None
 
+    from whisper_voice.config.schema import DEFAULT_TTS_VOICE, TTS_SPEED_MAX, TTS_SPEED_MIN, parse_tts_speed
     from whisper_voice.engines import ENGINE_REGISTRY
     from whisper_voice.engines.mlx_catalog import mlx_model_ids
 
@@ -76,7 +97,8 @@ def _interactive_config() -> None:
         {"type": "choice",  "label": "Backend",          "section": "grammar",       "key": "backend",                "value": _get("grammar", "backend", "apple_intelligence"),       "options": ["apple_intelligence", "ollama", "lm_studio"]},
         {"type": "header",  "label": "Text to Speech"},
         {"type": "bool",    "label": "Enabled",          "section": "tts",           "key": "enabled",                "value": _get("tts", "enabled", False)},
-        {"type": "string",  "label": "Voice",            "section": "kokoro_tts",    "key": "voice",                  "value": _get("kokoro_tts", "voice", "af_sky"),                  "hint": "af_sky  bf_emma  am_adam"},
+        {"type": "string",  "label": "Voice",            "section": "kokoro_tts",    "key": "voice",                  "value": _get("kokoro_tts", "voice", DEFAULT_TTS_VOICE),         "hint": "af_heart  af_bella  bf_emma  (wh whisper --voices)", "validate": _validate_tts_voice},
+        {"type": "float",   "label": "Speed",            "section": "kokoro_tts",    "key": "speed",                  "value": _get("kokoro_tts", "speed", 1.0),                       "hint": f"{TTS_SPEED_MIN}-{TTS_SPEED_MAX}  1.0=normal", "validate": _validate_tts_speed},
         {"type": "string",  "label": "Shortcut",         "section": "tts",           "key": "speak_shortcut",         "value": _get("tts", "speak_shortcut", "alt+t"),                 "validate": _validate_shortcut_value},
         {"type": "header",  "label": "UI"},
         {"type": "bool",    "label": "Auto-paste",       "section": "ui",            "key": "auto_paste",             "value": _get("ui", "auto_paste", False)},
@@ -351,7 +373,7 @@ def cmd_config(args: list):
             print()
             print(f"  {C_DIM}Engine{C_RESET}      {engine_label}")
             print(f"  {C_DIM}Grammar{C_RESET}     {_on_off(data.get('grammar',{}).get('enabled',False))}  {C_DIM}{data.get('grammar',{}).get('backend','')}{C_RESET}")
-            print(f"  {C_DIM}TTS{C_RESET}         {_on_off(data.get('tts',{}).get('enabled',False))}  {C_DIM}{data.get('kokoro_tts',{}).get('voice','af_sky')}{C_RESET}")
+            print(f"  {C_DIM}TTS{C_RESET}         {_on_off(data.get('tts',{}).get('enabled',False))}  {C_DIM}{data.get('kokoro_tts',{}).get('voice','af_heart')}{C_RESET}")
             idle = data.get("service", {}).get("idle_unload_minutes", 20)
             idle_label = "never" if idle == 0 else f"{idle}m"
             print(f"  {C_DIM}Idle unload{C_RESET} {C_GREEN}{idle_label}{C_RESET}")

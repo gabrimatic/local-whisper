@@ -4,6 +4,7 @@
 Configuration schema: constants, defaults, and dataclasses.
 """
 
+import math
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Literal
@@ -25,6 +26,33 @@ VALID_HOTKEY_KEYS = frozenset({
 # Default transcription prompt. Empty by default to avoid confusing Whisper.
 # Whisper's prompt parameter is meant for vocabulary hints only, not conversational context.
 DEFAULT_WHISPER_PROMPT = ""
+
+# Kokoro voice used when none is set. af_heart is the only voice Kokoro
+# grades A: warm, natural American English.
+DEFAULT_TTS_VOICE = "af_heart"
+
+# Speaking rate range for text-to-speech. 1.0 is the voice's natural pace;
+# outside this range Kokoro slurs (slow) or clips words (fast).
+TTS_SPEED_MIN = 0.5
+TTS_SPEED_MAX = 2.0
+
+
+def parse_tts_speed(value) -> float:
+    """Return ``value`` as a speaking rate, or raise ValueError with a readable reason."""
+    if isinstance(value, bool):
+        raise ValueError(f"Speed must be a number from {TTS_SPEED_MIN} to {TTS_SPEED_MAX}, got {value!r}.")
+    try:
+        speed = float(value)
+    except (TypeError, ValueError):
+        raise ValueError(
+            f"Speed must be a number from {TTS_SPEED_MIN} to {TTS_SPEED_MAX}, got {value!r}."
+        ) from None
+    if not math.isfinite(speed) or not TTS_SPEED_MIN <= speed <= TTS_SPEED_MAX:
+        raise ValueError(
+            f"Speed must be from {TTS_SPEED_MIN} to {TTS_SPEED_MAX} (1.0 is normal), got {value}."
+        )
+    return speed
+
 
 # Default configuration
 DEFAULT_CONFIG = """# Local Whisper Configuration
@@ -362,12 +390,15 @@ speak_shortcut = "alt+t"
 # Kokoro model from mlx-community (downloaded by setup.sh, runs fully offline)
 model = "mlx-community/Kokoro-82M-bf16"
 
-# Voice preset — prefix encodes language and gender:
-#   American female: af_heart, af_bella, af_nova, af_sky, af_sarah, af_nicole
-#   British female:  bf_alice, bf_emma (default)
-#   American male:   am_adam, am_echo, am_eric, am_liam
-#   British male:    bm_daniel, bm_george
-voice = "af_sky"
+# Voice preset. The prefix encodes language and gender (af = American female,
+# am = American male, bf = British female, bm = British male). The most
+# natural voices: af_heart (default), af_bella, af_nicole, bf_emma.
+# List every voice on this Mac with: wh whisper --voices
+voice = "af_heart"
+
+# Speaking rate: 1.0 is the voice's natural pace, 0.5 is half speed, 2.0 is
+# double. Allowed range 0.5 to 2.0. wh whisper --speed overrides it per call.
+speed = 1.0
 
 [replacements]
 # Apply text replacements after transcription (and grammar correction if enabled).
@@ -593,7 +624,8 @@ class TTSConfig:
 class KokoroTTSConfig:
     """Kokoro TTS provider configuration."""
     model: str = "mlx-community/Kokoro-82M-bf16"
-    voice: str = "af_sky"
+    voice: str = DEFAULT_TTS_VOICE
+    speed: float = 1.0
 
 
 @dataclass

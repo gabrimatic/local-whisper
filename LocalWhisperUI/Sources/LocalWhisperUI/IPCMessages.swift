@@ -524,7 +524,7 @@ struct TTSConfig: Codable, Sendable {
 
 struct KokoroTTSConfig: Codable, Sendable {
     var model: String = "mlx-community/Kokoro-82M-bf16"
-    var voice: String = "af_sky"
+    var voice: String = "af_heart"
 
     enum CodingKeys: String, CodingKey { case model, voice }
 

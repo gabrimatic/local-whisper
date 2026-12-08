@@ -15,29 +15,50 @@ Settings -> Voice shows the voice's download size, then progress with Cancel, an
 | --- | --- |
 | Keyboard | Select text and press `Option+T`. Press `Option+T` again, Esc, or start recording to stop. |
 | CLI | `wh whisper "text"` |
-| CLI with voice | `wh whisper --voice af_bella "text"` |
+| CLI with voice and speed | `wh whisper --voice af_bella --speed 1.2 "text"` |
+| CLI to a WAV file | `wh whisper --output reply.wav "text"` |
+| CLI to stdout | `wh whisper --output - "text" > reply.wav` |
+| List voices | `wh whisper --voices` |
 | stdin | `echo "hello" \| wh whisper` |
 
 The overlay shows generation and speaking states.
 
+## Speed
+
+`[kokoro_tts] speed` sets the speaking rate for the shortcut and the CLI: `1.0` is the voice's natural pace, `0.5` half speed, `2.0` double. A value outside 0.5 to 2.0 falls back to `1.0` with a warning. `--speed` overrides it for one call.
+
+## WAV output
+
+`--output FILE` renders the speech without playing it, so another program can play it through its own audio engine. `--output -` writes the WAV to stdout and refuses to write to a terminal.
+
+| Property | Value |
+| --- | --- |
+| Container | WAV (RIFF) |
+| Sample rate | 24000 Hz (Kokoro's native rate) |
+| Channels | 1 (mono) |
+| Samples | 16-bit signed PCM, little-endian |
+
+The file is written whole or not at all, and an existing file is replaced.
+
+## Errors
+
+Every failed `wh whisper` exits non-zero with one line on stderr: service not running, text-to-speech off, voice not downloaded, unknown voice, speed out of range, text with no words, or an output path that cannot be written. Ctrl+C exits 130 and writes nothing.
+
 ## Voices
 
-| Voice | ID | Type |
-| --- | --- | --- |
-| Heart | `af_heart` | American female |
-| Bella | `af_bella` | American female |
-| Nova | `af_nova` | American female |
-| Sky | `af_sky` | American female, default |
-| Sarah | `af_sarah` | American female |
-| Nicole | `af_nicole` | American female |
-| Alice | `bf_alice` | British female |
-| Emma | `bf_emma` | British female |
-| Adam | `am_adam` | American male |
-| Echo | `am_echo` | American male |
-| Eric | `am_eric` | American male |
-| Liam | `am_liam` | American male |
-| Daniel | `bm_daniel` | British male |
-| George | `bm_george` | British male |
+The default is Heart (`af_heart`), the only voice Kokoro grades A: warm, natural American English. `wh whisper --voices` lists every voice on this Mac with its language and marks the default, the most natural voices, and the one in use.
+
+| Voice | ID | Type | Kokoro grade |
+| --- | --- | --- | --- |
+| Heart | `af_heart` | American female, default | A |
+| Bella | `af_bella` | American female | A- |
+| Nicole | `af_nicole` | American female | B- |
+| Emma | `bf_emma` | British female | B- |
+| Michael | `am_michael` | American male | C+ |
+| Fenrir | `am_fenrir` | American male | C+ |
+| George | `bm_george` | British male | C |
+
+Kokoro also ships Spanish, French, Hindi, Italian, and Brazilian Portuguese voices. Japanese and Mandarin voices need text packages this install does not include, so `--voice` refuses them.
 
 ## Configuration
 
@@ -49,7 +70,8 @@ speak_shortcut = "alt+t"
 
 [kokoro_tts]
 model = "mlx-community/Kokoro-82M-bf16"
-voice = "af_sky"
+voice = "af_heart"
+speed = 1.0
 ```
 
 The provider registry lives in `src/whisper_voice/tts/__init__.py`.

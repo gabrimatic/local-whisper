@@ -10,11 +10,16 @@ from collections.abc import Callable
 import numpy as np
 import sounddevice as sd
 
+from ..config.schema import DEFAULT_TTS_VOICE, parse_tts_speed
 from ..utils import log
-from .base import TTSProvider
+from .base import TTSError, TTSProvider
+from .voices import VoiceError, check_voice, voices_in_folder
 
 _MAX_CHARS = 2000
+# Playback runs at 48 kHz (Kokoro's 24 kHz upsampled 2x) to match common
+# output devices. Rendered files keep Kokoro's native 24 kHz.
 _SAMPLE_RATE = 48000
+RENDER_SAMPLE_RATE = 24000
 
 
 class KokoroTTSProvider(TTSProvider):
@@ -29,11 +34,14 @@ class KokoroTTSProvider(TTSProvider):
     def __init__(self) -> None:
         self._model_id: str = ""
         self._model = None
+        self._voices: list[str] = []
         self._lock = threading.Lock()
         self._speak_lock = threading.Lock()
         # Separate lock for the actual model load. Held across the expensive
         # from_pretrained() call so only one thread pays the download cost.
         self._load_lock = threading.Lock()
+        # Why the last load failed, as a sentence the user can act on.
+        self.last_error: str = ""
 
     @property
     def name(self) -> str:
@@ -79,68 +87,136 @@ class KokoroTTSProvider(TTSProvider):
 
                 path = kokoro_model_spec(model_id).load_path
             except ValueError as e:
-                log(f"Kokoro model setting is not usable: {e}", "ERR")
+                self.last_error = f"The Kokoro model setting is not usable: {e}"
+                log(self.last_error, "ERR")
                 return False
             if path is None:
-                log(
-                    "The Kokoro voice is not on this Mac yet. "
-                    "Turn text-to-speech on in Settings to download it.",
-                    "ERR",
+                self.last_error = (
+                    "The Kokoro voice is not on this Mac yet. Download it with: wh models download kokoro"
                 )
+                log(self.last_error, "ERR")
                 return False
             try:
                 log(f"Loading Kokoro model: {model_id}...", "INFO")
                 from kokoro_mlx import KokoroTTS
                 model = KokoroTTS.from_pretrained(str(path))
+                voices = voices_in_folder(path)
                 with self._lock:
                     if self._model is not None and self._model_id != model_id:
                         self._release_model_locked()
                     self._model = model
                     self._model_id = model_id
+                    self._voices = voices
+                self.last_error = ""
                 log("Kokoro model loaded", "OK")
                 return True
             except ImportError:
-                log("kokoro-mlx not available — run: pip install git+https://github.com/gabrimatic/kokoro-mlx", "ERR")
+                self.last_error = "kokoro-mlx is not installed. Repair the install with: wh doctor --fix"
+                log(self.last_error, "ERR")
                 return False
             except Exception as e:
-                log(f"Failed to load Kokoro model: {e}", "ERR")
+                self.last_error = f"The Kokoro model could not load: {e}"
+                log(self.last_error, "ERR")
                 return False
+
+    def _ready_model(self, speaker: str, speed: float):
+        """Load the model and check the voice and speed. Returns the model."""
+        try:
+            parse_tts_speed(speed)
+        except ValueError as e:
+            raise TTSError(str(e)) from None
+        with self._lock:
+            model_id = self._model_id
+        if not self._load_model(model_id):
+            raise TTSError(self.last_error or "The Kokoro model could not load.")
+        with self._lock:
+            model = self._model
+            voices = list(self._voices)
+        if model is None:
+            raise TTSError("The Kokoro model was unloaded. Try again.")
+        # With no voice list read from disk, kokoro-mlx names a missing
+        # voice file itself.
+        if voices or not speaker:
+            try:
+                check_voice(speaker, voices)
+            except VoiceError as e:
+                raise TTSError(str(e)) from None
+        return model
 
     def speak(
         self,
         text: str,
         stop_event: threading.Event,
-        speaker: str = "af_sky",
+        speaker: str = DEFAULT_TTS_VOICE,
         on_playback_start: Callable | None = None,
+        speed: float = 1.0,
     ) -> None:
         if not text.strip():
             return
 
-        with self._lock:
-            model_id = self._model_id
-
-        if not self._load_model(model_id):
-            return
-
-        with self._lock:
-            model = self._model
-        if model is None:
-            return
+        model = self._ready_model(speaker, speed)
 
         with self._speak_lock:
             try:
                 chunks = _split_text(text, _MAX_CHARS)
                 first_chunk = True
+                played = False
                 for chunk in chunks:
                     if stop_event.is_set():
                         return
-                    _synthesize_and_play(
+                    played = _synthesize_and_play(
                         model, chunk, speaker, stop_event,
                         on_playback_start=on_playback_start if first_chunk else None,
-                    )
+                        speed=speed,
+                    ) or played
                     first_chunk = False
+                if not played and not stop_event.is_set():
+                    raise TTSError("The text produced no speech. Check that it contains words.")
             finally:
                 _clear_runtime_cache()
+
+    def render(
+        self,
+        text: str,
+        stop_event: threading.Event,
+        speaker: str = DEFAULT_TTS_VOICE,
+        speed: float = 1.0,
+    ):
+        """Synthesize to memory at RENDER_SAMPLE_RATE without playing."""
+        if not text.strip():
+            raise TTSError("There is no text to speak.")
+
+        model = self._ready_model(speaker, speed)
+
+        # Share the speak lock: kokoro-mlx streaming is not safe to run twice
+        # at once on one model. Keep checking stop while waiting for it.
+        while not self._speak_lock.acquire(timeout=0.1):
+            if stop_event.is_set():
+                return None
+        try:
+            pieces: list[np.ndarray] = []
+            for chunk in _split_text(text, _MAX_CHARS):
+                for audio in model.generate_stream(
+                    chunk, voice=speaker, speed=speed, sample_rate=RENDER_SAMPLE_RATE
+                ):
+                    if stop_event.is_set():
+                        return None
+                    audio = np.asarray(audio, dtype=np.float32).reshape(-1)
+                    if audio.size:
+                        pieces.append(audio)
+            if stop_event.is_set():
+                return None
+            if not pieces:
+                raise TTSError("The text produced no speech. Check that it contains words.")
+            return np.concatenate(pieces), RENDER_SAMPLE_RATE
+        except TTSError:
+            raise
+        except Exception as e:
+            log(f"Kokoro synthesis error: {e}", "ERR")
+            raise TTSError(f"Speech synthesis failed: {e}") from e
+        finally:
+            self._speak_lock.release()
+            _clear_runtime_cache()
 
     def unload(self) -> None:
         """Release model from RAM. Will lazy-reload on next speak()."""
@@ -164,6 +240,7 @@ class KokoroTTSProvider(TTSProvider):
         except Exception:
             pass
         self._model = None
+        self._voices = []
 
 
 def _clear_runtime_cache() -> None:
@@ -186,14 +263,20 @@ def _synthesize_and_play(
     voice: str,
     stop_event: threading.Event,
     on_playback_start: Callable | None = None,
-) -> None:
+    speed: float = 1.0,
+) -> bool:
+    """Synthesize and play one piece of text. Returns True if audio played.
+
+    Raises TTSError when synthesis or playback fails.
+    """
     audio_q: queue.Queue[np.ndarray | None] = queue.Queue()
     first_chunk_ready = threading.Event()
     finished = threading.Event()
+    errors: list[Exception] = []
 
     def _produce() -> None:
         try:
-            for audio in model.generate_stream(text, voice=voice, sample_rate=_SAMPLE_RATE):
+            for audio in model.generate_stream(text, voice=voice, speed=speed, sample_rate=_SAMPLE_RATE):
                 if stop_event.is_set():
                     return
                 audio = np.asarray(audio, dtype=np.float32)
@@ -204,6 +287,7 @@ def _synthesize_and_play(
                     first_chunk_ready.set()
         except Exception as e:
             log(f"Kokoro synthesis error: {e}", "ERR")
+            errors.append(e)
         finally:
             audio_q.put(None)
             first_chunk_ready.set()
@@ -213,11 +297,15 @@ def _synthesize_and_play(
 
     # Wait for at least one chunk before opening the audio stream.
     first_chunk_ready.wait()
-    if stop_event.is_set() or audio_q.empty():
+    if stop_event.is_set():
         producer.join(timeout=2.0)
-        return
+        return False
+    if errors:
+        producer.join(timeout=2.0)
+        raise TTSError(f"Speech synthesis failed: {errors[0]}")
 
     playback_started = False
+    playback_error: Exception | None = None
     write_size = _SAMPLE_RATE // 10  # 100ms pieces
 
     try:
@@ -248,8 +336,14 @@ def _synthesize_and_play(
                     stream.write(piece.reshape(-1, 1))
     except Exception as e:
         log(f"Kokoro playback error: {e}", "ERR")
+        playback_error = e
 
     producer.join(timeout=2.0)
+    if playback_error is not None:
+        raise TTSError(f"Could not play the audio: {playback_error}")
+    if errors and not stop_event.is_set():
+        raise TTSError(f"Speech synthesis failed: {errors[0]}")
+    return playback_started
 
 
 def _split_text(text: str, max_chars: int) -> list[str]:

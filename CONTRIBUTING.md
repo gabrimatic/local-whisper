@@ -89,7 +89,8 @@ src/whisper_voice/
 │   └── mutations.py       # add/remove replacement, update field
 ├── tts/
 │   ├── base.py            # TTSProvider base
-│   └── kokoro_tts.py      # Kokoro provider (MLX)
+│   ├── kokoro_tts.py      # Kokoro provider (MLX)
+│   └── voices.py          # Voice names, labels, and checks (no audio imports)
 ├── engines/
 │   ├── base.py            # TranscriptionEngine base + capabilities
 │   ├── parakeet.py        # Parakeet-TDT v3 (default, MLX)

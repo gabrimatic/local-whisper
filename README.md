@@ -296,26 +296,44 @@ Use it from the keyboard or CLI:
 
 The overlay shows "Generating speech..." during synthesis, then "Speaking..." during playback. The shortcut is configurable via `tts.speak_shortcut` in config.
 
+### Speed
+
+`[kokoro_tts] speed` sets the speaking rate for the shortcut and the CLI: `1.0` is the voice's natural pace, `0.5` half speed, `2.0` double. A value outside 0.5 to 2.0 falls back to `1.0` with a warning. Override it per call:
+
+```bash
+wh whisper --speed 1.2 "text"
+```
+
+### Write to a file
+
+`--output` renders the speech without playing it, so another program can play it through its own audio engine:
+
+```bash
+wh whisper --voice af_heart --speed 1.1 --output reply.wav "text"
+wh whisper --output - "text" > reply.wav   # - writes the WAV to stdout
+```
+
+The WAV is 24 kHz (Kokoro's native rate), mono, 16-bit signed PCM. The file is written whole or not at all, and an existing file is replaced. `--output -` refuses to write to a terminal.
+
+Every failed `wh whisper` exits non-zero with one line on stderr: service not running, text-to-speech off, voice not downloaded, unknown voice, speed out of range, text with no words, or an output path that cannot be written. Ctrl+C exits 130 and writes nothing.
+
 ### Voices
 
-Multiple presets available. Default is Sky (`af_sky`).
+The default is Heart (`af_heart`), the only voice Kokoro grades A: warm, natural American English. List every voice on this Mac with `wh whisper --voices`.
 
-| Voice | ID | Type |
-|-------|-----|------|
-| Heart | `af_heart` | American female |
-| Bella | `af_bella` | American female |
-| Nova | `af_nova` | American female |
-| Sky | `af_sky` (default) | American female |
-| Sarah | `af_sarah` | American female |
-| Nicole | `af_nicole` | American female |
-| Alice | `bf_alice` | British female |
-| Emma | `bf_emma` | British female |
-| Adam | `am_adam` | American male |
-| Echo | `am_echo` | American male |
-| Eric | `am_eric` | American male |
-| Liam | `am_liam` | American male |
-| Daniel | `bm_daniel` | British male |
-| George | `bm_george` | British male |
+The most natural English voices, by Kokoro's own grade:
+
+| Voice | ID | Type | Grade |
+|-------|-----|------|-------|
+| Heart | `af_heart` (default) | American female | A |
+| Bella | `af_bella` | American female | A- |
+| Nicole | `af_nicole` | American female | B- |
+| Emma | `bf_emma` | British female | B- |
+| Michael | `am_michael` | American male | C+ |
+| Fenrir | `am_fenrir` | American male | C+ |
+| George | `bm_george` | British male | C |
+
+Kokoro also ships Spanish, French, Hindi, Italian, and Brazilian Portuguese voices, which `wh whisper --voices` lists. Japanese and Mandarin voices need text packages this install does not include.
 
 ---
 
@@ -402,7 +420,9 @@ wh replace export rules.csv   # Write current rules to a file
 wh replace test "gonna say this"  # Preview what the current rules produce
 
 wh whisper "text"   # Speak text aloud via Kokoro TTS
-wh whisper --voice af_bella "text"
+wh whisper --voice af_bella --speed 1.2 "text"
+wh whisper --output reply.wav "text"   # Write a WAV (24 kHz mono 16-bit) instead of playing
+wh whisper --voices # List the voices on this Mac
 echo "hello" | wh whisper
 
 wh listen           # Record until Ctrl+C (10 minute cap), output transcription
@@ -515,6 +535,7 @@ Common fields:
 | `[service]` | Idle model unload timing for memory versus next-dictation latency |
 | `[ui]` | Overlay, sounds, notifications, and auto-paste |
 | `[tts]` | Text-to-speech toggle and shortcut |
+| `[kokoro_tts]` | Voice and speaking speed |
 
 See [Configuration reference](https://gabrimatic.github.io/local-whisper/reference/configuration/) for the full TOML reference.
 
@@ -862,7 +883,8 @@ local-whisper/
     ├── tts_processor.py    # TTS shortcut handler
     ├── tts/
     │   ├── base.py         # TTSProvider base
-    │   └── kokoro_tts.py   # Kokoro provider (MLX)
+    │   ├── kokoro_tts.py   # Kokoro provider (MLX)
+    │   └── voices.py       # Voice names, labels, and checks
     ├── engines/
     │   ├── base.py             # TranscriptionEngine base + capabilities
     │   ├── parakeet.py         # Parakeet-TDT v3 (MLX, default)

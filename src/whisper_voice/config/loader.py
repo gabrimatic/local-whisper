@@ -13,11 +13,14 @@ from urllib.parse import urlparse
 
 from . import schema as _schema
 from .schema import (
+    DEFAULT_TTS_VOICE,
     Config,
+    KokoroTTSConfig,
     MLXConfig,
     RemoteConfig,
     ShortcutsConfig,
     TTSConfig,
+    parse_tts_speed,
 )
 
 
@@ -287,6 +290,17 @@ def _validate_config(config: Config):
     if not isinstance(config.tts.speak_shortcut, str):
         print("Config warning: [tts] speak_shortcut must be a string — using default", file=sys.stderr)
         config.tts.speak_shortcut = TTSConfig().speak_shortcut
+
+    voice = config.kokoro_tts.voice.strip() if isinstance(config.kokoro_tts.voice, str) else ""
+    if not voice:
+        print(f"Config warning: [kokoro_tts] voice is empty. Using {DEFAULT_TTS_VOICE}.", file=sys.stderr)
+        voice = DEFAULT_TTS_VOICE
+    config.kokoro_tts.voice = voice
+    try:
+        config.kokoro_tts.speed = parse_tts_speed(config.kokoro_tts.speed)
+    except ValueError as exc:
+        print(f"Config warning: [kokoro_tts] {exc} Using 1.0.", file=sys.stderr)
+        config.kokoro_tts.speed = KokoroTTSConfig().speed
 
     cleaned_rules = {}
     for spoken, replacement in config.replacements.rules.items():

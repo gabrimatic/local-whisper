@@ -2,13 +2,35 @@
 # Copyright (c) 2025-2026 Soroush Yousefpour
 """Commands mixin: CLI command socket handlers (whisper, listen, transcribe)."""
 
+import base64
+import io
 import threading
+import wave
 from pathlib import Path
 
 import numpy as np
 
 from .app_pipeline import NO_SPEECH
 from .long_session import gap_marker
+
+# Command options this service supports (answered by the "capabilities" action).
+SERVICE_FEATURES = ("whisper_output", "whisper_speed")
+
+# Raw WAV bytes per "audio" frame on the command socket (base64 makes each
+# JSON line about 350 KB).
+_AUDIO_FRAME_BYTES = 256 * 1024
+
+
+def _wav_bytes(audio: np.ndarray, sample_rate: int) -> bytes:
+    """Encode mono float32 samples as a 16-bit PCM WAV file."""
+    pcm = (np.clip(np.asarray(audio, dtype=np.float32), -1.0, 1.0) * 32767.0).astype("<i2")
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wav:
+        wav.setnchannels(1)
+        wav.setsampwidth(2)
+        wav.setframerate(int(sample_rate))
+        wav.writeframes(pcm.tobytes())
+    return buf.getvalue()
 
 
 class CommandsMixin:
@@ -34,6 +56,10 @@ class CommandsMixin:
             self._cmd_transcribe(request, send, stop_event)
         elif action == "status":
             self._cmd_status(send)
+        elif action == "capabilities":
+            # Options this service understands, so a newer CLI can refuse
+            # instead of having them ignored by an older service.
+            send({"type": "done", "success": True, "features": list(SERVICE_FEATURES)})
         elif action == "reload_config":
             self._cmd_reload_config(send)
         elif action == "stop":
@@ -142,17 +168,50 @@ class CommandsMixin:
         })
 
     def _cmd_whisper(self, request: dict, send: callable, stop_event: threading.Event):
-        """Speak text aloud via TTS."""
+        """Speak text aloud via TTS, or send it back as a WAV file.
+
+        Request keys: ``text``; optional ``voice``, ``speed`` (TTS_SPEED_MIN
+        to TTS_SPEED_MAX, default [kokoro_tts] speed) and ``output``. With
+        ``output="wav"`` nothing plays: the service answers with ``audio``
+        frames (base64 pieces of one WAV file, mono 16-bit PCM at 24 kHz)
+        followed by ``done``.
+        """
+        from .config import parse_tts_speed
+
         if self._touch_model_activity() is False:
             send({"type": "error", "message": "Model reload failed"})
             return
-        text = request.get("text", "").strip()
-        if not text:
+        text = request.get("text", "")
+        if not isinstance(text, str) or not text.strip():
             send({"type": "error", "message": "No text provided"})
+            return
+        text = text.strip()
+        # Kokoro turns text like "..." into a short breath; refuse instead.
+        if not any(ch.isalnum() for ch in text):
+            send({"type": "error", "message": "The text has no words to speak."})
+            return
+
+        output = request.get("output") or None
+        if output not in (None, "wav"):
+            send({"type": "error", "message": f"Unknown output format {output!r}. The only format is \"wav\"."})
+            return
+        voice = request.get("voice") or self.config.kokoro_tts.voice
+        if not isinstance(voice, str):
+            send({"type": "error", "message": "The voice must be a voice name, for example af_heart."})
+            return
+        voice = voice.strip()
+        speed = request.get("speed")
+        try:
+            speed = parse_tts_speed(self.config.kokoro_tts.speed if speed is None else speed)
+        except ValueError as e:
+            send({"type": "error", "message": str(e)})
             return
 
         if not self.config.tts.enabled:
-            send({"type": "error", "message": "TTS is disabled in config"})
+            send({
+                "type": "error",
+                "message": "Text-to-speech is off. Turn it on in Settings > Voice, or with: wh config",
+            })
             return
 
         send({"type": "started", "action": "whisper"})
@@ -168,22 +227,46 @@ class CommandsMixin:
                 provider.start()
 
             if provider is None:
-                send({"type": "error", "message": "TTS provider unavailable"})
+                send({"type": "error", "message": "The text-to-speech provider could not start. See: wh log"})
                 return
 
-            voice = request.get("voice") or self.config.kokoro_tts.voice
             provider.refresh(self.config.kokoro_tts.model)
             if not provider.ensure_loaded(self.config.kokoro_tts.model):
                 send({
                     "type": "error",
-                    "message": "The text-to-speech voice is not ready. Turn text-to-speech on in Settings to download it.",
+                    "message": getattr(provider, "last_error", "")
+                    or "The text-to-speech voice is not ready. Download it with: wh models download kokoro",
                 })
                 return
-            provider.speak(text, stop_event, speaker=voice)
 
+            if output == "wav":
+                rendered = provider.render(text, stop_event, speaker=voice, speed=speed)
+                if rendered is None or stop_event.is_set():
+                    send({"type": "error", "message": "Stopped before the audio was complete."})
+                    return
+                audio, sample_rate = rendered
+                wav = _wav_bytes(audio, sample_rate)
+                for i in range(0, len(wav), _AUDIO_FRAME_BYTES):
+                    send({"type": "audio", "data": base64.b64encode(wav[i:i + _AUDIO_FRAME_BYTES]).decode("ascii")})
+                send({
+                    "type": "done",
+                    "success": True,
+                    "format": "wav",
+                    "sample_rate": sample_rate,
+                    "channels": 1,
+                    "sample_width": 2,
+                    "duration": round(len(audio) / sample_rate, 3),
+                    "bytes": len(wav),
+                })
+                return
+
+            provider.speak(text, stop_event, speaker=voice, speed=speed)
+            if stop_event.is_set():
+                send({"type": "error", "message": "Stopped before the speech finished."})
+                return
             send({"type": "done", "success": True})
         except Exception as e:
-            send({"type": "error", "message": str(e)})
+            send({"type": "error", "message": str(e) or type(e).__name__})
         finally:
             # A provider made just for this request holds a loaded model.
             if own_provider is not None:

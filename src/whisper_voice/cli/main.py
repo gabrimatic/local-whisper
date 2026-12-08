@@ -55,7 +55,9 @@ def _print_help():
             ("wh log",             "Tail service log"),
         ]),
         ("Voice", [
-            ("wh whisper \"text\" [--voice N]", "Speak text aloud via Kokoro TTS (accepts stdin)"),
+            ("wh whisper \"text\" [--voice N] [--speed X]", "Speak text aloud via Kokoro TTS (accepts stdin)"),
+            ("wh whisper \"text\" --output FILE|-", "Write the speech as a WAV file (24 kHz mono 16-bit), - for stdout"),
+            ("wh whisper --voices", "List the Kokoro voices on this Mac"),
             ("wh listen [secs] [--raw]", "Record from mic, output transcription (0 = until Ctrl+C)"),
             ("wh transcribe <file> [--raw]", "Transcribe an audio file"),
         ]),

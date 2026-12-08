@@ -164,6 +164,7 @@ class TTSProcessor:
                 self._stop_event,
                 speaker=cfg.kokoro_tts.voice,
                 on_playback_start=_on_playback_start,
+                speed=cfg.kokoro_tts.speed,
             )
 
             if self._stop_event.is_set():

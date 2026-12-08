@@ -96,11 +96,14 @@ wh transcribe --raw audio.wav
 
 ```bash
 wh whisper "hello"
-wh whisper --voice af_bella "hello"
+wh whisper --voice af_bella --speed 1.2 "hello"
+wh whisper --output reply.wav "hello"   # WAV, 24 kHz mono 16-bit, nothing plays
+wh whisper --output - "hello" > reply.wav
+wh whisper --voices
 echo "hello" | wh whisper
 ```
 
-Text-to-speech uses Kokoro MLX in process after the model is installed. No local TTS server is required.
+Text-to-speech uses Kokoro MLX in process after the model is installed. No local TTS server is required. `--speed` takes 0.5 to 2.0 (default `[kokoro_tts] speed`, 1.0). A failed call exits non-zero with one line on stderr; Ctrl+C exits 130. Details: [Text-to-speech](/product/tts).
 
 ## Replacements
 
