@@ -588,12 +588,12 @@ void main() {
 /// mic button plays a looping breathing-halo animation and that tab stays
 /// mounted via the app's IndexedStack, so an animation is always pending and
 /// vanilla `pumpAndSettle()` never settles. History and model packs are real
-/// files, so each frame also gives the real event loop a moment to finish
-/// file reads and writes.
+/// files written with flush, so each frame also gives the real event loop
+/// time to finish file reads and writes, enough for a slow CI disk.
 Future<void> _settle(WidgetTester tester) async {
   for (var i = 0; i < 12; i++) {
     await tester.runAsync(() async {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
+      await Future<void>.delayed(const Duration(milliseconds: 50));
     });
     await tester.pump(const Duration(milliseconds: 100));
   }
