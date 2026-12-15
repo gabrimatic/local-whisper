@@ -140,6 +140,13 @@ def _interactive_config() -> None:
         {"type": "float",   "label": "Pre-buffer",       "section": "audio",         "key": "pre_buffer",             "value": _get("audio", "pre_buffer", 0.0),                       "hint": "sec  0=off", "validate": _validate_range("Pre-buffer", 0, 1)},
     ]
 
+    _SHORTCUT_NAMES = {
+        "speak_shortcut": "Read aloud",
+        "proofread": "Proofread",
+        "rewrite": "Rewrite",
+        "prompt_engineer": "Prompt engineer",
+    }
+
     selectable = [i for i, it in enumerate(ITEMS) if it["type"] != "header"]
     cursor  = [0]   # index into selectable
     vtop    = [0]   # first ITEMS index shown in viewport
@@ -330,6 +337,19 @@ def _interactive_config() -> None:
             if error:
                 # The row keeps the value that is still in the config.
                 return (str(error), YL)
+        if item.get("key") in _SHORTCUT_NAMES:
+            # The service ignores a combo that another action already uses,
+            # so refuse it here instead of reporting it saved.
+            from whisper_voice.shortcuts import normalize_shortcut
+
+            wanted = normalize_shortcut(new_value)
+            for other in ITEMS:
+                if other is item or other.get("key") not in _SHORTCUT_NAMES:
+                    continue
+                if wanted and normalize_shortcut(str(other["value"])) == wanted:
+                    return (f"{wanted} is already used by {_SHORTCUT_NAMES[other['key']]}.", YL)
+            # Same spelling the menu app saves ("Shift+Control+R" -> "ctrl+shift+r").
+            new_value = wanted
         item["value"] = new_value
         return _saved_message(_save(item))
 
