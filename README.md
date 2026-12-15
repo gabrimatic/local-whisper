@@ -705,7 +705,7 @@ If idle model unload is enabled, Local Whisper can release the model from RAM wh
 <details>
 <summary><strong>Model download failed or stopped</strong></summary>
 
-Press Download again or run `wh models download <name>`. The download continues from the last byte. The error says why it stopped: no internet, model not found, needs an approved Hugging Face account, or not enough disk space (Local Whisper keeps 1 GB free beyond the model). `wh models` shows every model with its state, size, and location. If a downloaded model no longer loads, `wh models download <name>` checks its files and fetches the missing or damaged ones again.
+Press Download again or run `wh models download <name>`. The download continues from the last byte. The error says why it stopped: no internet, model not found, needs an approved Hugging Face account, or not enough disk space (Local Whisper keeps 1 GB free beyond the model). `wh models` shows every model with its state, size, and location. If a downloaded model no longer loads, press Retry on its card in Settings or run `wh models download <name>`: both check its files and fetch the missing or damaged ones again.
 
 </details>
 

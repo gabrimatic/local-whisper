@@ -8,6 +8,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- Long recordings and long read-aloud texts no longer run the Mac out of memory. The MLX runtime kept every freed buffer, so two minutes of Qwen3-ASR audio held about 20 GB, a ten-minute file or a ten-minute Kokoro read-aloud reached 36 GB and more, macOS started closing other processes, and the service died. The service now caps that cache at 1 GB for Parakeet, the Model library, Qwen3-ASR, and Kokoro. The same ten-minute file peaks at 4 to 8 GB depending on the engine, and Qwen3-ASR and Kokoro finish sooner.
+- Settings -> Vocabulary opens at once with a large replacement list. With a few thousand imported rules the menu app froze at full CPU, because every row was built up front.
+- Retry on a model card in Settings repairs a model whose files are damaged on disk: after a failed load, the next attempt checks the files against the copy's own version and fetches the damaged ones again. It used to fail the same way every time.
+- Replay tutorial starts on the first page. After finishing the tutorial once, it reopened on the last page.
+- Activity counts words the way `wh stats` does. "don't" was split in two, so the panel showed a higher total than the CLI and listed "don" as a top word.
+- VoiceOver reads slider and stepper names once instead of twice, and says "Speak shortcut" instead of "Speak shortcut shortcut".
+- `wh doctor` names the Python of this install in its spaCy hint. A bare `python -m spacy download` pointed at a different interpreter on Homebrew and source installs.
 - Spoken punctuation no longer doubles the marks the engine adds on its own. "lazy dog, period. New line." used to come out as "lazy dog,.." and "walk, question mark." as "walk,?."; it is now "lazy dog." with a line break and "walk?". "scratch that" also takes the engine's trailing mark with it.
 - Whisper large-v3 turbo in the Model library, and remote servers that take a prompt, keep sentence-ending punctuation and capitals when Vocabulary rules are on. The hint list ended without a full stop, and Whisper copied that style.
 - `wh doctor --report` no longer contains the second and later lines of a dictation with line breaks. The service now writes every log entry on one line, and the report drops the lines an older entry ran onto.
