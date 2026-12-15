@@ -199,10 +199,11 @@ struct MenuBarPanel: View {
                 } label: {
                     Text(engineMenuTitle)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .menuStyle(.button)
                 .controlSize(.small)
-                .fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
                 .disabled(!appState.canStartEngineChange)
                 .accessibilityLabel("Engine")
                 .accessibilityValue(engineMenuTitle)
@@ -224,10 +225,11 @@ struct MenuBarPanel: View {
                 } label: {
                     Text(grammarMenuTitle)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .menuStyle(.button)
                 .controlSize(.small)
-                .fixedSize()
+                .fixedSize(horizontal: false, vertical: true)
                 .disabled(appState.connectionState != .connected)
                 .accessibilityLabel("Grammar")
                 .accessibilityValue(grammarMenuTitle)
@@ -1077,8 +1079,14 @@ private struct PanelPickerRow<Control: View>: View {
                 .foregroundStyle(Theme.TextColor.secondary)
                 .frame(width: 16)
                 .accessibilityHidden(true)
+            // The title keeps its width. A long control title ("Model library
+            // (Whisper large-v3 turbo)") used to squeeze it into one or two
+            // letters per line; now the control gives way and truncates.
             Text(title)
                 .font(Theme.Typography.body)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .layoutPriority(1)
                 .accessibilityHidden(true)
             Spacer(minLength: Theme.Spacing.s)
             control()
@@ -1101,9 +1109,13 @@ private struct RecentRow: View {
         HStack(spacing: 2) {
             Button(action: onCopy) {
                 HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.s) {
+                    // "Yesterday" is wider than the column; shrink it a
+                    // little instead of breaking it into "Yester-" / "day".
                     Text(timeAgo(entry.timestamp))
                         .font(Theme.Typography.monoSmall)
                         .foregroundStyle(Theme.TextColor.secondary)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.75)
                         .frame(width: 58, alignment: .leading)
                     Text(truncated(entry.text, limit: 64))
                         .font(Theme.Typography.body)

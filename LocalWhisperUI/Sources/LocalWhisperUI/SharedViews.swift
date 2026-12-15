@@ -409,10 +409,16 @@ struct DownloadProgressBar: View {
                     .font(Theme.Typography.captionEmphasized)
                     .foregroundStyle(tone.color)
                 Spacer(minLength: Theme.Spacing.s)
+                // In the narrow menu panel "1.61 GB of 4.08 GB · 39%" does
+                // not fit beside the phase; shrink it a little instead of
+                // cutting off the percent.
                 Text(byteLabel)
                     .font(Theme.Typography.mono)
                     .foregroundStyle(Theme.TextColor.secondary)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.75)
+                    .layoutPriority(1)
             }
 
             if progress.isActive {
