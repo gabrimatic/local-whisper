@@ -119,8 +119,24 @@ class SwitchingMixin:
         except Exception as rollback_err:
             log(f"Config rollback failed: {rollback_err}", "ERR")
 
-    def _switch_engine(self, engine_name: str, rollback_config: tuple[str, str, object] | None = None):
+    def _engines_that_failed_to_load(self) -> set:
+        """Engines whose model was on disk but did not load in this run."""
+        failed = getattr(self, "_failed_load_engines", None)
+        if failed is None:
+            failed = self._failed_load_engines = set()
+        return failed
+
+    def _switch_engine(
+        self,
+        engine_name: str,
+        rollback_config: tuple[str, str, object] | None = None,
+        repair: bool = False,
+    ):
         """Switch transcription engine in-process with rollback on failure.
+
+        ``repair`` checks the files of a model that is on disk and fetches the
+        damaged ones again before loading. It is on for "Try again", and for
+        the next attempt after a model failed to load.
 
         Order of work:
           1. Check what can be checked without touching the working engine
@@ -142,6 +158,7 @@ class SwitchingMixin:
             self._send_engines_status()
             return
 
+        repair = repair or engine_name in self._engines_that_failed_to_load()
         reporter: ProgressReporter | None = None
         cancel_event = threading.Event()
         cancel_registered = False
@@ -230,6 +247,32 @@ class SwitchingMixin:
                     finally:
                         self._clear_download_cancel(engine_name, cancel_event)
                         cancel_registered = False
+                elif repair:
+                    self._register_download_cancel(engine_name, cancel_event)
+                    cancel_registered = True
+                    _status(f"Checking {new_name}...")
+                    reporter.phase("preparing", kind="download")
+                    try:
+                        ensure_model_spec_cached(
+                            spec,
+                            cancel_event=cancel_event,
+                            on_progress=reporter.bytes,
+                            repair=True,
+                        )
+                    except DownloadCanceled:
+                        message = f"{new_name} download canceled."
+                        reporter.finish(error=message, phase="canceled")
+                        reporter = None
+                        self._rollback_engine_config(rollback_config)
+                        _status(message)
+                        return
+                    except DownloadError as exc:
+                        # The files could not be checked (offline, for one).
+                        # Load what is on disk; its own error is the answer.
+                        log(f"Could not check the {new_name} files: {exc}", "WARN")
+                    finally:
+                        self._clear_download_cancel(engine_name, cancel_event)
+                        cancel_registered = False
 
             # Loading is not cancelable inside the model runtimes, so cancel
             # is only offered while bytes are moving.
@@ -252,6 +295,7 @@ class SwitchingMixin:
 
             new_transcriber = Transcriber(engine_id=engine_name)
             if not new_transcriber.start(allow_download=False):
+                self._engines_that_failed_to_load().add(engine_name)
                 raise EngineSetupError(
                     new_transcriber.last_error or f"{new_name} could not be started."
                 )
@@ -263,6 +307,7 @@ class SwitchingMixin:
             self.transcriber = new_transcriber
             self._models_loaded = True
             self._engine_problem = ""
+            self._engines_that_failed_to_load().discard(engine_name)
             self._last_model_use = time.time()
             if reporter is not None:
                 reporter.finish()
@@ -611,7 +656,7 @@ class SwitchingMixin:
                 return
             self._preload_kokoro_model()
         elif target_id in ENGINE_REGISTRY:
-            self._switch_engine(target_id)
+            self._switch_engine(target_id, repair=True)
 
     def _disable_tts(self):
         """Tear down the TTS processor and unbind its shortcut."""
