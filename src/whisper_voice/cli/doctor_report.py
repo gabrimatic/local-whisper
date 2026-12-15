@@ -115,7 +115,7 @@ def _log_tail_section() -> str:
         lines = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
     except Exception as e:
         return f"## Log tail\n\n_(could not read log: {e})_"
-    tail = [_redact_log_line(_ANSI_RE.sub("", line)) for line in lines[-60:]]
+    tail = _redact_log_lines([_ANSI_RE.sub("", line) for line in lines[-60:]])
     block = "\n".join(tail)
     return "## Log tail (last 60 lines, transcription snippets redacted)\n\n```\n" + block + "\n```"
 
@@ -141,6 +141,30 @@ def _redact_log_line(line: str) -> str:
         if idx != -1:
             return line[: idx + len(marker)] + " <redacted>"
     return line
+
+
+# A service log entry starts with its time ("  17:34:01  ✓  ...").
+_LOG_ENTRY_RE = re.compile(r"^\s*\d{2}:\d{2}:\d{2}\s")
+
+
+def _redact_log_lines(lines: list[str]) -> list[str]:
+    """Redact transcript text, including the lines a multi-line one ran onto.
+
+    Logs written before entries were kept to one line continue a dictation
+    with line breaks on lines that have no time and no marker. Those lines
+    are dropped until the next entry starts. The tail may also begin in the
+    middle of such an entry, so unmarked lines before the first entry go too.
+    """
+    out: list[str] = []
+    in_transcript = True
+    for line in lines:
+        if _LOG_ENTRY_RE.match(line):
+            redacted = _redact_log_line(line)
+            in_transcript = redacted != line
+            out.append(redacted)
+        elif not in_transcript:
+            out.append(line)
+    return out
 
 
 # ---------------------------------------------------------------------------

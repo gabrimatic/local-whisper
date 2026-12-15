@@ -93,6 +93,10 @@ def log(msg: str, level: str = "INFO"):
     """Print a timestamped, colored log message."""
     ts = datetime.now().strftime("%H:%M:%S")
     color, sym = LOG_STYLES.get(level, (C_DIM, "›"))
+    # One entry, one line: a dictation with line breaks would otherwise spill
+    # onto lines that carry no timestamp and no marker, and `wh doctor
+    # --report` redacts transcript text by the marker on its line.
+    msg = str(msg).replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n")
     print(f"  {C_DIM}{ts}{C_RESET}  {color}{sym}{C_RESET}  {msg}")
 
 
