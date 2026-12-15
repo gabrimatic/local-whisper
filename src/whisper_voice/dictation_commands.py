@@ -405,6 +405,19 @@ def _cleanup_filler_spacing(text: str) -> str:
     return text
 
 
+# Speech engines punctuate on their own, so a spoken command rarely arrives
+# bare: "lazy dog, period. New line. I am" or "the weather, comma, and". The
+# marks the engine put around the command belong to the command utterance, not
+# to the sentence; left in place they double up ("dog,.", "weather,,,").
+# A mark counts only when it hangs directly on the previous word (or an earlier
+# command) and is a single mark, so a real ellipsis is never touched.
+_ENGINE_MARK_LEFT = r"(?<=[\w\"')\]" + _MARK_R + r"])"
+_PRE_ANY_MARK = r"(?:" + _ENGINE_MARK_LEFT + r"[,.;:!?])?"
+_PRE_PAUSE_MARK = r"(?:" + _ENGINE_MARK_LEFT + r"[,;:])?"
+_POST_ANY_MARK = r"(?:[,.;:!?](?![\w.]))?"
+_CLOSERS = {")", "]", "}", "\"", "'", "”", "’"}
+
+
 def _substitute_one(text: str, phrase: str, replacement: str, protected: list) -> str:
     """Replace one spoken phrase, leaving a protection marker behind.
 
@@ -414,6 +427,10 @@ def _substitute_one(text: str, phrase: str, replacement: str, protected: list) -
     Whitespace-eating for attachment uses ``[ \\t]*`` — never ``\\s*`` —
     so a newline inserted by an earlier command survives a following
     punctuation command.
+
+    Commands that produce punctuation or whitespace also take the engine's
+    own marks around the spoken phrase with them (see ``_PRE_ANY_MARK``).
+    Text macros ("sign off" = "Best regards") keep their surroundings.
     """
     words = [re.escape(w) for w in phrase.split(" ") if w]
     body = r"[ \t]+".join(words) if words else re.escape(phrase)
@@ -421,19 +438,42 @@ def _substitute_one(text: str, phrase: str, replacement: str, protected: list) -
 
     if replacement == _SCRATCH_VALUE:
         token = _SCRATCH_TOKEN
-        return re.sub(r"[ \t]*" + pattern, token, text, flags=re.IGNORECASE)
+        return re.sub(r"[ \t]*" + pattern + _POST_ANY_MARK, token, text, flags=re.IGNORECASE)
 
     def _marker(_m: re.Match) -> str:
         protected.append(replacement)
         return f"{_MARK_L}{_encode_index(len(protected) - 1)}{_MARK_R}"
 
     direction = _attach_direction(phrase, replacement)
+    symbolic = bool(replacement) and not any(ch.isalnum() for ch in replacement)
     if direction == "right":
-        # Eat the space(s) before the phrase so "hello period" -> "hello."
-        return re.sub(r"[ \t]*" + pattern, _marker, text, flags=re.IGNORECASE)
+        if replacement.strip() in _CLOSERS:
+            # ", close paren." -> ")." : the pause before goes, the sentence
+            # end after the bracket or quote stays.
+            return re.sub(_PRE_PAUSE_MARK + r"[ \t]*" + pattern, _marker, text, flags=re.IGNORECASE)
+        # Eat the space(s) before the phrase so "hello period" -> "hello.",
+        # and the engine's marks so "hello, period." -> "hello."
+        return re.sub(
+            _PRE_ANY_MARK + r"[ \t]*" + pattern + _POST_ANY_MARK, _marker, text, flags=re.IGNORECASE
+        )
     if direction == "left":
         # Eat the space(s) after the phrase so "open paren hello" -> "(hello"
-        return re.sub(pattern + r"[ \t]*", _marker, text, flags=re.IGNORECASE)
+        return re.sub(
+            _PRE_PAUSE_MARK + r"([ \t]*)" + pattern + _POST_ANY_MARK + r"[ \t]*",
+            lambda m: m.group(1) + _marker(m),
+            text,
+            flags=re.IGNORECASE,
+        )
+    if symbolic:
+        # Line breaks, dashes and other symbols: "home, new line. Dinner"
+        # -> "home\nDinner". A full stop before the phrase ends the sentence
+        # the user finished and stays.
+        return re.sub(
+            _PRE_PAUSE_MARK + r"([ \t]*)" + pattern + _POST_ANY_MARK,
+            lambda m: m.group(1) + _marker(m),
+            text,
+            flags=re.IGNORECASE,
+        )
     return re.sub(pattern, _marker, text, flags=re.IGNORECASE)
 
 
