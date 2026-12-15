@@ -165,11 +165,16 @@ class _RemoteServerPageState extends State<RemoteServerPage> {
       _busy = true;
       _probe = null;
     });
-    final result = await widget.engine.probe(_address.text, _model.text);
+    final address = _address.text;
+    final model = _model.text;
+    final result = await widget.engine.probe(address, model);
     if (!mounted) return;
+    // An answer for an address or model that was edited during the check
+    // no longer describes what is on screen, so it is dropped.
+    final current = _address.text == address && _model.text == model;
     setState(() {
       _busy = false;
-      _probe = result;
+      _probe = current ? result : null;
     });
   }
 

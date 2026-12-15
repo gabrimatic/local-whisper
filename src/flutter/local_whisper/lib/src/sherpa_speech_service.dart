@@ -321,6 +321,10 @@ Future<Map<String, Object?>> _transcribeInWorker({
       await Future<void>.delayed(Duration.zero);
       if (isCanceled()) return {'canceled': true};
       if (end - start < wave.sampleRate ~/ 10) continue;
+      // A part with no sound above the noise floor holds no speech. Qwen3
+      // invents whole sentences for silence (a muted or blocked microphone
+      // records near-zero samples), so such parts are not decoded.
+      if (_peak(wave.samples, start, end) < _silencePeak) continue;
       final stream = recognizer.createStream();
       try {
         if (model == 'qwen3_asr_sherpa' && language.isNotEmpty) {
@@ -343,6 +347,19 @@ Future<Map<String, Object?>> _transcribeInWorker({
   } catch (error) {
     return {'error': _describe(error)};
   }
+}
+
+/// About -50 dBFS. Speech, even whispered close to the phone, peaks far
+/// above this; a muted or blocked microphone stays below it.
+const _silencePeak = 0.003;
+
+double _peak(Float32List samples, int start, int end) {
+  var peak = 0.0;
+  for (var index = start; index < end; index += 1) {
+    final value = samples[index].abs();
+    if (value > peak) peak = value;
+  }
+  return peak;
 }
 
 String _describe(Object error) {

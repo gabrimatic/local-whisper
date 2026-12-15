@@ -147,6 +147,18 @@ final _hostLabelPattern = RegExp(
 );
 final _accountPattern = RegExp(r'^[A-Za-z0-9.\-:\[\]%_]+$');
 
+/// Numbers, 0x-hex numbers, or dots between them. The system resolver reads
+/// such a name as an IPv4 address (inet_aton: one number, hex, octal, or
+/// fewer than four groups), so "134744072" means 8.8.8.8.
+final _numericHostPattern = RegExp(
+  r'^(?:0[xX][0-9A-Fa-f]+|[0-9]+)(?:\.(?:0[xX][0-9A-Fa-f]+|[0-9]+))*$',
+);
+
+/// A numeric host that is not a plain dotted quad. Where it really points
+/// is up to the resolver, so it is never trusted as local and is refused.
+bool _isAmbiguousNumericHost(String name) =>
+    _numericHostPattern.hasMatch(name) && _parseIpv4(name) == null;
+
 /// Classifies a host name or IP literal by what the name itself proves. A
 /// dotted DNS name counts as the internet even if it resolves to a private
 /// address now, because that can change between the check and the request.
@@ -163,6 +175,7 @@ RemoteLocation classifyHost(String host) {
   if (name == 'localhost' || name.endsWith('.localhost')) {
     return RemoteLocation.thisDevice;
   }
+  if (_isAmbiguousNumericHost(name)) return RemoteLocation.internet;
   final address = _parseIp(name.split('%').first);
   if (address != null) {
     var bytes = address;
@@ -236,6 +249,15 @@ RemoteEndpoint resolveEndpoint(String rawUrl) {
       'The server address is missing a host name.',
     );
   }
+  var bareHost = host;
+  while (bareHost.endsWith('.')) {
+    bareHost = bareHost.substring(0, bareHost.length - 1);
+  }
+  if (_isAmbiguousNumericHost(bareHost)) {
+    throw RemoteConfigException(
+      "'$host' is not a plain IP address. Write it as four numbers, for example 192.168.1.5.",
+    );
+  }
   if (parts.userInfo.isNotEmpty) {
     throw const RemoteConfigException(
       'Do not put a user name or password in the address. Save the API key separately.',
@@ -257,6 +279,18 @@ RemoteEndpoint resolveEndpoint(String rawUrl) {
       name = name.substring(0, name.length - 1);
     }
     if (!name.split('.').every(_hostLabelPattern.hasMatch)) {
+      // Uri percent-encodes letters outside ASCII, so show the name as typed.
+      String typed;
+      try {
+        typed = Uri.decodeComponent(host);
+      } catch (_) {
+        typed = host;
+      }
+      if (typed != host) {
+        throw RemoteConfigException(
+          "'$typed' has letters a server address cannot use here. Enter the server's xn-- address or its IP address.",
+        );
+      }
       throw RemoteConfigException("'$host' is not a valid host name.");
     }
   }
@@ -608,11 +642,43 @@ class RemoteEngine {
     return (joined, endpoint);
   }
 
+  /// The span from the first to the last sample above about -50 dB, with a
+  /// quarter second kept on each side so no word is clipped.
+  static (int, int) _soundBounds(PcmAudio audio) {
+    const floor = 98;
+    final samples = audio.samples;
+    var first = 0;
+    while (first < samples.length && samples[first].abs() < floor) {
+      first += 1;
+    }
+    if (first == samples.length) return (0, 0);
+    var last = samples.length - 1;
+    while (last > first && samples[last].abs() < floor) {
+      last -= 1;
+    }
+    final pad = audio.sampleRate ~/ 4;
+    return (math.max(0, first - pad), math.min(samples.length, last + 1 + pad));
+  }
+
   Future<List<(String, Uint8List)>> _prepareUploads(String path) async {
-    final raw = await File(path).readAsBytes();
-    final audio = parsePcmWav(raw);
+    var raw = await File(path).readAsBytes();
+    var audio = parsePcmWav(raw);
     if (audio.sampleRate <= 0 || audio.samples.isEmpty) {
       throw const AudioFormatException('it is empty');
+    }
+    // Whisper-family servers invent text for silence, often in other
+    // languages, so the quiet start and end of a recording are not sent and
+    // a recording with no sound at all is not uploaded.
+    final (start, end) = _soundBounds(audio);
+    if (end <= start) {
+      throw const RemoteTranscriptionException('No speech was detected.');
+    }
+    if (start > 0 || end < audio.samples.length) {
+      audio = PcmAudio(
+        Int16List.sublistView(audio.samples, start, end),
+        audio.sampleRate,
+      );
+      raw = encodePcmWav(audio.samples, audio.sampleRate);
     }
     // 16-bit mono PCM: two bytes per sample, plus a header's worth of slack.
     final secondsBySize = (maxUploadBytes - 4096) / (audio.sampleRate * 2);
@@ -877,7 +943,7 @@ class RemoteEngine {
       return RemoteTranscriptionException(
         hasKey
             ? '$host rejected the API key. Check or replace the key.'
-            : '$host needs an API key. Add one in Settings.',
+            : '$host needs an API key. Add one in Remote server settings.',
       );
     }
     if (status == 403) {
