@@ -131,6 +131,10 @@ PY
 
 # uv.lock records the project version; keep it in step so `uv sync --locked` passes in CI.
 uv lock --quiet
+# The editable install in .venv keeps the version it was installed with. Refresh
+# it, or this checkout's `wh version` and About panel stay on the old release.
+# --inexact leaves extras such as apple-fm-sdk in place.
+uv sync --locked --inexact --quiet
 
 # 3. Rewrite CHANGELOG [Unreleased] → [X.Y.Z] - TODAY
 python3 - "$VERSION" "$TODAY" <<'PY'
