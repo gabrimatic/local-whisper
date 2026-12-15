@@ -942,7 +942,9 @@ def _wait_after_start() -> None:
     asking launchd to start the service, so the next command in a script
     raced the new process and reported "Service not running".
     """
-    if _wait_for_service_ready(notice_after=8.0):
+    # launchd waits up to 10 s before it starts the service again, so 25 s
+    # without a process means it did not start.
+    if _wait_for_service_ready(notice_after=8.0, down_limit=25.0):
         return
     running, _ = _is_running()
     if not running:
@@ -957,23 +959,34 @@ def _wait_after_start() -> None:
         print(f"{C_DIM}  The service is still starting. Follow it with: wh log{C_RESET}")
 
 
-def _wait_for_service_ready(timeout: float = 180.0, notice_after: float | None = None) -> bool:
+def _wait_for_service_ready(
+    timeout: float = 180.0,
+    notice_after: float | None = None,
+    down_limit: float | None = None,
+) -> bool:
     """Wait until the restarted service reports that it can accept commands.
 
     ``notice_after`` prints one line when the wait runs longer than that many
     seconds, so a start that first downloads a model is not a silent pause.
+    ``down_limit`` stops the wait when no service process has been up for
+    that many seconds in a row: it is not starting, so there is nothing to
+    wait for.
     """
     started = time.monotonic()
     deadline = started + timeout
     last_error = None
+    down_since = started
     while time.monotonic() < deadline:
         if notice_after is not None and time.monotonic() - started >= notice_after:
             print(f"{C_DIM}  Still starting. A missing speech model downloads first; follow it with: wh log{C_RESET}")
             notice_after = None
         running, _ = _is_running()
         if not running:
+            if down_limit is not None and time.monotonic() - down_since >= down_limit:
+                return False
             time.sleep(0.5)
             continue
+        down_since = time.monotonic()
         try:
             with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as sock:
                 sock.settimeout(2.0)

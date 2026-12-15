@@ -335,9 +335,13 @@ def _backup_broken_config(error: Exception) -> None:
             None,
         )
         if backup is None:
-            backup = _schema.CONFIG_FILE.with_name(
-                f"config.toml.broken-{_time.strftime('%Y%m%d-%H%M%S')}"
-            )
+            stamp = _time.strftime("%Y%m%d-%H%M%S")
+            backup = _schema.CONFIG_FILE.with_name(f"config.toml.broken-{stamp}")
+            counter = 2
+            while backup.exists():
+                # A different broken version saved in the same second.
+                backup = _schema.CONFIG_FILE.with_name(f"config.toml.broken-{stamp}-{counter}")
+                counter += 1
             shutil.copy2(_schema.CONFIG_FILE, backup)
         print(
             f"Config warning: running on DEFAULTS. Broken config backed up to {backup}. "

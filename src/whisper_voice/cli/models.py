@@ -101,12 +101,18 @@ def _damaged_bytes(spec) -> int:
     """
     if spec.ref.is_folder or not spec.repo:
         return 0
-    if spec.legacy_path is not None and spec.load_path == spec.legacy_path:
-        return 0  # a copy an older version left elsewhere, not ours to fetch
-    from whisper_voice.engines.model_store import DownloadError, plan_download
+    from whisper_voice.engines.model_store import DownloadError, plan_download, snapshot_commit
 
+    # Compare with the commit this copy came from, not the repo's newest: a
+    # newer upload on the Hub is not damage. A copy outside the managed cache
+    # (an older version's folder) has no commit and is taken as it is.
+    revision = snapshot_commit(spec.load_path)
+    if revision is None:
+        return 0
     try:
-        plan = plan_download(spec.repo, spec.allow_patterns, label=spec.label, use_cache=False)
+        plan = plan_download(
+            spec.repo, spec.allow_patterns, label=spec.label, use_cache=False, revision=revision
+        )
     except DownloadError:
         return 0
     return plan.missing_bytes if plan.missing_files else 0

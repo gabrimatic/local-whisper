@@ -31,6 +31,7 @@ from .model_store import (
     parse_model_ref,
     remove_cached_repo,
     remove_snapshot_subfolder,
+    snapshot_commit,
 )
 from .qwen3_models import DEFAULT_QWEN3_ASR_MODEL, QWEN3_ASR_MODELS, qwen3_warm_sentinel_name
 
@@ -481,6 +482,13 @@ def ensure_model_spec_cached(
     path = spec.load_path
     if path is not None and not repair:
         return path
+    # A repair compares the copy on disk with the exact commit it came from,
+    # so a newer upload on the Hub is not mistaken for damage. Copies outside
+    # the managed cache (your own folder, an older version's folder) are not
+    # ours to fetch again.
+    revision = snapshot_commit(path) if repair else None
+    if repair and path is not None and revision is None:
+        return path
     if spec.ref.is_folder or not spec.repo:
         folder = spec.storage_path
         if not folder.is_dir():
@@ -497,12 +505,14 @@ def ensure_model_spec_cached(
             return path
         if repair:
             forget_plan(spec.repo)
+        extra = {"revision": revision} if revision else {}
         download_model(
             spec.repo,
             allow_patterns=spec.allow_patterns,
             label=spec.label,
             cancel_event=cancel_event,
             on_progress=on_progress,
+            **extra,
         )
     path = spec.load_path
     if path is None:

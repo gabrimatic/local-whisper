@@ -397,6 +397,8 @@ def cmd_listen(args: list):
         else:
             try:
                 max_duration = int(arg)
+                if max_duration < 0:
+                    raise ValueError(arg)
             except ValueError:
                 print(f"{C_RED}Invalid argument: {arg}{C_RESET}", file=sys.stderr)
                 print(f"{C_DIM}Usage: wh listen [seconds] [--raw]{C_RESET}", file=sys.stderr)

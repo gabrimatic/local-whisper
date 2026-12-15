@@ -89,9 +89,10 @@ final class OverlayWindowController {
 
     private func createPanel() -> NSPanel {
         // Sized to fit the pill plus shadow margin. The OverlayView is a
-        // fixed-size capsule (290 × 46) and we leave room for the drop shadow.
+        // 290-wide capsule, 46 tall, growing to about 66 for a three-line
+        // error; the rest is room for the drop shadow.
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 90),
+            contentRect: NSRect(x: 0, y: 0, width: 340, height: 110),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true

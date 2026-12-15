@@ -143,8 +143,11 @@ def _redact_log_line(line: str) -> str:
     return line
 
 
-# A service log entry starts with its time ("  17:34:01  ✓  ...").
-_LOG_ENTRY_RE = re.compile(r"^\s*\d{2}:\d{2}:\d{2}\s")
+# A service log entry: two spaces, the time, two spaces, a status symbol.
+# ("  17:34:01  ✓  ..."). Strict on purpose: a dictated line that merely
+# starts with a time must not pass for an entry.
+_LOG_ENTRY_RE = re.compile(r"^  \d{2}:\d{2}:\d{2}  \S+  ")
+_TRACEBACK_START = "Traceback (most recent call last):"
 
 
 def _redact_log_lines(lines: list[str]) -> list[str]:
@@ -154,14 +157,30 @@ def _redact_log_lines(lines: list[str]) -> list[str]:
     with line breaks on lines that have no time and no marker. Those lines
     are dropped until the next entry starts. The tail may also begin in the
     middle of such an entry, so unmarked lines before the first entry go too.
+
+    A Python traceback is kept even there, since a crash right after a
+    dictation is what the report is for: its frames stay, and the message on
+    its last line is redacted because it can quote the text being processed.
     """
     out: list[str] = []
     in_transcript = True
+    in_traceback = False
     for line in lines:
         if _LOG_ENTRY_RE.match(line):
             redacted = _redact_log_line(line)
             in_transcript = redacted != line
+            in_traceback = False
             out.append(redacted)
+        elif line.startswith(_TRACEBACK_START):
+            in_traceback = True
+            out.append(line)
+        elif in_traceback:
+            if line[:1] in (" ", "\t"):
+                out.append(line)  # a frame or its source line
+                continue
+            in_traceback = False
+            name, colon, _message = line.partition(":")
+            out.append(f"{name}: <redacted>" if colon and in_transcript else line)
         elif not in_transcript:
             out.append(line)
     return out

@@ -265,11 +265,22 @@ def _network_error(exc: Exception) -> DownloadError:
     return DownloadError(" ".join(str(exc).split())[:200], "network")
 
 
-def list_repo(repo: str, allow_patterns: Sequence[str] | None = None) -> RepoListing:
-    """Ask the Hub for a repo's current commit and its files. Needs the network."""
+def list_repo(
+    repo: str,
+    allow_patterns: Sequence[str] | None = None,
+    revision: str | None = None,
+) -> RepoListing:
+    """Ask the Hub for a repo's files. Needs the network.
+
+    Without ``revision`` this is the repo's current commit. With a commit id
+    it is that exact version, which is what a copy already on disk has to be
+    compared with.
+    """
     import requests
 
     url = f"{hub_endpoint()}/api/models/{repo}"
+    if revision:
+        url += f"/revision/{quote(revision)}"
     try:
         response = requests.get(
             url,
@@ -354,29 +365,43 @@ def plan_download(
     *,
     label: str | None = None,
     use_cache: bool = True,
+    revision: str | None = None,
 ) -> DownloadPlan:
     """Ask the Hub which files are still missing and how large they are.
 
     Needs the network. Raises DownloadError when the Hub cannot be asked.
+    ``revision`` checks against one commit instead of the repo's newest; that
+    answer is never cached.
     """
     key = (repo, tuple(allow_patterns or ()))
     now = time.monotonic()
-    if use_cache:
+    if use_cache and not revision:
         with _PLAN_CACHE_LOCK:
             cached = _PLAN_CACHE.get(key)
         if cached and now - cached[0] < _PLAN_TTL_SECONDS:
             return cached[1]
     name = label or repo
     try:
-        listing = list_repo(repo, allow_patterns)
+        listing = list_repo(repo, allow_patterns, revision)
     except DownloadError as exc:
         raise DownloadError(_friendly(exc.kind, name, str(exc)), exc.kind) from None
     if listing.gated:
         raise DownloadError(_friendly("gated", name), "gated")
     plan = _plan_from_listing(listing)
-    with _PLAN_CACHE_LOCK:
-        _PLAN_CACHE[key] = (now, plan)
+    if not revision:
+        with _PLAN_CACHE_LOCK:
+            _PLAN_CACHE[key] = (now, plan)
     return plan
+
+
+def snapshot_commit(path: Path | None) -> str | None:
+    """The commit id of the cache snapshot a model folder belongs to, if any."""
+    if path is None:
+        return None
+    for folder in (path, *path.parents):
+        if folder.parent.name == "snapshots" and re.match(r"^[0-9a-f]{40}$", folder.name):
+            return folder.name
+    return None
 
 
 def forget_plan(repo: str) -> None:
@@ -610,6 +635,7 @@ def download_model(
     label: str | None = None,
     cancel_event: threading.Event | None = None,
     on_progress: ProgressCallback | None = None,
+    revision: str | None = None,
 ) -> DownloadPlan:
     """Download whatever is missing of a repo into the managed cache.
 
@@ -617,13 +643,15 @@ def download_model(
     are kept and the partial one continues from its last byte. Returns the
     plan that was executed. Raises DownloadCanceled when the cancel event
     fires and DownloadError, worded for the user, for everything else.
+    ``revision`` fetches one commit instead of the newest (used to repair
+    the copy on disk without moving it to a newer version).
     """
     name = label or repo
     cancel = cancel_event or threading.Event()
     MODEL_DIR.mkdir(parents=True, exist_ok=True)
 
     try:
-        listing = list_repo(repo, allow_patterns)
+        listing = list_repo(repo, allow_patterns, revision)
     except DownloadError as exc:
         raise DownloadError(_friendly(exc.kind, name, str(exc)), exc.kind) from None
     if listing.gated:
@@ -839,6 +867,7 @@ __all__ = [
     "download_model",
     "forget_plan",
     "format_bytes",
+    "snapshot_commit",
     "free_disk_bytes",
     "hub_cache_dir",
     "hub_endpoint",

@@ -412,10 +412,17 @@ def _cleanup_filler_spacing(text: str) -> str:
 # A mark counts only when it hangs directly on the previous word (or an earlier
 # command) and is a single mark, so a real ellipsis is never touched.
 _ENGINE_MARK_LEFT = r"(?<=[\w\"')\]" + _MARK_R + r"])"
+# Before a sentence-ending command the engine's own mark goes, whatever it
+# is: "dog, period" and "etc. period" both end in one full stop.
 _PRE_ANY_MARK = r"(?:" + _ENGINE_MARK_LEFT + r"[,.;:!?])?"
-_PRE_PAUSE_MARK = r"(?:" + _ENGINE_MARK_LEFT + r"[,;:])?"
+# Everywhere else only the pause comma goes. A full stop, colon or semicolon
+# there is the user's own ("etc. comma" keeps its dot, "list: new line" its
+# colon).
+_PRE_PAUSE_MARK = r"(?:" + _ENGINE_MARK_LEFT + r",)?"
 _POST_ANY_MARK = r"(?:[,.;:!?](?![\w.]))?"
+_SENTENCE_ENDERS = {".", "?", "!", "..."}
 _CLOSERS = {")", "]", "}", "\"", "'", "”", "’"}
+_DASHES = {"-", "–", "—"}
 
 
 def _substitute_one(text: str, phrase: str, replacement: str, protected: list) -> str:
@@ -428,9 +435,9 @@ def _substitute_one(text: str, phrase: str, replacement: str, protected: list) -
     so a newline inserted by an earlier command survives a following
     punctuation command.
 
-    Commands that produce punctuation or whitespace also take the engine's
-    own marks around the spoken phrase with them (see ``_PRE_ANY_MARK``).
-    Text macros ("sign off" = "Best regards") keep their surroundings.
+    Punctuation, line-break and dash commands also take the engine's own
+    marks around the spoken phrase with them (see ``_PRE_ANY_MARK``). Text
+    macros and symbol macros ("smiley" = ":)") keep their surroundings.
     """
     words = [re.escape(w) for w in phrase.split(" ") if w]
     body = r"[ \t]+".join(words) if words else re.escape(phrase)
@@ -445,17 +452,16 @@ def _substitute_one(text: str, phrase: str, replacement: str, protected: list) -
         return f"{_MARK_L}{_encode_index(len(protected) - 1)}{_MARK_R}"
 
     direction = _attach_direction(phrase, replacement)
-    symbolic = bool(replacement) and not any(ch.isalnum() for ch in replacement)
+    stripped = replacement.strip()
     if direction == "right":
-        if replacement.strip() in _CLOSERS:
+        if stripped in _CLOSERS:
             # ", close paren." -> ")." : the pause before goes, the sentence
             # end after the bracket or quote stays.
             return re.sub(_PRE_PAUSE_MARK + r"[ \t]*" + pattern, _marker, text, flags=re.IGNORECASE)
         # Eat the space(s) before the phrase so "hello period" -> "hello.",
         # and the engine's marks so "hello, period." -> "hello."
-        return re.sub(
-            _PRE_ANY_MARK + r"[ \t]*" + pattern + _POST_ANY_MARK, _marker, text, flags=re.IGNORECASE
-        )
+        pre = _PRE_ANY_MARK if stripped in _SENTENCE_ENDERS else _PRE_PAUSE_MARK
+        return re.sub(pre + r"[ \t]*" + pattern + _POST_ANY_MARK, _marker, text, flags=re.IGNORECASE)
     if direction == "left":
         # Eat the space(s) after the phrase so "open paren hello" -> "(hello"
         return re.sub(
@@ -464,10 +470,8 @@ def _substitute_one(text: str, phrase: str, replacement: str, protected: list) -
             text,
             flags=re.IGNORECASE,
         )
-    if symbolic:
-        # Line breaks, dashes and other symbols: "home, new line. Dinner"
-        # -> "home\nDinner". A full stop before the phrase ends the sentence
-        # the user finished and stays.
+    if replacement and (not stripped or stripped in _DASHES):
+        # Line breaks and dashes: "home, new line. Dinner" -> "home\nDinner".
         return re.sub(
             _PRE_PAUSE_MARK + r"([ \t]*)" + pattern + _POST_ANY_MARK,
             lambda m: m.group(1) + _marker(m),

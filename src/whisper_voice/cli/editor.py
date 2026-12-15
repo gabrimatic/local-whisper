@@ -2,6 +2,7 @@
 # Copyright (c) 2025-2026 Soroush Yousefpour
 """Interactive config editor and config command."""
 
+import math
 import os
 import subprocess
 import sys
@@ -60,14 +61,14 @@ def _interactive_config() -> None:
         """The loader's own limits: a value outside them is replaced by the
         default when the service reads the config, so refuse it here."""
         def check(value):
-            if value < low or (high is not None and value > high):
+            if not math.isfinite(value) or value < low or (high is not None and value > high):
                 limit = f"from {low:g} to {high:g}" if high is not None else f"{low:g} or more"
                 return f"{label} must be {limit}, got {value:g}."
             return None
         return check
 
     def _validate_double_tap(value):
-        if value <= 0:
+        if not math.isfinite(value) or value <= 0:
             return f"Double-tap must be more than 0 seconds, got {value:g}."
         return None
 
