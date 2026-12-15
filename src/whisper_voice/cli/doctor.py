@@ -4,6 +4,7 @@
 
 import json
 import os
+import shlex
 import shutil
 import socket
 import subprocess
@@ -260,10 +261,11 @@ def cmd_doctor(args: list):
         else:
             # Name the interpreter this install runs on: a bare "python" is a
             # different one for Homebrew and for a source checkout's venv.
-            hint = f"Run: {python} -m spacy download en_core_web_sm" if not fix else ""
+            spacy_command = f"{shlex.quote(str(python))} -m spacy download en_core_web_sm"
+            hint = f"Run: {spacy_command}" if not fix else ""
             _doctor_fail("spaCy model en_core_web_sm not found", hint)
             if fix:
-                _doctor_fixing("python -m spacy download en_core_web_sm")
+                _doctor_fixing(spacy_command)
                 result = subprocess.run(
                     [python, "-m", "spacy", "download", "en_core_web_sm"],
                     capture_output=True,

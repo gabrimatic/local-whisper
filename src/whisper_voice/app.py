@@ -468,6 +468,7 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         if ok:
             self._engine_problem = ""
             self._models_loaded = True
+            self._engines_that_failed_to_load().discard(engine_id)
             if reporter is not None:
                 reporter.finish()
             return
@@ -498,6 +499,7 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
             return False
         self._engine_problem = ""
         self._models_loaded = True
+        self._engines_that_failed_to_load().discard(self.config.transcription.engine)
         self._send_state_update()
         log("Models reloaded", "OK")
         return True

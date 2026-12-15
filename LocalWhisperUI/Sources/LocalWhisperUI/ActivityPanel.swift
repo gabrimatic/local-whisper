@@ -431,20 +431,31 @@ struct ActivitySnapshot: Sendable {
     }
 
     /// Same rule as `wh stats`: letters and apostrophes make a word, so
-    /// "don't" is one word and both places show the same totals.
+    /// "don't" is one word and both places show the same totals. It works on
+    /// code points, as the service does, so text with joiners or combining
+    /// marks (Persian, Arabic) also counts the same in both places.
     private static func wordTokens(in text: String) -> [String] {
         var words: [String] = []
-        var current = ""
-        for character in text.lowercased() {
-            if character.isLetter || character == "'" {
-                current.append(character)
+        var current = String.UnicodeScalarView()
+        for scalar in text.lowercased().unicodeScalars {
+            if isLetter(scalar) || scalar == "'" {
+                current.append(scalar)
             } else if !current.isEmpty {
-                words.append(current)
-                current = ""
+                words.append(String(current))
+                current = String.UnicodeScalarView()
             }
         }
-        if !current.isEmpty { words.append(current) }
+        if !current.isEmpty { words.append(String(current)) }
         return words
+    }
+
+    private static func isLetter(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.properties.generalCategory {
+        case .uppercaseLetter, .lowercaseLetter, .titlecaseLetter, .modifierLetter, .otherLetter:
+            return true
+        default:
+            return false
+        }
     }
 
     static let stopwords: Set<String> = [
