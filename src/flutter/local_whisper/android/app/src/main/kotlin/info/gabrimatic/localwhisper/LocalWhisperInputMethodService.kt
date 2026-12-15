@@ -10,19 +10,30 @@ import android.os.Vibrator
 import android.os.VibratorManager
 import android.provider.Settings
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.TextView
-import android.widget.Toast
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 
 /// The keyboard runs inside the app's own process, so it can read the latest
 /// transcript the app saved without any extra permission or network access.
 class LocalWhisperInputMethodService : InputMethodService() {
     private val verificationToken = "[[LOCAL_WHISPER_KEYBOARD_VERIFIED]]"
+    private var statusLabel: TextView? = null
 
     override fun onCreateInputView(): View = buildKeyboard()
+
+    // The default hides the input view while a hardware keyboard is attached.
+    // A hardware keyboard has no Insert latest transcript or Verify key, so
+    // this keyboard stays visible; otherwise selecting it shows nothing.
+    override fun onEvaluateInputViewShown(): Boolean {
+        super.onEvaluateInputViewShown()
+        return true
+    }
 
     // Settings can change while the keyboard is hidden; rebuilding when it
     // shows again applies them.
@@ -35,12 +46,22 @@ class LocalWhisperInputMethodService : InputMethodService() {
     }
 
     private fun buildKeyboard(): View {
+        // A keyboard rebuilt for the next text field starts with the insets
+        // the window already has, so its height is right on the first layout.
+        val known = window?.window?.decorView?.let { ViewCompat.getRootWindowInsets(it) }
         val root =
             LinearLayout(this).apply {
                 orientation = LinearLayout.VERTICAL
-                setPadding(18, 14, 18, 44)
+                setPadding(18, 14, 18, known?.let(::bottomPadding) ?: 44)
                 setBackgroundColor(Color.rgb(9, 16, 19))
             }
+        // The keyboard window reaches under the navigation bar, whose hide
+        // and switch-keyboard buttons would cover the bottom row of keys.
+        ViewCompat.setOnApplyWindowInsetsListener(root) { view, insets ->
+            val bottom = bottomPadding(insets)
+            if (view.paddingBottom != bottom) view.setPadding(18, 14, 18, bottom)
+            insets
+        }
         root.addView(
             LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
@@ -48,11 +69,13 @@ class LocalWhisperInputMethodService : InputMethodService() {
                 setPadding(4, 0, 4, 10)
                 addView(
                     TextView(this@LocalWhisperInputMethodService).apply {
-                        text = "Local Whisper Keyboard"
+                        text = KEYBOARD_TITLE
                         setTextColor(Color.rgb(200, 208, 218))
                         textSize = 15f
                         gravity = Gravity.CENTER
-                    },
+                        // Notices replace the title; a live region reads them out.
+                        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+                    }.also { statusLabel = it },
                     LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f),
                 )
                 addView(
@@ -98,26 +121,54 @@ class LocalWhisperInputMethodService : InputMethodService() {
         root.addView(
             row(
                 key("Space", "Space") { commit(" ") },
-                key("New line", "New line") { commit("\n") },
+                // Like a keyboard's Enter key: a line break where the field
+                // takes several lines, the field's own action (Next, Done,
+                // Send) in a single-line field.
+                key("New line", "New line") { sendKeyChar('\n') },
+                // A key event lets the text field delete the selection or the
+                // whole character before the cursor; deleting one UTF-16 unit
+                // split emoji and other surrogate pairs in half.
                 key("Delete", "Delete") {
-                    currentInputConnection?.deleteSurroundingText(1, 0)
+                    sendDownUpKeyEvents(KeyEvent.KEYCODE_DEL)
                 },
             ),
         )
         return root
     }
 
+    // With gesture navigation the bar itself is short, but the hide and
+    // switch-keyboard buttons drawn for keyboards are tappable and reach
+    // higher.
+    private fun bottomPadding(insets: WindowInsetsCompat): Int {
+        val navigation =
+            maxOf(
+                insets.getInsets(WindowInsetsCompat.Type.navigationBars()).bottom,
+                insets.getInsets(WindowInsetsCompat.Type.tappableElement()).bottom,
+            )
+        return if (navigation > 0) navigation + 14 else 44
+    }
+
     private fun insertLatestTranscript() {
         val text =
             prefs().getString(MainActivity.LATEST_TRANSCRIPT_KEY, null)?.trim().orEmpty()
         if (text.isEmpty()) {
-            Toast
-                .makeText(this, "No transcript yet. Record in Local Whisper first.", Toast.LENGTH_SHORT)
-                .show()
+            showNotice("No transcript yet. Record in Local Whisper first.")
             return
         }
         commit(text)
     }
+
+    // A keyboard is not the foreground app, so Android drops its toasts while
+    // the app's notifications are off (the default); the notice shows in the
+    // keyboard's own title line instead.
+    private fun showNotice(message: String) {
+        val label = statusLabel ?: return
+        label.removeCallbacks(restoreTitle)
+        label.text = message
+        label.postDelayed(restoreTitle, 3000)
+    }
+
+    private val restoreTitle = Runnable { statusLabel?.text = KEYBOARD_TITLE }
 
     private fun row(vararg buttons: Button): LinearLayout =
         LinearLayout(this).apply {
@@ -181,4 +232,8 @@ class LocalWhisperInputMethodService : InputMethodService() {
     private fun quickInsertEnabled(): Boolean = prefs().getBoolean("quickInsert", true)
 
     private fun prefs() = getSharedPreferences(MainActivity.SETUP_FILE, Context.MODE_PRIVATE)
+
+    private companion object {
+        const val KEYBOARD_TITLE = "Local Whisper Keyboard"
+    }
 }

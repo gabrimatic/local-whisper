@@ -135,14 +135,18 @@ class NativeSetupService {
 
   /// Copies text marked local-only (iOS) or sensitive (Android) so it does
   /// not sync to other devices or show in clipboard previews. Falls back to
-  /// the plain clipboard where the platform call is unavailable.
+  /// the plain clipboard where the platform call is unavailable. A copy the
+  /// platform refused (too large for the clipboard) is reported, not retried
+  /// on the plain clipboard, which would drop the sensitive marking.
   Future<void> copyText(String text) async {
     try {
       final copied = await _method.invokeMethod<bool>('copyText', {
         'text': text,
       });
       if (copied == true) return;
-    } catch (_) {}
+    } on MissingPluginException {
+      // Fall through to the plain clipboard.
+    }
     await Clipboard.setData(ClipboardData(text: text));
   }
 

@@ -22,6 +22,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.PersistableBundle
 import android.os.StatFs
+import android.os.TransactionTooLargeException
 import android.provider.Settings
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -159,7 +160,23 @@ class MainActivity : FlutterActivity() {
 
                     "freeDiskBytes" -> result.success(freeDiskBytes(call.argument<String>("path")))
                     "networkStatus" -> result.success(networkStatus())
-                    "copyText" -> result.success(copySensitive(call.argument<String>("text") ?: ""))
+                    "copyText" -> {
+                        try {
+                            result.success(copySensitive(call.argument<String>("text") ?: ""))
+                        } catch (error: RuntimeException) {
+                            // The clipboard travels in one binder transaction;
+                            // a very large history does not fit in it.
+                            result.error(
+                                "copy_failed",
+                                if (error.cause is TransactionTooLargeException) {
+                                    "It is too large for the clipboard."
+                                } else {
+                                    "It could not be copied."
+                                },
+                                null,
+                            )
+                        }
+                    }
                     "secretGet" -> {
                         try {
                             result.success(readSecret(call.argument<String>("account") ?: ""))
@@ -193,6 +210,15 @@ class MainActivity : FlutterActivity() {
         // and nothing can resume them, so they are removed at launch.
         cacheDir.listFiles { file -> file.name.startsWith("local-whisper-android-") && file.name.endsWith(".wav") }
             ?.forEach { it.delete() }
+    }
+
+    // Back on the first screen sends the app to the background, as Android
+    // 12 and later do for launcher apps, instead of closing it. Closing
+    // destroyed the Flutter engine, which lost a recording that was being
+    // stopped and transcribed, and a recording kept for Try again.
+    override fun popSystemNavigator(): Boolean {
+        moveTaskToBack(true)
+        return true
     }
 
     override fun onRequestPermissionsResult(
