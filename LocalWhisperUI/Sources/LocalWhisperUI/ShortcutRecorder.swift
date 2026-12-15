@@ -87,6 +87,11 @@ enum ShortcutCaptureCoordinator {
 
 struct ShortcutRecorderField: View {
     let title: String
+    /// The title as VoiceOver says it: "Speak shortcut" stays as it is,
+    /// "Proofread" becomes "Proofread shortcut".
+    private var spokenTitle: String {
+        title.lowercased().hasSuffix("shortcut") ? title : "\(title) shortcut"
+    }
     let description: String
     let icon: String
     let tint: Color
@@ -228,8 +233,8 @@ struct ShortcutRecorderField: View {
               : "Click, then press the new key combination.")
         .accessibilityLabel(
             value.isEmpty
-                ? "\(title) shortcut, off. Activate to record a new shortcut."
-                : "\(title) shortcut, currently \(KeyboardGlyph.display(value)). Activate to record a new shortcut."
+                ? "\(spokenTitle), off. Activate to record a new shortcut."
+                : "\(spokenTitle), currently \(KeyboardGlyph.display(value)). Activate to record a new shortcut."
         )
     }
 
