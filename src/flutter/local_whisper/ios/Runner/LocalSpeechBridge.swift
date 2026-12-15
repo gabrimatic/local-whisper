@@ -35,20 +35,64 @@ private final class ConversionFlag: @unchecked Sendable {
   var value = false
 }
 
+/// Delivers a start's answer to Flutter exactly once, on the main thread:
+/// either the start itself or its timeout, whichever comes first.
+private final class StartReply: @unchecked Sendable {
+  private let lock = NSLock()
+  private var delivered = false
+  private let result: FlutterResult
+
+  init(result: @escaping FlutterResult) {
+    self.result = result
+  }
+
+  var isDelivered: Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    return delivered
+  }
+
+  /// Returns false when an answer was already given.
+  @discardableResult
+  func deliver(_ value: Any?, onDelivered: (() -> Void)? = nil) -> Bool {
+    lock.lock()
+    let first = !delivered
+    delivered = true
+    lock.unlock()
+    guard first else { return false }
+    let result = self.result
+    DispatchQueue.main.async {
+      onDelivered?()
+      result(value)
+    }
+    return true
+  }
+}
+
 final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
   static let shared = LocalSpeechBridge()
 
   private var eventSink: FlutterEventSink?
   private var methodChannel: FlutterMethodChannel?
+  private var didRegister = false
+  private var selectedLocale = "en-US"
+
+  /// Audio session setup, the engine and the recording file live on this
+  /// serial queue. Activating the session can block inside CoreAudio, so it
+  /// never runs on the main thread, and start, stop, cancel and
+  /// interruptions run in the order they arrive.
+  private let audioQueue = DispatchQueue(label: "info.gabrimatic.localwhisper.audio", qos: .userInitiated)
   private let audioEngine = AVAudioEngine()
   private var writer: RecordingWriter?
   private var outputURL: URL?
   private var startDate: Date?
   private var isRecording = false
   private var captureStopped = false
-  private var didRegister = false
-  private var selectedLocale = "en-US"
+  private var recordingLocale = "en-US"
   private var recordingObservers: [NSObjectProtocol] = []
+
+  /// Main-thread view of whether a recording runs, for model unloading.
+  private var recordingActive = false
 
   private var whisperKit: WhisperKit?
   private var loadedModelKey: String?
@@ -196,64 +240,93 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
 
   // MARK: Recording
 
+  /// How long a start may take before the app is told it failed. Starting
+  /// the audio session can block inside CoreAudio (for example while the
+  /// system is busy with a call); the app stays usable and gets a message.
+  private static let startTimeout: TimeInterval = 10
+
+  /// Called on the main thread with the result of a start: nil when the
+  /// recording runs, or the FlutterError to report.
   @MainActor
   private func start(locale: String, result: @escaping FlutterResult) {
-    guard !isRecording else {
-      result(FlutterError(code: "busy", message: "A recording is already running.", details: nil))
-      return
-    }
     guard microphoneGranted() else {
       result(FlutterError(code: "permissionDenied", message: "Microphone access is not allowed. Turn it on in \(settingsPath).", details: nil))
       return
     }
-
-    cancel()
     selectedLocale = locale
-    startDate = Date()
-
-    do {
-      let session = AVAudioSession.sharedInstance()
-      try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
-      try session.setActive(true, options: .notifyOthersOnDeactivation)
-
-      let input = audioEngine.inputNode
-      let format = input.outputFormat(forBus: 0)
-      // With no usable input route the engine reports a 0 Hz format, and
-      // installTap then raises an Objective-C exception that Swift cannot
-      // catch. Fail with a message instead.
-      guard format.sampleRate > 0, format.channelCount > 0 else {
-        throw NSError(
-          domain: "LocalWhisper",
-          code: 6,
-          userInfo: [NSLocalizedDescriptionKey: "The microphone is not available right now. Try again in a moment."]
-        )
+    let reply = StartReply(result: result)
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.startTimeout) {
+      reply.deliver(FlutterError(
+        code: "audioStartTimedOut",
+        message: "The microphone did not start in time. Try again in a moment.",
+        details: nil
+      ))
+    }
+    audioQueue.async { [self] in
+      // The app already heard about a timeout; nothing should start now.
+      guard !reply.isDelivered else { return }
+      guard !isRecording else {
+        reply.deliver(FlutterError(code: "busy", message: "A recording is already running.", details: nil))
+        return
       }
-      let url = FileManager.default.temporaryDirectory
-        .appendingPathComponent("local-whisper-\(UUID().uuidString).wav")
-      let file = try AVAudioFile(forWriting: url, settings: format.settings)
-      let recordingWriter = RecordingWriter(file: file)
-
-      input.removeTap(onBus: 0)
-      input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
-        recordingWriter.write(buffer)
-        self?.emitLevel(buffer: buffer)
+      cancelCapture()
+      recordingLocale = locale
+      startDate = Date()
+      do {
+        try startCapture()
+      } catch {
+        cancelCapture()
+        reply.deliver(FlutterError(code: "audioStartFailed", message: error.localizedDescription, details: nil))
+        return
       }
-
-      writer = recordingWriter
-      outputURL = url
-      audioEngine.prepare()
-      try audioEngine.start()
-      isRecording = true
-      captureStopped = false
-      observeInterruptions()
-      result(nil)
-    } catch {
-      cancel()
-      result(FlutterError(code: "audioStartFailed", message: error.localizedDescription, details: nil))
+      // A start that finishes after the app was told it timed out must not
+      // leave the microphone running with nobody to stop it.
+      if !reply.deliver(nil, onDelivered: { [weak self] in self?.recordingActive = true }) {
+        cancelCapture()
+      }
     }
   }
 
-  @MainActor
+  /// Runs on audioQueue.
+  private func startCapture() throws {
+    let session = AVAudioSession.sharedInstance()
+    try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
+    try session.setActive(true, options: .notifyOthersOnDeactivation)
+
+    let input = audioEngine.inputNode
+    let format = input.outputFormat(forBus: 0)
+    // With no usable input route the engine reports a 0 Hz format, and
+    // installTap then raises an Objective-C exception that Swift cannot
+    // catch. Fail with a message instead.
+    guard format.sampleRate > 0, format.channelCount > 0 else {
+      throw NSError(
+        domain: "LocalWhisper",
+        code: 6,
+        userInfo: [NSLocalizedDescriptionKey: "The microphone is not available right now. Try again in a moment."]
+      )
+    }
+    let url = FileManager.default.temporaryDirectory
+      .appendingPathComponent("local-whisper-\(UUID().uuidString).wav")
+    let file = try AVAudioFile(forWriting: url, settings: format.settings)
+    let recordingWriter = RecordingWriter(file: file)
+
+    input.removeTap(onBus: 0)
+    input.installTap(onBus: 0, bufferSize: 2048, format: format) { [weak self] buffer, _ in
+      recordingWriter.write(buffer)
+      self?.emitLevel(buffer: buffer)
+    }
+
+    writer = recordingWriter
+    outputURL = url
+    audioEngine.prepare()
+    try audioEngine.start()
+    isRecording = true
+    captureStopped = false
+    observeInterruptions()
+  }
+
+  /// Runs on audioQueue. The handlers hop to audioQueue, so an interruption
+  /// is handled in order with start, stop and cancel.
   private func observeInterruptions() {
     removeRecordingObservers()
     let center = NotificationCenter.default
@@ -261,12 +334,12 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
     recordingObservers.append(center.addObserver(
       forName: AVAudioSession.interruptionNotification,
       object: session,
-      queue: .main
+      queue: nil
     ) { [weak self] note in
       guard let raw = note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt,
             AVAudioSession.InterruptionType(rawValue: raw) == .began
       else { return }
-      Task { @MainActor in
+      self?.audioQueue.async {
         self?.captureLost(
           "Recording stopped because a call or another app took the microphone. The text so far is ready."
         )
@@ -275,12 +348,12 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
     recordingObservers.append(center.addObserver(
       forName: AVAudioSession.routeChangeNotification,
       object: session,
-      queue: .main
+      queue: nil
     ) { [weak self] note in
       guard let raw = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
             AVAudioSession.RouteChangeReason(rawValue: raw) == .oldDeviceUnavailable
       else { return }
-      Task { @MainActor in
+      self?.audioQueue.async {
         self?.captureLost(
           "Recording stopped because the microphone was disconnected. The text so far is ready."
         )
@@ -289,9 +362,9 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
     recordingObservers.append(center.addObserver(
       forName: .AVAudioEngineConfigurationChange,
       object: audioEngine,
-      queue: .main
+      queue: nil
     ) { [weak self] _ in
-      Task { @MainActor in
+      self?.audioQueue.async {
         self?.captureLost(
           "Recording stopped because the audio input changed. The text so far is ready."
         )
@@ -299,7 +372,7 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
     })
   }
 
-  @MainActor
+  /// Runs on audioQueue.
   private func removeRecordingObservers() {
     for observer in recordingObservers {
       NotificationCenter.default.removeObserver(observer)
@@ -309,7 +382,7 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
 
   /// The system took the input away. Capture stops here and the app is
   /// told, so it can finish the recording and transcribe what was heard.
-  @MainActor
+  /// Runs on audioQueue.
   private func captureLost(_ message: String) {
     guard isRecording, !captureStopped else { return }
     captureStopped = true
@@ -317,64 +390,84 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
     if audioEngine.isRunning {
       audioEngine.stop()
     }
-    eventSink?(0.0)
-    methodChannel?.invokeMethod("recordingInterrupted", arguments: ["message": message])
+    DispatchQueue.main.async { [weak self] in
+      self?.eventSink?(0.0)
+      self?.methodChannel?.invokeMethod("recordingInterrupted", arguments: ["message": message])
+    }
   }
 
   @MainActor
   private func stop(result: @escaping FlutterResult) {
-    guard isRecording, let recordingWriter = writer, let sourceURL = outputURL else {
-      result(FlutterError(code: "notRecording", message: "No recording is running.", details: nil))
-      return
-    }
-
-    audioEngine.inputNode.removeTap(onBus: 0)
-    if audioEngine.isRunning {
-      audioEngine.stop()
-    }
-    recordingWriter.close()
-    writer = nil
-    outputURL = nil
-    isRecording = false
-    captureStopped = false
-    removeRecordingObservers()
-    try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    eventSink?(0.0)
-
-    let locale = selectedLocale
-    let wallClock = Date().timeIntervalSince(startDate ?? Date())
     let background = UIApplication.shared.beginBackgroundTask(withName: "LocalWhisperFinishRecording")
-    Task {
-      let payload: [String: Any]
-      do {
-        let (converted, duration) = try await Task.detached(priority: .userInitiated) {
-          try LocalSpeechBridge.convertToSpeechWav(source: sourceURL)
-        }.value
-        try? FileManager.default.removeItem(at: sourceURL)
-        payload = [
-          "audioPath": converted.path,
-          "duration": duration,
-          "localeId": locale,
-          "sampleRate": 16000,
-        ]
-      } catch {
-        // The original file still holds the audio; the local engines can
-        // read it, so it is returned rather than lost.
-        payload = [
-          "audioPath": sourceURL.path,
-          "duration": wallClock,
-          "localeId": locale,
-        ]
+    audioQueue.async { [self] in
+      guard isRecording, let recordingWriter = writer, let sourceURL = outputURL else {
+        DispatchQueue.main.async {
+          result(FlutterError(code: "notRecording", message: "No recording is running.", details: nil))
+          UIApplication.shared.endBackgroundTask(background)
+        }
+        return
       }
-      await MainActor.run {
-        result(payload)
-        UIApplication.shared.endBackgroundTask(background)
+
+      audioEngine.inputNode.removeTap(onBus: 0)
+      if audioEngine.isRunning {
+        audioEngine.stop()
+      }
+      recordingWriter.close()
+      writer = nil
+      outputURL = nil
+      isRecording = false
+      captureStopped = false
+      removeRecordingObservers()
+      try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+      let locale = recordingLocale
+      let wallClock = Date().timeIntervalSince(startDate ?? Date())
+      DispatchQueue.main.async { [weak self] in
+        self?.recordingActive = false
+        self?.eventSink?(0.0)
+      }
+
+      Task {
+        let payload: [String: Any]
+        do {
+          let (converted, duration) = try await Task.detached(priority: .userInitiated) {
+            try LocalSpeechBridge.convertToSpeechWav(source: sourceURL)
+          }.value
+          try? FileManager.default.removeItem(at: sourceURL)
+          payload = [
+            "audioPath": converted.path,
+            "duration": duration,
+            "localeId": locale,
+            "sampleRate": 16000,
+          ]
+        } catch {
+          // The original file still holds the audio; the local engines can
+          // read it, so it is returned rather than lost.
+          payload = [
+            "audioPath": sourceURL.path,
+            "duration": wallClock,
+            "localeId": locale,
+          ]
+        }
+        await MainActor.run {
+          result(payload)
+          UIApplication.shared.endBackgroundTask(background)
+        }
       }
     }
   }
 
+  /// Queued behind any start that is still running, so a cancel never
+  /// overtakes it. The app does not wait for it.
   @MainActor
   private func cancel() {
+    recordingActive = false
+    audioQueue.async { [self] in
+      cancelCapture()
+    }
+  }
+
+  /// Runs on audioQueue.
+  private func cancelCapture() {
     // removeTap is a no-op without a tap, and a failed start installs the
     // tap before the engine runs, so it is removed unconditionally.
     audioEngine.inputNode.removeTap(onBus: 0)
@@ -392,7 +485,9 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
     startDate = nil
     removeRecordingObservers()
     try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
-    eventSink?(0.0)
+    DispatchQueue.main.async { [weak self] in
+      self?.eventSink?(0.0)
+    }
   }
 
   /// Converts the hardware-format recording to 16 kHz mono 16-bit PCM, the
@@ -676,7 +771,7 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
 
   @MainActor
   private func releaseIdleModel() {
-    guard transcriptionTask == nil, loadTask == nil, !isRecording else { return }
+    guard transcriptionTask == nil, loadTask == nil, !recordingActive else { return }
     whisperKit = nil
     loadedModelKey = nil
   }
