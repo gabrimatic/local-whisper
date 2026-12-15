@@ -158,7 +158,15 @@ class SwitchingMixin:
             self._send_engines_status()
             return
 
-        repair = repair or engine_name in self._engines_that_failed_to_load()
+        repair = (
+            repair
+            or engine_name in self._engines_that_failed_to_load()
+            # The engine in use did not load when the service started.
+            or (
+                bool(getattr(self, "_engine_problem", ""))
+                and engine_name == self.config.transcription.engine
+            )
+        )
         reporter: ProgressReporter | None = None
         cancel_event = threading.Event()
         cancel_registered = False
