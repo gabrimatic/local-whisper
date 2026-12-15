@@ -395,7 +395,7 @@ def cmd_config(args: list):
             idle = data.get("service", {}).get("idle_unload_minutes", 20)
             idle_label = "never" if idle == 0 else f"{idle}m"
             print(f"  {C_DIM}Idle unload{C_RESET} {C_GREEN}{idle_label}{C_RESET}")
-            print(f"  {C_DIM}Hotkey{C_RESET}      {data.get('hotkey',{}).get('key','alt_r').replace('_',' ')}")
+            print(f"  {C_DIM}Hotkey{C_RESET}      {str(data.get('hotkey',{}).get('key','alt_r')).replace('_',' ')}")
             print()
             print(f"  {C_DIM}{config_path}{C_RESET}")
             print()
