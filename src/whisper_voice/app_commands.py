@@ -4,6 +4,8 @@
 
 import base64
 import io
+import shutil
+import subprocess
 import threading
 import wave
 from pathlib import Path
@@ -401,6 +403,30 @@ class CommandsMixin:
 
             self._reset_to_idle()
 
+    def _file_has_speech(self, path: Path) -> bool:
+        """Run the dictation speech check on an audio file of any format.
+
+        A file that cannot be decoded here is passed on as speech: the engine
+        reads it on its own and reports its own error.
+        """
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return True
+        rate = 16000
+        try:
+            result = subprocess.run(
+                [ffmpeg, "-nostdin", "-v", "error", "-i", str(path),
+                 "-ac", "1", "-ar", str(rate), "-f", "f32le", "-"],
+                capture_output=True,
+                timeout=120,
+            )
+        except (OSError, subprocess.SubprocessError):
+            return True
+        if result.returncode != 0 or not result.stdout:
+            return True
+        audio = np.frombuffer(result.stdout, dtype=np.float32)
+        return bool(self.audio_processor._detect_speech(audio, rate))
+
     def _cmd_transcribe(self, request: dict, send: callable, stop_event: threading.Event):
         """Transcribe an audio file."""
         if self._touch_model_activity() is False:
@@ -430,6 +456,17 @@ class CommandsMixin:
         send({"type": "started", "action": "transcribe"})
 
         try:
+            # Whisper-family engines write a stock phrase ("Thank you.") for a
+            # file with no speech, and Whisper turbo does not flag it as
+            # silence. Dictation checks for speech before transcribing; a file
+            # gets the same check before those engines see it.
+            if (
+                getattr(self.transcriber, "hallucination_prone", False)
+                and self.config.audio.vad_enabled
+                and not self._file_has_speech(path)
+            ):
+                send({"type": "error", "message": "No speech detected"})
+                return
             cleaned, err = self._transcribe_and_validate(str(path), show_status=False)
             if err or not cleaned:
                 message = "No speech detected" if err in (None, NO_SPEECH) else err
