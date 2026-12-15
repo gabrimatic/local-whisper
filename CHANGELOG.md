@@ -4,6 +4,26 @@ This changelog tracks notable Local Whisper changes.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Fixed
+
+- Spoken punctuation no longer doubles the marks the engine adds on its own. "lazy dog, period. New line." used to come out as "lazy dog,.." and "walk, question mark." as "walk,?."; it is now "lazy dog." with a line break and "walk?". "scratch that" also takes the engine's trailing mark with it.
+- Whisper large-v3 turbo in the Model library, and remote servers that take a prompt, keep sentence-ending punctuation and capitals when Vocabulary rules are on. The hint list ended without a full stop, and Whisper copied that style.
+- `wh doctor --report` no longer contains the second and later lines of a dictation with line breaks. The service now writes every log entry on one line, and the report drops the lines an older entry ran onto.
+- The remote server, Ollama, and LM Studio addresses refuse a host written as one number, hex, or fewer than four groups, such as `http://134744072/v1`. It was accepted as a local-network name over `http://`, but the system reads it as an internet address.
+- `wh start`, `wh restart`, and `wh backend` return once the service takes commands. The next command in a script used to report "Service not running".
+- `wh models download <name>` repairs a model whose files are damaged on disk: it checks the copy against the Hub's file list and fetches what is missing or the wrong size. It used to answer "already on this Mac". `wh doctor` reports the running service's engine problem and names that command, and `wh transcribe`, `wh listen`, and `wh whisper` say why the model could not be loaded instead of "Model reload failed".
+- Switching to WhisperKit without `whisperkit-cli` names the command that installs it, `brew install whisperkit-cli`. The message and the docs pointed to `wh doctor --fix`, which installs it only when WhisperKit is already the selected engine.
+- The overlay shows the whole microphone error. Long errors were cut after two lines, which hid the fix at the end.
+- Several `wh` calls at the same moment get "Service is busy" instead of "Cannot connect to service. Try: wh restart".
+- `wh restart` no longer rebuilds the menu app on every run after a source file changed only its timestamp.
+- `wh config` no longer crashes on a terminal that reports no width or on a hotkey value that is not text. The editor keeps the saved value on screen when an entry is refused, refuses numbers the service would replace with its default, refuses a shortcut another action already uses, and saves shortcuts in the same spelling as the menu app.
+- A `config.toml` that does not parse is backed up once per broken version instead of on every command, and `wh doctor` reports it instead of showing a green check.
+- Grammar results no longer carry two trailing spaces before a line break.
+- `wh replace add` refuses an empty spoken form instead of reporting it added. `wh transcribe` names an unknown option. `wh remote use` and `wh engine remote` print one hint instead of two run together.
+- `scripts/release.sh` refreshes the local install, so the releasing checkout's `wh version` and About panel show the new version.
+
 ## [1.13.0] - 2026-12-08
 
 ### Added
