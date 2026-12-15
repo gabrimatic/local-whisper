@@ -102,7 +102,9 @@ def build_term_list(rules: Mapping[object, object], *, max_chars: int = 800) -> 
         if len(candidate) + 1 > max_chars:
             break
         out = candidate
-    return f"{out}." if out else ""
+    if out and out[-1] not in ".!?":
+        out += "."
+    return out
 
 
 __all__ = [

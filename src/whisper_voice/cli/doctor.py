@@ -918,6 +918,13 @@ def _wait_after_start() -> None:
     if not running:
         print(f"{C_RED}The service did not start. See: wh log{C_RESET}", file=sys.stderr)
         sys.exit(1)
+    from .client import send_service_request
+
+    status = send_service_request({"action": "status"}, timeout=2.0) or {}
+    if not status.get("ready"):
+        # Up but not taking commands yet, for example while it downloads the
+        # speech model on a first start.
+        print(f"{C_DIM}  The service is still starting. Follow it with: wh log{C_RESET}")
 
 
 def _wait_for_service_ready(timeout: float = 180.0) -> bool:
