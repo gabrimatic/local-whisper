@@ -26,7 +26,7 @@ from .constants import (
     LOG_FILE,
     get_install_method,
 )
-from .doctor import _update_models, cmd_doctor, cmd_update
+from .doctor import _update_models, _wait_after_start, cmd_doctor, cmd_update
 from .editor import cmd_config
 from .history import cmd_export, cmd_stats
 from .lifecycle import (
@@ -381,11 +381,13 @@ def cli_main():
     if cmd == "status":
         cmd_status()
     elif cmd == "start":
-        cmd_start()
+        if cmd_start():
+            _wait_after_start()
     elif cmd == "stop":
         cmd_stop()
     elif cmd == "restart":
         cmd_restart()
+        _wait_after_start()
     elif cmd == "build":
         cmd_build()
     elif cmd == "whisper":

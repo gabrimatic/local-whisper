@@ -890,6 +890,21 @@ def _update_models(required: bool = False) -> bool:
     return ok or not required
 
 
+def _wait_after_start() -> None:
+    """Return once a just-started service takes commands.
+
+    `wh start`, `wh restart` and `wh backend` used to return right after
+    asking launchd to start the service, so the next command in a script
+    raced the new process and reported "Service not running".
+    """
+    if _wait_for_service_ready():
+        return
+    running, _ = _is_running()
+    if not running:
+        print(f"{C_RED}The service did not start. See: wh log{C_RESET}", file=sys.stderr)
+        sys.exit(1)
+
+
 def _wait_for_service_ready(timeout: float = 180.0) -> bool:
     """Wait until the restarted service reports that it can accept commands."""
     deadline = time.monotonic() + timeout

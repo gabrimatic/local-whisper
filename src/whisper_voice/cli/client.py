@@ -420,6 +420,9 @@ def cmd_transcribe(args: list):
     for arg in args:
         if arg == "--raw":
             raw = True
+        elif arg.startswith("--") and not Path(arg).exists():
+            print(f"{C_RED}Unknown option {arg}. Usage: wh transcribe <file> [--raw]{C_RESET}", file=sys.stderr)
+            sys.exit(1)
         elif file_path is None:
             file_path = arg
         else:

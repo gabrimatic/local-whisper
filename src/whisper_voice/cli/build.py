@@ -2,6 +2,7 @@
 # Copyright (c) 2025-2026 Soroush Yousefpour
 """Build and restart commands for the LocalWhisperUI Swift package."""
 
+import os
 import shutil
 import subprocess
 import sys
@@ -58,6 +59,11 @@ def _install_executable(source: Path, destination: Path) -> None:
     try:
         shutil.copy2(source, temporary)
         temporary.chmod(0o755)
+        # copy2 keeps the build product's timestamp, and SwiftPM leaves that
+        # alone when a source file changed only its timestamp (a git checkout,
+        # a save without edits). Stamp the install time instead, or the
+        # "sources changed" check rebuilds on every restart from then on.
+        os.utime(temporary, None)
         temporary.replace(destination)
     finally:
         temporary.unlink(missing_ok=True)

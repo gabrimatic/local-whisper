@@ -342,13 +342,13 @@ def _pending_work_summary() -> str | None:
     return "; ".join(parts) if parts else None
 
 
-def cmd_start():
-    """Launch the service."""
+def cmd_start() -> bool:
+    """Launch the service. Returns True when a launch was requested."""
     running, pid = _is_running()
     if running:
         pid_str = str(pid) if pid else "unknown"
         print(f"{C_YELLOW}Already running (pid {pid_str}){C_RESET}")
-        return
+        return False
 
     is_brew = get_install_method() == INSTALL_BREW
 
@@ -363,7 +363,7 @@ def cmd_start():
             if stderr:
                 print(f"  {C_DIM}{stderr}{C_RESET}", file=sys.stderr)
             sys.exit(1)
-        return
+        return True
 
     if LAUNCHAGENT_PLIST.exists():
         # Ensure the agent is loaded (idempotent if already loaded)
@@ -397,6 +397,7 @@ def cmd_start():
             start_new_session=True,
         )
         print(f"{C_GREEN}Started{C_RESET}")
+    return True
 
 
 def cmd_stop():

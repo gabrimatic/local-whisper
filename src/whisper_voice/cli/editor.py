@@ -56,6 +56,21 @@ def _interactive_config() -> None:
             return str(exc)
         return None
 
+    def _validate_range(label: str, low: float, high: float | None = None):
+        """The loader's own limits: a value outside them is replaced by the
+        default when the service reads the config, so refuse it here."""
+        def check(value):
+            if value < low or (high is not None and value > high):
+                limit = f"from {low:g} to {high:g}" if high is not None else f"{low:g} or more"
+                return f"{label} must be {limit}, got {value:g}."
+            return None
+        return check
+
+    def _validate_double_tap(value):
+        if value <= 0:
+            return f"Double-tap must be more than 0 seconds, got {value:g}."
+        return None
+
     def _validate_remote_url(value: str):
         from whisper_voice.engines.remote_support import RemoteConfigError, resolve_endpoint
 
@@ -79,8 +94,8 @@ def _interactive_config() -> None:
     ITEMS = [
         {"type": "header",  "label": "Recording"},
         {"type": "choice",  "label": "Hotkey",          "section": "hotkey",        "key": "key",                    "value": _get("hotkey", "key", "alt_r"),                         "options": _HOTKEY_OPTIONS},
-        {"type": "float",   "label": "Double-tap",       "section": "hotkey",        "key": "double_tap_threshold",   "value": _get("hotkey", "double_tap_threshold", 0.4),            "hint": "sec"},
-        {"type": "float",   "label": "Hold threshold",   "section": "hotkey",        "key": "hold_threshold",         "value": _get("hotkey", "hold_threshold", 0.0),                  "hint": "sec  0=double-tap"},
+        {"type": "float",   "label": "Double-tap",       "section": "hotkey",        "key": "double_tap_threshold",   "value": _get("hotkey", "double_tap_threshold", 0.4),            "hint": "sec", "validate": _validate_double_tap},
+        {"type": "float",   "label": "Hold threshold",   "section": "hotkey",        "key": "hold_threshold",         "value": _get("hotkey", "hold_threshold", 0.0),                  "hint": "sec  0=double-tap", "validate": _validate_range("Hold threshold", 0)},
         {"type": "header",  "label": "Transcription"},
         {"type": "choice",  "label": "Engine",           "section": "transcription", "key": "engine",                 "value": _get("transcription", "engine", "parakeet_v3"),        "options": list(ENGINE_REGISTRY)},
         {"type": "choice",  "label": "Qwen model",       "section": "qwen3_asr",     "key": "model",                  "value": _get("qwen3_asr", "model", "mlx-community/Qwen3-ASR-1.7B-bf16"), "options": ["mlx-community/Qwen3-ASR-1.7B-bf16", "mlx-community/Qwen3-ASR-0.6B-bf16"]},
@@ -106,7 +121,7 @@ def _interactive_config() -> None:
         {"type": "bool",    "label": "Sounds",           "section": "ui",            "key": "sounds_enabled",         "value": _get("ui", "sounds_enabled", True)},
         {"type": "bool",    "label": "Notifications",    "section": "ui",            "key": "notifications_enabled",  "value": _get("ui", "notifications_enabled", False)},
         {"type": "header",  "label": "Service"},
-        {"type": "int",     "label": "Idle unload",      "section": "service",       "key": "idle_unload_minutes",    "value": _get("service", "idle_unload_minutes", 20),             "hint": "min  0=never"},
+        {"type": "int",     "label": "Idle unload",      "section": "service",       "key": "idle_unload_minutes",    "value": _get("service", "idle_unload_minutes", 20),             "hint": "min  0=never", "validate": _validate_range("Idle unload", 0)},
         {"type": "header",  "label": "Shortcuts"},
         {"type": "bool",    "label": "Enabled",          "section": "shortcuts",     "key": "enabled",                "value": _get("shortcuts", "enabled", True)},
         {"type": "string",  "label": "Proofread",        "section": "shortcuts",     "key": "proofread",              "value": _get("shortcuts", "proofread", "ctrl+shift+g"),         "validate": _validate_shortcut_value},
@@ -122,7 +137,7 @@ def _interactive_config() -> None:
         {"type": "bool",    "label": "VAD",              "section": "audio",         "key": "vad_enabled",            "value": _get("audio", "vad_enabled", True)},
         {"type": "bool",    "label": "Noise reduction",  "section": "audio",         "key": "noise_reduction",        "value": _get("audio", "noise_reduction", True)},
         {"type": "bool",    "label": "Normalize",        "section": "audio",         "key": "normalize_audio",        "value": _get("audio", "normalize_audio", True)},
-        {"type": "float",   "label": "Pre-buffer",       "section": "audio",         "key": "pre_buffer",             "value": _get("audio", "pre_buffer", 0.0),                       "hint": "sec  0=off"},
+        {"type": "float",   "label": "Pre-buffer",       "section": "audio",         "key": "pre_buffer",             "value": _get("audio", "pre_buffer", 0.0),                       "hint": "sec  0=off", "validate": _validate_range("Pre-buffer", 0, 1)},
     ]
 
     selectable = [i for i, it in enumerate(ITEMS) if it["type"] != "header"]
@@ -290,7 +305,8 @@ def _interactive_config() -> None:
         # Compute how many terminal lines the prompt + typed input occupied
         # so _render can move the cursor back to the right position.
         try:
-            cols = os.get_terminal_size(stdin_fd).columns
+            # A terminal that reports no size (some pty wrappers) gives 0.
+            cols = os.get_terminal_size(stdin_fd).columns or 80
         except OSError:
             cols = 80
         visible_len = len(prompt_text) + len(new_raw)
@@ -301,18 +317,20 @@ def _interactive_config() -> None:
             return ("", DM)
         try:
             if item["type"] == "float":
-                item["value"] = float(v)
+                new_value = float(v)
             elif item["type"] == "int":
-                item["value"] = int(v)
+                new_value = int(v)
             else:
-                item["value"] = v
+                new_value = v
         except ValueError:
             return ("invalid value", YL)
         validate = item.get("validate")
         if validate is not None:
-            error = validate(item["value"])
+            error = validate(new_value)
             if error:
+                # The row keeps the value that is still in the config.
                 return (str(error), YL)
+        item["value"] = new_value
         return _saved_message(_save(item))
 
     msg, msg_color = "", DM

@@ -66,7 +66,10 @@ def _ensure_engine_ready_for_cli(engine_id: str, model_id: str | None = None) ->
         finally:
             engine.close()
         if not result.ok:
-            raise RuntimeError(f"{result.message} Set it up with: wh remote")
+            # Probe messages that already name the command to run (a missing
+            # key says "wh remote key") need no second hint glued on.
+            hint = "" if "wh remote" in result.message else " Set it up with: wh remote"
+            raise RuntimeError(f"{result.message}{hint}")
         return
 
     from whisper_voice.engines.status import engine_model_spec
@@ -140,7 +143,10 @@ def cmd_backend(args: list):
     if running:
         print(f"{C_DIM}Restarting service...{C_RESET}")
         from .build import cmd_restart
+        from .doctor import _wait_after_start
+
         cmd_restart()
+        _wait_after_start()
     else:
         print(f"{C_DIM}Service not running - start with: wh start{C_RESET}")
 
@@ -333,6 +339,9 @@ def cmd_replace(args: list):
             print(f"{C_RED}Usage: wh replace add \"spoken form\" \"replacement\"{C_RESET}", file=sys.stderr)
             sys.exit(1)
         spoken, replacement = args[1], args[2]
+        if not spoken.strip():
+            print(f"{C_RED}The spoken form is empty. Usage: wh replace add \"spoken form\" \"replacement\"{C_RESET}", file=sys.stderr)
+            sys.exit(1)
         try:
             from whisper_voice.config import add_replacement
             if add_replacement(spoken, replacement):

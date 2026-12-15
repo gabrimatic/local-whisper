@@ -12,6 +12,7 @@ audio, or transcription history.
 
 from __future__ import annotations
 
+import re
 import subprocess
 import sys
 from datetime import datetime
@@ -114,7 +115,7 @@ def _log_tail_section() -> str:
         lines = LOG_FILE.read_text(encoding="utf-8", errors="replace").splitlines()
     except Exception as e:
         return f"## Log tail\n\n_(could not read log: {e})_"
-    tail = [_redact_log_line(line) for line in lines[-60:]]
+    tail = [_redact_log_line(_ANSI_RE.sub("", line)) for line in lines[-60:]]
     block = "\n".join(tail)
     return "## Log tail (last 60 lines, transcription snippets redacted)\n\n```\n" + block + "\n```"
 
@@ -128,6 +129,10 @@ _REDACT_MARKERS = (
     "Stripped hallucination", "Rejected as hallucination",
     "Long session chunk", "Recovery: restored",
 )
+
+
+# The service log is colored for `wh log`; a pasted report must be plain text.
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 
 def _redact_log_line(line: str) -> str:
