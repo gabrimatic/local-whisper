@@ -24,6 +24,7 @@ from .model_store import (
     cached_plan,
     dir_size_bytes,
     download_model,
+    forget_plan,
     free_disk_bytes,
     hub_cache_dir,
     local_model_path,
@@ -467,14 +468,18 @@ def ensure_model_spec_cached(
     *,
     cancel_event: threading.Event | None = None,
     on_progress: ProgressCallback | None = None,
+    repair: bool = False,
 ) -> Path:
     """Make sure a model is on disk and return the folder to load it from.
 
     Downloads what is missing. Raises DownloadError (worded for the user)
     when the model cannot be made available.
+
+    ``repair`` asks the Hub again even when the model looks present, so a
+    file that was cut short on disk is fetched again.
     """
     path = spec.load_path
-    if path is not None:
+    if path is not None and not repair:
         return path
     if spec.ref.is_folder or not spec.repo:
         folder = spec.storage_path
@@ -488,8 +493,10 @@ def ensure_model_spec_cached(
     # the files already there instead of racing the first one.
     with _download_lock(spec.repo):
         path = spec.load_path
-        if path is not None:
+        if path is not None and not repair:
             return path
+        if repair:
+            forget_plan(spec.repo)
         download_model(
             spec.repo,
             allow_patterns=spec.allow_patterns,

@@ -179,7 +179,7 @@ class CommandsMixin:
         from .config import parse_tts_speed
 
         if self._touch_model_activity() is False:
-            send({"type": "error", "message": "Model reload failed"})
+            send({"type": "error", "message": self._reload_failure_message()})
             return
         text = request.get("text", "")
         if not isinstance(text, str) or not text.strip():
@@ -275,10 +275,14 @@ class CommandsMixin:
                 except Exception:
                     pass
 
+    def _reload_failure_message(self) -> str:
+        """Why the speech model could not be loaded, for the CLI."""
+        return getattr(self, "_engine_problem", "") or "Model reload failed"
+
     def _cmd_listen(self, request: dict, send: callable, stop_event: threading.Event):
         """Record from microphone, transcribe, and return text."""
         if self._touch_model_activity() is False:
-            send({"type": "error", "message": "Model reload failed"})
+            send({"type": "error", "message": self._reload_failure_message()})
             return
         with self._state_lock:
             if self._busy or self.recorder.recording:
@@ -400,7 +404,7 @@ class CommandsMixin:
     def _cmd_transcribe(self, request: dict, send: callable, stop_event: threading.Event):
         """Transcribe an audio file."""
         if self._touch_model_activity() is False:
-            send({"type": "error", "message": "Model reload failed"})
+            send({"type": "error", "message": self._reload_failure_message()})
             return
         file_path = request.get("path", "").strip()
         if not file_path:

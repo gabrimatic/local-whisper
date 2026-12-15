@@ -17,11 +17,12 @@ def _tilde(path) -> str:
     return "~" + text[len(home):] if text.startswith(home) else text
 
 
-def download_with_progress(spec, *, quiet: bool = False) -> tuple[bool, str]:
+def download_with_progress(spec, *, quiet: bool = False, repair: bool = False) -> tuple[bool, str]:
     """Download a model with a live progress line. Returns (ok, error).
 
     Ctrl+C cancels cleanly: what arrived stays on disk and the next run
-    continues from there.
+    continues from there. ``repair`` fetches files again that are on disk
+    with the wrong size.
     """
     from whisper_voice.engines.model_store import (
         DownloadCanceled,
@@ -30,7 +31,7 @@ def download_with_progress(spec, *, quiet: bool = False) -> tuple[bool, str]:
     )
     from whisper_voice.engines.status import ensure_model_spec_cached
 
-    if spec.load_path is not None:
+    if spec.load_path is not None and not repair:
         return True, ""
 
     cancel = threading.Event()
@@ -64,7 +65,7 @@ def download_with_progress(spec, *, quiet: bool = False) -> tuple[bool, str]:
 
     def run() -> None:
         try:
-            ensure_model_spec_cached(spec, cancel_event=cancel, on_progress=on_progress)
+            ensure_model_spec_cached(spec, cancel_event=cancel, on_progress=on_progress, repair=repair)
             result["ok"] = True
         except DownloadCanceled:
             result["error"] = "Download canceled. Run it again to continue where it stopped."
@@ -88,6 +89,26 @@ def download_with_progress(spec, *, quiet: bool = False) -> tuple[bool, str]:
     if result.get("ok"):
         return True, ""
     return False, result.get("error", "Download canceled. Run it again to continue where it stopped.")
+
+
+def _damaged_bytes(spec) -> int:
+    """Bytes the Hub lists for a model that are missing or the wrong size here.
+
+    A model can look present and still not load when a file was cut short.
+    Returns 0 when everything matches, or when the Hub cannot be asked (the
+    copy on disk is then taken as it is).
+    """
+    if spec.ref.is_folder or not spec.repo:
+        return 0
+    if spec.legacy_path is not None and spec.load_path == spec.legacy_path:
+        return 0  # a copy an older version left elsewhere, not ours to fetch
+    from whisper_voice.engines.model_store import DownloadError, plan_download
+
+    try:
+        plan = plan_download(spec.repo, spec.allow_patterns, label=spec.label, use_cache=False)
+    except DownloadError:
+        return 0
+    return plan.missing_bytes if plan.missing_files else 0
 
 
 def _targets() -> list[dict]:
@@ -234,7 +255,21 @@ def cmd_models(args: list) -> None:
 
     if sub == "download":
         if spec.load_path is not None:
-            print(f"{C_GREEN}{spec.label} is already on this Mac.{C_RESET}")
+            damaged = _damaged_bytes(spec)
+            if not damaged:
+                print(f"{C_GREEN}{spec.label} is already on this Mac.{C_RESET}")
+                return
+            from whisper_voice.engines.model_store import format_bytes
+
+            print(
+                f"{C_YELLOW}{spec.label} is incomplete on this Mac "
+                f"({format_bytes(damaged)} missing or damaged). Downloading that part again.{C_RESET}"
+            )
+            ok, error = download_with_progress(spec, repair=True)
+            if not ok:
+                print(f"{C_RED}{error}{C_RESET}", file=sys.stderr)
+                sys.exit(1)
+            print(f"{C_GREEN}{spec.label} is ready.{C_RESET}")
             return
         if spec.ref.is_folder:
             print(f"{C_RED}{row['status'].get('message')}{C_RESET}", file=sys.stderr)

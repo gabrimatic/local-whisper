@@ -564,6 +564,16 @@ def cmd_doctor(args: list):
     if running:
         pid_str = str(pid) if pid else "unknown"
         _doctor_pass(f"Service running (pid {pid_str})")
+        # The service knows when its speech engine could not start (a model
+        # that does not load, for example). The remote server has its own
+        # check above.
+        if active_engine != "remote":
+            from .client import send_service_request
+
+            problem = (send_service_request({"action": "status"}, timeout=3.0) or {}).get("problem")
+            if problem:
+                _doctor_fail(f"Speech engine is not usable: {problem}", _engine_problem_hint(active_engine))
+                core_ok = False
     else:
         hint = "Run: wh start" if not fix else ""
         _doctor_fail("Service not running", hint)
@@ -903,6 +913,26 @@ def _update_models(required: bool = False) -> bool:
         print(f"{C_DIM}  Kokoro voice skipped (text-to-speech is off).{C_RESET}")
 
     return ok or not required
+
+
+def _engine_problem_hint(engine_id: str) -> str:
+    """The command that fetches a managed model's files again, if it has one."""
+    try:
+        from whisper_voice.engines.status import engine_model_spec
+
+        spec = engine_model_spec(engine_id)
+    except Exception:
+        return ""
+    if spec is None or spec.ref.is_folder or not spec.repo:
+        return ""
+    name = engine_id
+    if engine_id == "mlx":
+        from whisper_voice.config import load_config
+        from whisper_voice.engines.mlx_catalog import find_mlx_model
+
+        model = find_mlx_model(str(load_config().mlx.model))
+        name = model.id if model is not None else "mlx"
+    return f"If its files are damaged, fetch them again with: wh models download {name}"
 
 
 def _wait_after_start() -> None:
