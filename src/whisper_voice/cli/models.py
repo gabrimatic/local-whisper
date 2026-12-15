@@ -65,7 +65,8 @@ def download_with_progress(spec, *, quiet: bool = False, repair: bool = False) -
 
     def run() -> None:
         try:
-            ensure_model_spec_cached(spec, cancel_event=cancel, on_progress=on_progress, repair=repair)
+            extra = {"repair": True} if repair else {}
+            ensure_model_spec_cached(spec, cancel_event=cancel, on_progress=on_progress, **extra)
             result["ok"] = True
         except DownloadCanceled:
             result["error"] = "Download canceled. Run it again to continue where it stopped."

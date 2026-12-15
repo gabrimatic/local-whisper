@@ -942,7 +942,7 @@ def _wait_after_start() -> None:
     asking launchd to start the service, so the next command in a script
     raced the new process and reported "Service not running".
     """
-    if _wait_for_service_ready():
+    if _wait_for_service_ready(notice_after=8.0):
         return
     running, _ = _is_running()
     if not running:
@@ -957,11 +957,19 @@ def _wait_after_start() -> None:
         print(f"{C_DIM}  The service is still starting. Follow it with: wh log{C_RESET}")
 
 
-def _wait_for_service_ready(timeout: float = 180.0) -> bool:
-    """Wait until the restarted service reports that it can accept commands."""
-    deadline = time.monotonic() + timeout
+def _wait_for_service_ready(timeout: float = 180.0, notice_after: float | None = None) -> bool:
+    """Wait until the restarted service reports that it can accept commands.
+
+    ``notice_after`` prints one line when the wait runs longer than that many
+    seconds, so a start that first downloads a model is not a silent pause.
+    """
+    started = time.monotonic()
+    deadline = started + timeout
     last_error = None
     while time.monotonic() < deadline:
+        if notice_after is not None and time.monotonic() - started >= notice_after:
+            print(f"{C_DIM}  Still starting. A missing speech model downloads first; follow it with: wh log{C_RESET}")
+            notice_after = None
         running, _ = _is_running()
         if not running:
             time.sleep(0.5)
