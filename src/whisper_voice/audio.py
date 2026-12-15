@@ -13,6 +13,21 @@ import sounddevice as sd
 from .config import get_config
 from .utils import log
 
+# Opening the microphone is a call into macOS's audio server. While that server
+# waits on something (a permission dialog nobody has answered, a device that
+# stopped responding) the call never returns, and a recording that waits on it
+# froze the whole service until a restart. The open gets this long.
+MIC_OPEN_TIMEOUT_SECONDS = 8.0
+
+MIC_NOT_RESPONDING = (
+    "The microphone is not responding. macOS may be waiting for an answer to a "
+    "permission dialog. Answer it, then try again."
+)
+
+
+class MicNotResponding(RuntimeError):
+    """The audio server did not answer an open request in time."""
+
 
 class Recorder:
     """Microphone audio recorder with thread-safe start/stop."""
@@ -34,6 +49,11 @@ class Recorder:
         self._input_live_threshold = 1e-9
         self._start_retries = 2
         self._last_error_message: str | None = None
+        # An open that did not answer in time keeps running in its own thread
+        # until macOS returns. Until then no new open is tried: it would only
+        # queue behind the stuck one.
+        self._open_lock = threading.Lock()
+        self._pending_open: threading.Thread | None = None
 
         config = get_config()
         buf_size = int(config.audio.sample_rate * config.audio.pre_buffer) if config.audio.pre_buffer > 0 else 0
@@ -62,6 +82,53 @@ class Recorder:
     def last_error_message(self) -> str | None:
         """Most recent start failure, formatted for user-facing surfaces."""
         return self._last_error_message
+
+    def _open_pending(self) -> bool:
+        with self._open_lock:
+            return self._pending_open is not None and self._pending_open.is_alive()
+
+    def _open_input_stream(self, **kwargs):
+        """Open and start an input stream, waiting at most MIC_OPEN_TIMEOUT_SECONDS.
+
+        Raises MicNotResponding when macOS does not answer in time, or while an
+        earlier open is still waiting. A stream that opens after the wait gave
+        up is closed in its own thread before that thread ends.
+        """
+        if self._open_pending():
+            raise MicNotResponding(MIC_NOT_RESPONDING)
+        result: dict = {}
+        finished = threading.Event()
+
+        def _work():
+            stream = None
+            try:
+                stream = sd.InputStream(**kwargs)
+                stream.start()
+                result["stream"] = stream
+            except Exception as e:
+                result["error"] = e
+            with self._open_lock:
+                abandoned = result.get("abandoned", False)
+                finished.set()
+            if abandoned and stream is not None:
+                try:
+                    stream.stop()
+                    stream.close()
+                except Exception:
+                    pass
+                log("The microphone answered late; that stream was closed", "INFO")
+
+        worker = threading.Thread(target=_work, daemon=True, name="mic-open")
+        worker.start()
+        if not finished.wait(MIC_OPEN_TIMEOUT_SECONDS):
+            with self._open_lock:
+                if not finished.is_set():
+                    result["abandoned"] = True
+                    self._pending_open = worker
+                    raise MicNotResponding(MIC_NOT_RESPONDING)
+        if "error" in result:
+            raise result["error"]
+        return result["stream"]
 
     def no_signal_error_message(self) -> str:
         """Explain all-zero input using the current macOS input device."""
@@ -95,14 +162,13 @@ class Recorder:
                     pass
                 self._silent_close_monitor()
             try:
-                self._monitor_stream = sd.InputStream(
+                self._monitor_stream = self._open_input_stream(
                     samplerate=config.audio.sample_rate,
                     channels=1,
                     dtype=np.float32,
                     callback=self._monitor_callback,
                     blocksize=512
                 )
-                self._monitor_stream.start()
             except Exception as e:
                 log(f"Monitor stream warning: {e}", "WARN")
                 self._monitor_stream = None
@@ -187,14 +253,13 @@ class Recorder:
                 self._reset_input_health()
                 self._recording.set()
                 try:
-                    self._stream = sd.InputStream(
+                    self._stream = self._open_input_stream(
                         samplerate=config.audio.sample_rate,
                         channels=1,
                         dtype=np.float32,
                         callback=self._callback,
                         blocksize=1024
                     )
-                    self._stream.start()
 
                     if self._wait_for_live_input():
                         self._start_time = time.time()
@@ -202,6 +267,14 @@ class Recorder:
 
                     last_error = RuntimeError(self.no_signal_error_message())
                     log("Mic returned silence during warm-up; resetting audio input", "WARN")
+                except MicNotResponding as e:
+                    # Retrying or resetting the audio host would only queue
+                    # behind the open that is still waiting.
+                    last_error = e
+                    self._recording.clear()
+                    with self._chunks_lock:
+                        self._chunks = []
+                    break
                 except Exception as e:
                     last_error = e
                     if attempt < self._start_retries:
