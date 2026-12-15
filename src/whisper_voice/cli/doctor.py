@@ -395,7 +395,22 @@ def cmd_doctor(args: list):
 
     # 9. Config file
     config_path = _get_config_path()
+    config_error = None
     if config_path.exists():
+        try:
+            import tomllib
+
+            tomllib.loads(config_path.read_text(encoding="utf-8"))
+        except Exception as exc:
+            config_error = str(exc)
+    if config_error:
+        # The service runs on defaults while the file does not parse.
+        _doctor_fail(
+            f"Config file has a syntax error: {config_error}",
+            f"Fix {config_path}; until then Local Whisper runs on default settings",
+        )
+        core_ok = False
+    elif config_path.exists():
         _doctor_pass("Config file")
     else:
         hint = "Run: wh doctor --fix" if not fix else ""

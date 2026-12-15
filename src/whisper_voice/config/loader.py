@@ -323,10 +323,21 @@ def _backup_broken_config(error: Exception) -> None:
     import shutil
     import time as _time
     try:
-        backup = _schema.CONFIG_FILE.with_name(
-            f"config.toml.broken-{_time.strftime('%Y%m%d-%H%M%S')}"
+        # Every `wh` command and every service reload lands here while the
+        # file stays broken. One copy of each broken version is enough.
+        broken = _schema.CONFIG_FILE.read_bytes()
+        backup = next(
+            (
+                existing
+                for existing in sorted(_schema.CONFIG_FILE.parent.glob("config.toml.broken-*"))
+                if existing.read_bytes() == broken
+            ),
+            None,
         )
-        if not backup.exists():
+        if backup is None:
+            backup = _schema.CONFIG_FILE.with_name(
+                f"config.toml.broken-{_time.strftime('%Y%m%d-%H%M%S')}"
+            )
             shutil.copy2(_schema.CONFIG_FILE, backup)
         print(
             f"Config warning: running on DEFAULTS. Broken config backed up to {backup}. "
