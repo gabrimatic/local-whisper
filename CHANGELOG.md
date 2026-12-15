@@ -10,7 +10,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 - Long recordings and long read-aloud texts no longer run the Mac out of memory. The MLX runtime kept every freed buffer, so two minutes of Qwen3-ASR audio held about 20 GB, a ten-minute file or a ten-minute Kokoro read-aloud reached 36 GB and more, macOS started closing other processes, and the service died. The service now caps that cache at 1 GB for Parakeet, the Model library, Qwen3-ASR, and Kokoro. The same ten-minute file peaks at 4 to 8 GB depending on the engine, and Qwen3-ASR and Kokoro finish sooner.
 - Settings -> Vocabulary opens at once with a large replacement list. With a few thousand imported rules the menu app froze at full CPU, because every row was built up front.
-- Retry on a model card in Settings repairs a model whose files are damaged on disk: after a failed load, the next attempt checks the files against the copy's own version and fetches the damaged ones again. It used to fail the same way every time.
+- Retry and Try again on a model card in Settings repair a model whose files are damaged on disk: after a failed load, the next attempt checks the files against the copy's own version and fetches the damaged ones again. It used to fail the same way every time.
 - Replay tutorial starts on the first page. After finishing the tutorial once, it reopened on the last page.
 - Activity counts words the way `wh stats` does. "don't" was split in two, so the panel showed a higher total than the CLI and listed "don" as a top word.
 - VoiceOver reads slider and stepper names once instead of twice, and says "Speak shortcut" instead of "Speak shortcut shortcut".
@@ -32,6 +32,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - Grammar results no longer carry two trailing spaces before a line break.
 - `wh replace add` refuses an empty spoken form instead of reporting it added. `wh transcribe` names an unknown option. `wh listen` refuses negative seconds. `wh remote use` and `wh engine remote` print one hint instead of two run together.
 - `scripts/release.sh` refreshes the local install, so the releasing checkout's `wh version` and About panel show the new version.
+- Mobile: removing the selected pack never switches recording to the remote server on its own. A configured server could be picked as the fallback, which would have sent the next recording off the phone.
+- Mobile remote server refuses a host written as one number, hex, or fewer than four groups, like the Mac. A connection check that finishes after the address was edited no longer shows its result under the new address.
+- Mobile: silence is not turned into text. Qwen3-ASR on Android no longer decodes parts with no sound, and the remote server gets a recording without its quiet start and end. A recording with no sound says "No speech was detected."
+- Android: Back on the first screen sends the app to the background instead of closing it. Closing lost a recording that was being transcribed or kept for Try again. Back in setup goes one step back.
+- Android keyboard: New line acts like Enter (a line break in fields with several lines, the field's own action in single-line ones), Delete removes whole characters such as emoji, the navigation bar no longer covers the bottom row, the keyboard stays visible with a hardware keyboard attached, and "No transcript yet" shows in the keyboard instead of a toast Android drops.
+- Mobile spoken punctuation takes the engine's own marks with it, as on the Mac: "lazy dog, period. New line." gives "lazy dog." and a line break. A filler written as its own sentence ("Android. Um. The") no longer leaves two full stops.
+- Mobile pack downloads: a full disk ends the download with an error instead of hanging, "Trying again in N s" counts down, and an installed pack that fails its file check shows "Needs repair" with Resume instead of "Download paused at 629 MB of 629 MB".
+- Mobile history: times follow the phone's time zone and its 12 or 24-hour setting, a history file with more than 500 entries shows the latest 500, a double tap on a trash icon can no longer confirm the delete dialog, and a copy or export too large for the Android clipboard reports an error. The export and the result chip name the language ("English (US)", "Detected automatically") instead of the raw locale.
+- Mobile modes: the edit sheet no longer crashes when it closes with the keyboard open, an empty name or instruction is flagged instead of ignored, and a long instruction no longer stretches its card over several screens.
+- Mobile setup: "More choices" updates while it is open and offers Use for a pack that is ready, the Apple SpeechTranscriber card shows the system's own reason when it is unavailable, and the microphone and keyboard status refresh when you come back from system Settings.
+- iPhone and iPad: microphone messages say whether iOS will ask or whether access is turned off in Settings, the app says "this iPad" on an iPad, right-to-left transcripts align to the right, and the layout and the keyboard header hold at the largest text sizes.
+
+### Builds
+
+- The macOS bundle includes the menu app and native speech helper for Apple Silicon.
+- No mobile builds ship with this release; the 1.11.1 Android preview APK stays current.
 
 ## [1.13.0] - 2026-12-08
 
