@@ -149,7 +149,11 @@ def _redact_log_line(line: str) -> str:
 _LOG_ENTRY_RE = re.compile(r"^  \d{2}:\d{2}:\d{2}  \S+  ")
 _TRACEBACK_START = "Traceback (most recent call last):"
 _TRACEBACK_FRAME_RE = re.compile(r'^\s+File ".*", line \d+')
-_EXCEPTION_NAME_RE = re.compile(r"^[A-Za-z_][\w.]*$")
+# The last line of a traceback names an exception class. Anything else in
+# that place is not kept, so a dictated "Note: ..." cannot pass for one.
+_EXCEPTION_NAME_RE = re.compile(
+    r"^[A-Za-z_][\w.]*(?:Error|Exception|Warning|Interrupt|Exit|Iteration|Timeout|Failure)$"
+)
 
 
 def _redact_log_lines(lines: list[str]) -> list[str]:
@@ -171,15 +175,17 @@ def _redact_log_lines(lines: list[str]) -> list[str]:
     in_transcript = True
     in_traceback = False
     after_frame = False
+    saw_frame = False
     for line in lines:
         if _LOG_ENTRY_RE.match(line):
             redacted = _redact_log_line(line)
             in_transcript = redacted != line
             in_traceback = False
             out.append(redacted)
-        elif line.startswith(_TRACEBACK_START):
+        elif line.rstrip() == _TRACEBACK_START:
             in_traceback = True
             after_frame = False
+            saw_frame = False
             out.append(line)
         elif in_traceback and not in_transcript:
             # Not transcript territory: keep the traceback as it is.
@@ -190,6 +196,7 @@ def _redact_log_lines(lines: list[str]) -> list[str]:
             if _TRACEBACK_FRAME_RE.match(line):
                 out.append(line)
                 after_frame = True
+                saw_frame = True
             elif after_frame and line[:1] in (" ", "\t"):
                 out.append(line)  # the source line under a frame
                 after_frame = False
@@ -198,7 +205,7 @@ def _redact_log_lines(lines: list[str]) -> list[str]:
                 if line[:1] not in (" ", "\t"):
                     in_traceback = False
                     name, colon, _message = line.partition(":")
-                    if _EXCEPTION_NAME_RE.match(name.strip()):
+                    if saw_frame and _EXCEPTION_NAME_RE.match(name.strip()):
                         out.append(f"{name}: <redacted>" if colon else name)
         elif not in_transcript:
             out.append(line)
