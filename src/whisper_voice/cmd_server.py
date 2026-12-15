@@ -84,7 +84,10 @@ class CommandServer:
         except Exception as e:
             log(f"Command socket bind failed: {e}", "ERR")
             return
-        server.listen(1)
+        # A queue, not 1: a second CLI call that arrives while one is being
+        # answered must get "Service is busy", not a refused connection that
+        # the CLI reports as "Cannot connect to service. Try: wh restart".
+        server.listen(16)
         server.settimeout(1.0)
         self._server = server
         log(f"Command server listening at {CMD_SOCKET_PATH}", "OK")
