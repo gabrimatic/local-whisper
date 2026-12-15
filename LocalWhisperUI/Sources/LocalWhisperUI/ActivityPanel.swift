@@ -430,11 +430,21 @@ struct ActivitySnapshot: Sendable {
         return (raw, fixed)
     }
 
+    /// Same rule as `wh stats`: letters and apostrophes make a word, so
+    /// "don't" is one word and both places show the same totals.
     private static func wordTokens(in text: String) -> [String] {
-        let cleaned = text.lowercased()
-            .components(separatedBy: CharacterSet.alphanumerics.inverted)
-            .filter { !$0.isEmpty }
-        return cleaned
+        var words: [String] = []
+        var current = ""
+        for character in text.lowercased() {
+            if character.isLetter || character == "'" {
+                current.append(character)
+            } else if !current.isEmpty {
+                words.append(current)
+                current = ""
+            }
+        }
+        if !current.isEmpty { words.append(current) }
+        return words
     }
 
     static let stopwords: Set<String> = [
