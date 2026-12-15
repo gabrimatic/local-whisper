@@ -249,8 +249,33 @@ def _request_permissions() -> bool:
     return ax_ok and mic_ok
 
 
+def _confirm_uninstall() -> bool:
+    """Say what will be deleted and ask first. Anything but yes keeps it all."""
+    whisper_dir = Path.home() / ".whisper"
+    if whisper_dir.exists():
+        history = whisper_dir / "history"
+        entries = len(list(history.glob("*.txt"))) if history.is_dir() else 0
+        print(f"  This deletes {C_BOLD}~/.whisper{C_RESET}: settings, downloaded models,")
+        print(f"  logs, and your transcription history ({entries} saved), with its recordings.")
+        print(f"  {C_DIM}To keep the history, copy it first: wh export{C_RESET}")
+    else:
+        print("  This removes the background service and the wh alias.")
+    try:
+        answer = input("  Uninstall Local Whisper? [y/N] ")
+    except (EOFError, KeyboardInterrupt):
+        print()
+        answer = ""
+    if answer.strip().lower() not in ("y", "yes"):
+        print("  Nothing was removed.")
+        return False
+    print()
+    return True
+
+
 def cmd_uninstall():
     """Completely remove Local Whisper: stop service, LaunchAgent, config, logs, zshrc alias."""
+    if not _confirm_uninstall():
+        return
     is_brew = get_install_method() == INSTALL_BREW
 
     if is_brew:
