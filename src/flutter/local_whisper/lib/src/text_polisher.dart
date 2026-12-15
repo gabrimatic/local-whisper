@@ -8,20 +8,35 @@ class TextPolisher {
     caseSensitive: false,
     unicode: true,
   );
+  // A filler the engine wrote as its own sentence ("Android. Um. The") goes
+  // with its full stop, or the text would read "Android.. The".
+  static final _fillerSentencePattern = RegExp(
+    r'(?<=^|[.!?…][ \t]*)(?:um+|uh+|erm+|ah+)[.,]?(?![\p{L}\p{N}])[ \t]*',
+    caseSensitive: false,
+    unicode: true,
+  );
 
+  // Speech engines punctuate the pause around a spoken command ("today,
+  // period, new line, please"), so each command also takes the mark the
+  // engine hung on it. A sentence-ending command replaces any pause mark
+  // before it. The others take only a comma before them: a full stop there
+  // belongs to the text ("etc. comma" stays "etc.,"), and so does a colon
+  // before a line break.
   static final _spokenCommands = <RegExp, String>{
-    _command('new paragraph'): '\n\n',
-    _command('new line'): '\n',
+    _command('new paragraph', before: ','): '\n\n',
+    _command('new line', before: ','): '\n',
     _command('question mark'): '?',
     _command('exclamation mark'): '!',
-    _command('semicolon'): ';',
-    _command('colon'): ':',
-    _command('comma'): ',',
+    _command('semicolon', before: ','): ';',
+    _command('colon', before: ','): ':',
+    _command('comma', before: ','): ',',
     _command('period'): '.',
   };
 
-  static RegExp _command(String words) => RegExp(
-    '(?<![\\p{L}\\p{N}])${words.replaceAll(' ', r'\s+')}(?![\\p{L}\\p{N}])',
+  static RegExp _command(String words, {String before = '[,;:.]'}) => RegExp(
+    '(?:[ \\t]*$before)?[ \\t]*'
+    '(?<![\\p{L}\\p{N}])${words.replaceAll(' ', r'\s+')}(?![\\p{L}\\p{N}])'
+    '(?:[,.;:!?](?![\\p{L}\\p{N}.]))?',
     caseSensitive: false,
     unicode: true,
   );
@@ -61,7 +76,9 @@ class TextPolisher {
       text = _applyDictationCommands(text);
     }
     if (removeFillers) {
-      text = text.replaceAll(_fillerPattern, '');
+      text = text
+          .replaceAll(_fillerSentencePattern, '')
+          .replaceAll(_fillerPattern, '');
     }
     text = text
         .split('\n')

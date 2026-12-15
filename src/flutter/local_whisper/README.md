@@ -51,8 +51,8 @@ flutter build apk --debug --dart-define=LOCAL_WHISPER_QA_SEED=true
 
 ## Model Packs
 
-- Parakeet-TDT v3 Android: `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8` (~640 MB ONNX snapshot).
-- Qwen3-ASR 0.6B Android: `pantinor/sherpa-onnx-qwen3-asr-0.6b-int8` (~940 MB ONNX snapshot).
+- Parakeet-TDT 0.6B Android: `csukuangfj/sherpa-onnx-nemo-parakeet-tdt-0.6b-ultra-int8` (~671 MB ONNX snapshot).
+- Qwen3-ASR 0.6B Android: `csukuangfj2/sherpa-onnx-qwen3-asr-0.6B-int8-2026-03-25` (~987 MB ONNX snapshot).
 - Qwen3-ASR MLX: `mlx-community/Qwen3-ASR-1.7B-bf16` (~3.8 GB snapshot).
 - Parakeet-TDT v3 MLX: `mlx-community/parakeet-tdt-0.6b-v3` (~2.3 GB snapshot).
 - Kokoro-82M TTS: `mlx-community/Kokoro-82M-bf16` (~371 MB snapshot).
@@ -84,7 +84,7 @@ WhisperKit Large v3 and Apple SpeechTranscriber are wired for iOS transcription.
 
 - Android uses `local_whisper/speech`, `local_whisper/levels`, and `local_whisper/setup` channels behind the same Dart APIs as iOS.
 - Android uses the stable application ID `info.gabrimatic.localwhisper` and the same Local Whisper launcher mark as iOS/macOS.
-- The Android input method exposes Verify, punctuation, space, new-line, settings, and haptics. Add `android.permission.VIBRATE` with the input method so haptics never crash the app.
+- The Android input method exposes Insert latest transcript, Verify, punctuation, space, new-line, delete, settings, and haptics. Add `android.permission.VIBRATE` with the input method so haptics never crash the app.
 - Android debug QA can seed the recommended pack and interaction data with `--dart-define=LOCAL_WHISPER_QA_SEED=true`.
 - Android records WAV audio through `AudioRecord`, hands the path to Flutter, and transcribes in a background isolate with sherpa-onnx. Do not add Android cloud speech fallback.
 

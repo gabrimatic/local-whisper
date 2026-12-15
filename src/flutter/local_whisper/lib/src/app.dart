@@ -24,7 +24,17 @@ const _qaSeedEnabled = bool.fromEnvironment('LOCAL_WHISPER_QA_SEED');
 bool get _androidQaRuntimeEnabled =>
     !kReleaseMode && Platform.isAndroid && _qaSeedEnabled;
 
-String get _deviceLabel => Platform.isAndroid ? 'phone' : 'iPhone';
+String get _deviceLabel {
+  if (Platform.isAndroid) return 'phone';
+  // The app also runs on iPad, where "this iPhone" would be wrong. A
+  // shortest side of 600 points or more is a tablet.
+  final view = WidgetsBinding.instance.platformDispatcher.implicitView;
+  if (view != null &&
+      (view.physicalSize / view.devicePixelRatio).shortestSide >= 600) {
+    return 'iPad';
+  }
+  return 'iPhone';
+}
 
 ModelPlatform get _currentPlatform =>
     Platform.isAndroid ? ModelPlatform.android : ModelPlatform.ios;
@@ -281,6 +291,24 @@ class _AppControllerState extends State<AppController>
         );
       }
     }
+    // Microphone access and the keyboard are turned on in system Settings,
+    // outside the app; coming back shows their current state.
+    if (state == AppLifecycleState.resumed && _bootstrapped) {
+      unawaited(_refreshSystemStatus());
+    }
+  }
+
+  Future<void> _refreshSystemStatus() async {
+    NativeSpeechStatus? status;
+    try {
+      status = await _speech.status(locale: _settings.localeId);
+    } catch (_) {}
+    final keyboardStatus = await _refreshKeyboardStatus();
+    if (!mounted) return;
+    setState(() {
+      if (status != null) _nativeStatus = status;
+      _keyboardStatus = keyboardStatus;
+    });
   }
 
   Future<void> _bootstrap() async {
@@ -388,7 +416,8 @@ class _AppControllerState extends State<AppController>
         availability: 'unavailable',
         installed: false,
         localeId: localeId,
-        message: 'Apple speech recognition is not available on this iPhone.',
+        message:
+            'Apple speech recognition is not available on this $_deviceLabel.',
       );
     }
   }
@@ -411,6 +440,9 @@ class _AppControllerState extends State<AppController>
                     ? ModelInstallState.notInstalled
                     : ModelInstallState.unavailable,
                 progress: apple.installed ? 1 : 0,
+                // The system's own reason says what is missing (device,
+                // language or iOS version) instead of a generic note.
+                installNote: apple.available ? null : apple.message,
               );
             case ModelRuntime.remote:
               return model.copyWith(
@@ -797,8 +829,15 @@ class _AppControllerState extends State<AppController>
       ].take(HistoryStore.maxEntries).toList(growable: false);
       await _historyStore.saveHistory(history);
       unawaited(_setup.setLatestTranscript(polished));
+      // The transcript is already saved; a failed copy must not turn it
+      // into a failed transcription that Try again would save twice.
+      var copyFailed = false;
       if (_settings.autoCopy) {
-        await _setup.copyText(polished);
+        try {
+          await _setup.copyText(polished);
+        } catch (_) {
+          copyFailed = true;
+        }
       }
       unawaited(_deleteFile(pending.audio.path));
       if (!mounted || run != _transcriptionRun) return;
@@ -812,7 +851,11 @@ class _AppControllerState extends State<AppController>
         // the notice below tells them the text is ready.
         if (switchToRecordTab) _tabIndex = 0;
       });
-      if (notice != null) _toast(notice);
+      if (notice != null) {
+        _toast(notice);
+      } else if (copyFailed) {
+        _toast('The text is saved but was not copied. Tap Copy to try again.');
+      }
     } on Object catch (error) {
       if (!mounted || run != _transcriptionRun) return;
       final canceled =
@@ -892,18 +935,36 @@ class _AppControllerState extends State<AppController>
       removeFillers: _settings.removeFillers,
       smartPunctuation: _settings.smartPunctuation,
     );
-    await _setup.copyText(polished);
+    try {
+      await _setup.copyText(polished);
+    } catch (error) {
+      _toast('Not copied: ${_friendlyError(error)}');
+      return;
+    }
     _toast('Re-polished and copied');
   }
 
   Future<void> _copyText(String text) async {
-    await _setup.copyText(text);
+    try {
+      await _setup.copyText(text);
+    } catch (error) {
+      _toast('Not copied: ${_friendlyError(error)}');
+      return;
+    }
     _toast('Copied');
   }
 
   Future<void> _exportHistory() async {
     if (_history.isEmpty) return;
-    await _setup.copyText(HistoryStore.exportMarkdown(_history));
+    try {
+      await _setup.copyText(HistoryStore.exportMarkdown(_history));
+    } catch (error) {
+      _toast(
+        'History could not be exported: ${_friendlyError(error)} '
+        'Delete long entries you no longer need, then try again.',
+      );
+      return;
+    }
     _toast('History exported to clipboard');
   }
 
@@ -921,9 +982,9 @@ class _AppControllerState extends State<AppController>
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          _ConfirmButton(
+            label: 'Clear',
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Clear'),
           ),
         ],
       ),
@@ -954,9 +1015,9 @@ class _AppControllerState extends State<AppController>
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          _ConfirmButton(
+            label: 'Delete',
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
           ),
         ],
       ),
@@ -1367,8 +1428,12 @@ class _AppControllerState extends State<AppController>
     final busyWithModel =
         _isBusy &&
         (_recordingModelId == model.id || _pending?.model.id == model.id);
-    if (busyWithModel || _preparingModels.contains(model.id)) {
+    if (busyWithModel) {
       _toast('${model.name} is in use. Wait until the recording is done.');
+      return;
+    }
+    if (_preparingModels.contains(model.id)) {
+      _toast('${model.name} is still loading. Try again in a moment.');
       return;
     }
     final isApple = model.runtime == ModelRuntime.appleSpeech;
@@ -1386,9 +1451,9 @@ class _AppControllerState extends State<AppController>
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          _ConfirmButton(
+            label: 'Remove',
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Remove'),
           ),
         ],
       ),
@@ -1429,8 +1494,13 @@ class _AppControllerState extends State<AppController>
   /// If the removed model was selected, picks one that can record now.
   Future<void> _reassignSelectionAwayFrom(String modelId) async {
     if (_settings.selectedModelId != modelId) return;
+    // Never fall back to the remote server: audio leaves the device only
+    // when the person picks it.
     final fallback = _models.firstWhere(
-      (item) => item.id != modelId && _canRecordWithModel(item),
+      (item) =>
+          item.id != modelId &&
+          item.runtime != ModelRuntime.remote &&
+          _canRecordWithModel(item),
       orElse: () => _models.firstWhere(
         (item) =>
             item.kind == ModelKind.transcription &&
@@ -1533,6 +1603,7 @@ class _AppControllerState extends State<AppController>
         onRequestMicrophone: _requestMicrophoneFromOnboarding,
         onOpenAppSettings: _openAppSettings,
         onDownloadModel: _downloadModel,
+        onSelectModel: _selectModel,
         onCancelDownload: _cancelModelDownload,
         onDiscardPartial: _discardPartialDownload,
         onKeyboardPracticeVerified: _markKeyboardSeenFromPractice,
@@ -1550,7 +1621,7 @@ class _AppControllerState extends State<AppController>
         status: _nativeStatus,
         selectedMode: _selectedMode,
         selectedModel: selectedModel,
-        languageLabel: _language.label,
+        languagePhrase: _language.sentencePhrase,
         destinationLabel: _destinationLabel(selectedModel),
         audioLeavesDevice:
             selectedModel.runtime == ModelRuntime.remote &&
@@ -1621,32 +1692,45 @@ class _AppControllerState extends State<AppController>
       ),
     ];
 
-    return Scaffold(
-      body: SafeArea(
-        child: IndexedStack(index: _tabIndex, children: pages),
-      ),
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _tabIndex,
-        onDestinationSelected: (index) => setState(() => _tabIndex = index),
-        destinations: const [
-          NavigationDestination(icon: Icon(Icons.mic_rounded), label: 'Record'),
-          NavigationDestination(
-            icon: Icon(Icons.history_rounded),
-            label: 'History',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.auto_awesome_rounded),
-            label: 'Modes',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.memory_rounded),
-            label: 'Models',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.tune_rounded),
-            label: 'Settings',
-          ),
-        ],
+    // Without a route to pop, Android's own Back handling closes the app,
+    // which ends the Flutter engine and loses a recording that is being
+    // stopped and transcribed. Keeping Back in Flutter lets the Android
+    // activity send the app to the background instead.
+    return PopScope(
+      canPop: false,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && Platform.isAndroid) SystemNavigator.pop();
+      },
+      child: Scaffold(
+        body: SafeArea(
+          child: IndexedStack(index: _tabIndex, children: pages),
+        ),
+        bottomNavigationBar: NavigationBar(
+          selectedIndex: _tabIndex,
+          onDestinationSelected: (index) => setState(() => _tabIndex = index),
+          destinations: const [
+            NavigationDestination(
+              icon: Icon(Icons.mic_rounded),
+              label: 'Record',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.history_rounded),
+              label: 'History',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.auto_awesome_rounded),
+              label: 'Modes',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.memory_rounded),
+              label: 'Models',
+            ),
+            NavigationDestination(
+              icon: Icon(Icons.tune_rounded),
+              label: 'Settings',
+            ),
+          ],
+        ),
       ),
     );
   }

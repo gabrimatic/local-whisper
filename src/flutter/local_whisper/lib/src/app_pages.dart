@@ -11,7 +11,7 @@ class RecordPage extends StatelessWidget {
     required this.status,
     required this.selectedMode,
     required this.selectedModel,
-    required this.languageLabel,
+    required this.languagePhrase,
     required this.destinationLabel,
     required this.audioLeavesDevice,
     required this.remoteHost,
@@ -39,7 +39,7 @@ class RecordPage extends StatelessWidget {
   final NativeSpeechStatus status;
   final DictationMode selectedMode;
   final LocalModel selectedModel;
-  final String languageLabel;
+  final String languagePhrase;
   final String destinationLabel;
   final bool audioLeavesDevice;
 
@@ -80,7 +80,16 @@ class RecordPage extends StatelessWidget {
         ? remote
               ? 'Set up the remote server before recording.'
               : 'Install ${selectedModel.name} before recording on this $_deviceLabel.'
-        : '$engineLabel in $languageLabel using ${selectedMode.name}.';
+        : '$engineLabel $languagePhrase using ${selectedMode.name}.';
+    // At the largest text sizes the status sits under the title instead of
+    // squeezing it into a narrow column.
+    final largeText = _largeText(context);
+    final statusPill = _StatusPill(
+      status: status,
+      recordReady: recordReady,
+      preparing: preparing,
+      remote: remote,
+    );
 
     return CustomScrollView(
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
@@ -91,28 +100,30 @@ class RecordPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(title, style: theme.textTheme.displaySmall),
-                          const SizedBox(height: 8),
-                          Text(subtitle, style: theme.textTheme.bodyLarge),
-                        ],
+                if (largeText) ...[
+                  _PageTitle(title),
+                  const SizedBox(height: 8),
+                  Text(subtitle, style: theme.textTheme.bodyLarge),
+                  const SizedBox(height: 10),
+                  statusPill,
+                ] else
+                  Row(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            _PageTitle(title),
+                            const SizedBox(height: 8),
+                            Text(subtitle, style: theme.textTheme.bodyLarge),
+                          ],
+                        ),
                       ),
-                    ),
-                    const SizedBox(width: 8),
-                    _StatusPill(
-                      status: status,
-                      recordReady: recordReady,
-                      preparing: preparing,
-                      remote: remote,
-                    ),
-                  ],
-                ),
+                      const SizedBox(width: 8),
+                      statusPill,
+                    ],
+                  ),
                 const SizedBox(height: 12),
                 _DestinationLine(
                   label: destinationLabel,
@@ -618,14 +629,22 @@ class _ResultPanel extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 12),
-          SelectableText(result.transcript),
+          SizedBox(
+            width: double.infinity,
+            child: SelectableText(
+              result.transcript,
+              textDirection: _transcriptDirection(result.transcript),
+            ),
+          ),
           const SizedBox(height: 14),
           Wrap(
             spacing: 8,
             runSpacing: 8,
             children: [
               Chip(label: Text('${result.duration.toStringAsFixed(1)}s')),
-              Chip(label: Text(result.localeId)),
+              Chip(
+                label: Text(TranscriptionLanguage.displayName(result.localeId)),
+              ),
               if (host != null) Chip(label: Text('Sent to $host')),
             ],
           ),
@@ -777,12 +796,7 @@ class HistoryPage extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(
-              child: Text(
-                'History',
-                style: Theme.of(context).textTheme.displaySmall,
-              ),
-            ),
+            Expanded(child: const _PageTitle('History')),
             IconButton(
               tooltip: 'Export history',
               onPressed: allEntries.isEmpty ? null : onExport,
@@ -841,6 +855,18 @@ class HistoryPage extends StatelessWidget {
   }
 }
 
+/// Month, day and time in the phone's current time zone and its 12 or
+/// 24-hour setting.
+String _historyDate(BuildContext context, DateTime createdAt) {
+  final local = createdAt.toLocal();
+  final localizations = MaterialLocalizations.of(context);
+  final time = localizations.formatTimeOfDay(
+    TimeOfDay.fromDateTime(local),
+    alwaysUse24HourFormat: MediaQuery.alwaysUse24HourFormatOf(context),
+  );
+  return '${localizations.formatShortMonthDay(local)}, $time';
+}
+
 class _HistoryCard extends StatelessWidget {
   const _HistoryCard({
     required this.entry,
@@ -860,16 +886,22 @@ class _HistoryCard extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
+          // The date moves under the mode name when both do not fit, so a
+          // large text size never breaks the name mid-word.
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 12,
+              runSpacing: 2,
+              children: [
+                Text(
                   entry.modeName,
                   style: Theme.of(context).textTheme.titleMedium,
                 ),
-              ),
-              Text(entry.prettyDate),
-            ],
+                Text(_historyDate(context, entry.createdAt)),
+              ],
+            ),
           ),
           const SizedBox(height: 4),
           Row(
@@ -891,7 +923,15 @@ class _HistoryCard extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 10),
-          Text(entry.finalText, maxLines: 4, overflow: TextOverflow.ellipsis),
+          SizedBox(
+            width: double.infinity,
+            child: Text(
+              entry.finalText,
+              textDirection: _transcriptDirection(entry.finalText),
+              maxLines: 4,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
           const SizedBox(height: 12),
           Row(
             children: [
@@ -934,31 +974,28 @@ class _HistorySummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final entryLabel = entryCount == 1 ? '1 entry' : '$entryCount entries';
+    final metrics = [
+      _SummaryMetric(
+        icon: Icons.receipt_long_rounded,
+        label: 'Saved',
+        value: entryLabel,
+      ),
+      _SummaryMetric(
+        icon: Icons.timer_rounded,
+        label: 'Audio',
+        value: _formatDurationSeconds(totalDuration.round()),
+      ),
+      _SummaryMetric(
+        icon: Icons.sd_storage_rounded,
+        label: 'History',
+        value: _historySizeLabel(entries),
+      ),
+    ];
     return _Panel(
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              _SummaryMetric(
-                icon: Icons.receipt_long_rounded,
-                label: 'Saved',
-                value: entryLabel,
-              ),
-              const SizedBox(width: 12),
-              _SummaryMetric(
-                icon: Icons.timer_rounded,
-                label: 'Audio',
-                value: _formatDurationSeconds(totalDuration.round()),
-              ),
-              const SizedBox(width: 12),
-              _SummaryMetric(
-                icon: Icons.sd_storage_rounded,
-                label: 'History',
-                value: _historySizeLabel(entries),
-              ),
-            ],
-          ),
+          _SummaryMetrics(metrics),
           const SizedBox(height: 10),
           Text(
             'Keeps the latest ${HistoryStore.maxEntries} recordings. Older ones are removed automatically.',
@@ -1007,84 +1044,14 @@ class ModesPage extends StatefulWidget {
 
 class _ModesPageState extends State<ModesPage> {
   Future<void> _editMode([DictationMode? existing]) async {
-    final name = TextEditingController(text: existing?.name ?? '');
-    final instruction = TextEditingController(
-      text: existing?.instruction ?? '',
+    final result = await showModalBottomSheet<DictationMode>(
+      context: context,
+      isScrollControlled: true,
+      builder: (context) => _ModeEditorSheet(existing: existing),
     );
-    DictationMode? result;
-    try {
-      result = await showModalBottomSheet<DictationMode>(
-        context: context,
-        isScrollControlled: true,
-        builder: (context) => SingleChildScrollView(
-          keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
-          padding: EdgeInsets.fromLTRB(
-            20,
-            20,
-            20,
-            20 + MediaQuery.viewInsetsOf(context).bottom,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                existing == null ? 'New mode' : 'Edit mode',
-                style: Theme.of(context).textTheme.headlineSmall,
-              ),
-              const SizedBox(height: 14),
-              TextField(
-                controller: name,
-                decoration: const InputDecoration(labelText: 'Name'),
-              ),
-              const SizedBox(height: 12),
-              TextField(
-                controller: instruction,
-                minLines: 3,
-                maxLines: 6,
-                decoration: const InputDecoration(
-                  labelText: 'Formatting instruction',
-                  helperText:
-                      'Mention bullets, message, or prompt to pick a format.',
-                ),
-              ),
-              const SizedBox(height: 16),
-              FilledButton.icon(
-                onPressed: () {
-                  final trimmedName = name.text.trim();
-                  final trimmedInstruction = instruction.text.trim();
-                  if (trimmedName.isEmpty || trimmedInstruction.isEmpty) {
-                    return;
-                  }
-                  Navigator.pop(
-                    context,
-                    DictationMode(
-                      id:
-                          existing?.id ??
-                          DateTime.now().microsecondsSinceEpoch.toString(),
-                      name: trimmedName,
-                      instruction: trimmedInstruction,
-                      builtIn: false,
-                    ),
-                  );
-                },
-                icon: const Icon(Icons.save_rounded),
-                label: const Text('Save'),
-              ),
-            ],
-          ),
-        ),
-      );
-    } finally {
-      // The sheet's route animates out after it pops, so the fields are
-      // released once that frame is done.
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        name.dispose();
-        instruction.dispose();
-      });
-    }
     if (result == null) return;
     final modes = [...widget.modes];
-    final index = modes.indexWhere((mode) => mode.id == result!.id);
+    final index = modes.indexWhere((mode) => mode.id == result.id);
     if (index == -1) {
       modes.add(result);
     } else {
@@ -1104,9 +1071,9 @@ class _ModesPageState extends State<ModesPage> {
             onPressed: () => Navigator.pop(context, false),
             child: const Text('Cancel'),
           ),
-          FilledButton(
+          _ConfirmButton(
+            label: 'Delete',
             onPressed: () => Navigator.pop(context, true),
-            child: const Text('Delete'),
           ),
         ],
       ),
@@ -1131,12 +1098,7 @@ class _ModesPageState extends State<ModesPage> {
       children: [
         Row(
           children: [
-            Expanded(
-              child: Text(
-                'Modes',
-                style: Theme.of(context).textTheme.displaySmall,
-              ),
-            ),
+            Expanded(child: const _PageTitle('Modes')),
             IconButton.filled(
               tooltip: 'Add mode',
               onPressed: () => _editMode(),
@@ -1166,7 +1128,14 @@ class _ModesPageState extends State<ModesPage> {
             child: ListTile(
               contentPadding: EdgeInsets.zero,
               title: Text(mode.name),
-              subtitle: Text(mode.instruction),
+              // A long instruction stays readable in full under Edit; the
+              // list keeps each mode to a few lines so its buttons stay in
+              // reach.
+              subtitle: Text(
+                mode.instruction,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+              ),
               trailing: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -1201,6 +1170,114 @@ class _ModesPageState extends State<ModesPage> {
           const SizedBox(height: 12),
         ],
       ],
+    );
+  }
+}
+
+/// The add/edit mode sheet. It owns its text fields, so they are released
+/// only when the sheet leaves the tree, after its closing animation.
+class _ModeEditorSheet extends StatefulWidget {
+  const _ModeEditorSheet({this.existing});
+
+  final DictationMode? existing;
+
+  @override
+  State<_ModeEditorSheet> createState() => _ModeEditorSheetState();
+}
+
+class _ModeEditorSheetState extends State<_ModeEditorSheet> {
+  late final _name = TextEditingController(text: widget.existing?.name ?? '');
+  late final _instruction = TextEditingController(
+    text: widget.existing?.instruction ?? '',
+  );
+  String? _nameError;
+  String? _instructionError;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _instruction.dispose();
+    super.dispose();
+  }
+
+  void _save() {
+    final name = _name.text.trim();
+    final instruction = _instruction.text.trim();
+    if (name.isEmpty || instruction.isEmpty) {
+      setState(() {
+        _nameError = name.isEmpty ? 'Enter a name for this mode.' : null;
+        _instructionError = instruction.isEmpty
+            ? 'Describe how the text should be formatted.'
+            : null;
+      });
+      return;
+    }
+    Navigator.pop(
+      context,
+      DictationMode(
+        id:
+            widget.existing?.id ??
+            DateTime.now().microsecondsSinceEpoch.toString(),
+        name: name,
+        instruction: instruction,
+        builtIn: false,
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SingleChildScrollView(
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      padding: EdgeInsets.fromLTRB(
+        20,
+        20,
+        20,
+        20 + MediaQuery.viewInsetsOf(context).bottom,
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            widget.existing == null ? 'New mode' : 'Edit mode',
+            style: Theme.of(context).textTheme.headlineSmall,
+          ),
+          const SizedBox(height: 14),
+          TextField(
+            controller: _name,
+            decoration: InputDecoration(
+              labelText: 'Name',
+              errorText: _nameError,
+            ),
+            onChanged: (_) {
+              if (_nameError != null) setState(() => _nameError = null);
+            },
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _instruction,
+            minLines: 3,
+            maxLines: 6,
+            decoration: InputDecoration(
+              labelText: 'Formatting instruction',
+              helperText:
+                  'Mention bullets, message, or prompt to pick a format.',
+              errorText: _instructionError,
+            ),
+            onChanged: (_) {
+              if (_instructionError != null) {
+                setState(() => _instructionError = null);
+              }
+            },
+          ),
+          const SizedBox(height: 16),
+          FilledButton.icon(
+            onPressed: _save,
+            icon: const Icon(Icons.save_rounded),
+            label: const Text('Save'),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -1288,7 +1365,7 @@ class ModelsPage extends StatelessWidget {
       ),
       keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
       children: [
-        Text('Models', style: Theme.of(context).textTheme.displaySmall),
+        const _PageTitle('Models'),
         const SizedBox(height: 8),
         Text(
           'Choose how recordings are turned into text. Packs run on this $_deviceLabel; the remote server sends audio to a server you choose.',
@@ -1349,29 +1426,56 @@ class _ModelsSummary extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return _Panel(
-      child: Row(
+      child: _SummaryMetrics([
+        _SummaryMetric(
+          icon: Icons.inventory_2_rounded,
+          label: 'Installed',
+          value: '$installedModels',
+        ),
+        _SummaryMetric(
+          icon: Icons.sd_storage_rounded,
+          label: 'Storage',
+          value: storageBytes == 0 ? '0 MB' : formatBytes(storageBytes),
+        ),
+        _SummaryMetric(
+          icon: recordReady
+              ? Icons.mic_external_on_rounded
+              : Icons.download_for_offline_rounded,
+          label: 'Recorder',
+          value: recordReady ? 'Ready' : 'Needs a model',
+        ),
+      ]),
+    );
+  }
+}
+
+/// Summary figures side by side, or stacked at the largest text sizes so
+/// each value keeps whole words.
+class _SummaryMetrics extends StatelessWidget {
+  const _SummaryMetrics(this.metrics);
+
+  final List<_SummaryMetric> metrics;
+
+  @override
+  Widget build(BuildContext context) {
+    if (_largeText(context)) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          _SummaryMetric(
-            icon: Icons.inventory_2_rounded,
-            label: 'Installed',
-            value: '$installedModels',
-          ),
-          const SizedBox(width: 12),
-          _SummaryMetric(
-            icon: Icons.sd_storage_rounded,
-            label: 'Storage',
-            value: storageBytes == 0 ? '0 MB' : formatBytes(storageBytes),
-          ),
-          const SizedBox(width: 12),
-          _SummaryMetric(
-            icon: recordReady
-                ? Icons.mic_external_on_rounded
-                : Icons.download_for_offline_rounded,
-            label: 'Recorder',
-            value: recordReady ? 'Ready' : 'Needs a model',
-          ),
+          for (final (index, metric) in metrics.indexed) ...[
+            if (index > 0) const SizedBox(height: 12),
+            metric,
+          ],
         ],
-      ),
+      );
+    }
+    return Row(
+      children: [
+        for (final (index, metric) in metrics.indexed) ...[
+          if (index > 0) const SizedBox(width: 12),
+          Expanded(child: metric),
+        ],
+      ],
     );
   }
 }
@@ -1389,20 +1493,18 @@ class _SummaryMetric extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Expanded(
-      child: Semantics(
-        label: '$label $value',
-        excludeSemantics: true,
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: AppPalette.accent, size: 20),
-            const SizedBox(height: 8),
-            Text(value, style: Theme.of(context).textTheme.titleMedium),
-            const SizedBox(height: 2),
-            Text(label, style: Theme.of(context).textTheme.bodySmall),
-          ],
-        ),
+    return Semantics(
+      label: '$label $value',
+      excludeSemantics: true,
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: AppPalette.accent, size: 20),
+          const SizedBox(height: 8),
+          Text(value, style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 2),
+          Text(label, style: Theme.of(context).textTheme.bodySmall),
+        ],
       ),
     );
   }
@@ -1495,7 +1597,9 @@ class _ModelCard extends StatelessWidget {
             ModelInstallState.bundled => 'Bundled',
             ModelInstallState.installed => 'Installed',
             ModelInstallState.notInstalled =>
-              model.hasPartialDownload ? 'Paused' : 'Not installed',
+              model.hasPartialDownload
+                  ? (model.needsRepair ? 'Needs repair' : 'Paused')
+                  : 'Not installed',
             ModelInstallState.unavailable => 'Unavailable',
           };
     final effectiveLabel = isDownloading
@@ -1553,10 +1657,7 @@ class _ModelCard extends StatelessWidget {
           ],
           if (model.hasPartialDownload && !isDownloading) ...[
             const SizedBox(height: 8),
-            _InlineNotice(
-              text:
-                  'Download paused at ${formatBytes(model.partialBytes)} of ${formatBytes(model.downloadBytes)}. The part already downloaded is kept on this $_deviceLabel.',
-            ),
+            _InlineNotice(text: _partialDownloadNotice(model)),
           ],
           if (error != null && !isDownloading) ...[
             const SizedBox(height: 8),
@@ -1788,12 +1889,7 @@ class SettingsPage extends StatelessWidget {
       children: [
         Row(
           children: [
-            Expanded(
-              child: Text(
-                'Settings',
-                style: Theme.of(context).textTheme.displaySmall,
-              ),
-            ),
+            Expanded(child: const _PageTitle('Settings')),
             IconButton(
               tooltip: 'Refresh status',
               onPressed: onRefreshStatus,
@@ -1879,7 +1975,7 @@ class SettingsPage extends StatelessWidget {
                 subtitle: Text(
                   Platform.isAndroid
                       ? 'Copy finished text after every recording. It is marked private so the clipboard preview hides it.'
-                      : 'Copy finished text after every recording. The copy stays on this iPhone and is not shared with your other devices.',
+                      : 'Copy finished text after every recording. The copy stays on this $_deviceLabel and is not shared with your other devices.',
                 ),
                 value: settings.autoCopy,
                 onChanged: (value) =>
@@ -1917,7 +2013,10 @@ class SettingsPage extends StatelessWidget {
             children: [
               Text('Keyboard', style: Theme.of(context).textTheme.titleLarge),
               const SizedBox(height: 8),
-              _InlineNotice(text: keyboardStatus.message),
+              _InlineNotice(
+                text: keyboardStatus.message,
+                positive: keyboardStatus.keyboardSeen,
+              ),
               if (Platform.isAndroid) ...[
                 SwitchListTile(
                   contentPadding: EdgeInsets.zero,
@@ -1942,7 +2041,7 @@ class SettingsPage extends StatelessWidget {
               ] else ...[
                 const SizedBox(height: 10),
                 Text(
-                  'The iPhone keyboard works without Full Access, so it cannot read your transcripts or these settings. Copy text here and paste it.',
+                  'The $_deviceLabel keyboard works without Full Access, so it cannot read your transcripts or these settings. Copy text here and paste it.',
                   style: Theme.of(context).textTheme.bodyMedium,
                 ),
               ],
@@ -2058,19 +2157,19 @@ class _PresetSelector extends StatelessWidget {
         ButtonSegment(
           value: 'Balanced',
           icon: Icon(Icons.auto_awesome_rounded),
-          label: Text('Auto'),
+          label: _SegmentLabel('Auto'),
         ),
         ButtonSegment(
           value: 'Manual',
           icon: Icon(Icons.back_hand_rounded),
-          label: Text('Manual'),
+          label: _SegmentLabel('Manual'),
         ),
         // Shows when the switches below match neither preset; it cannot be
         // picked because it has no fixed values of its own.
         ButtonSegment(
           value: 'Custom',
           icon: Icon(Icons.tune_rounded),
-          label: Text('Custom'),
+          label: _SegmentLabel('Custom'),
           enabled: false,
         ),
       ],
@@ -2095,6 +2194,22 @@ class _PresetSelector extends StatelessWidget {
           );
         }
       },
+    );
+  }
+}
+
+/// A segment label shrinks to fit its segment instead of breaking the word
+/// across lines at large text sizes.
+class _SegmentLabel extends StatelessWidget {
+  const _SegmentLabel(this.text);
+
+  final String text;
+
+  @override
+  Widget build(BuildContext context) {
+    return FittedBox(
+      fit: BoxFit.scaleDown,
+      child: Text(text, maxLines: 1, softWrap: false),
     );
   }
 }
@@ -2159,19 +2274,34 @@ String _formatDurationSeconds(int seconds) {
 }
 
 class _InlineNotice extends StatelessWidget {
-  const _InlineNotice({required this.text, this.danger = false});
+  const _InlineNotice({
+    required this.text,
+    this.danger = false,
+    this.positive = false,
+  });
 
   final String text;
   final bool danger;
 
+  /// A confirmation, such as a verified keyboard, rather than a warning.
+  final bool positive;
+
   @override
   Widget build(BuildContext context) {
-    final border = danger ? AppPalette.danger : const Color(0xFFE0A445);
+    final border = danger
+        ? AppPalette.danger
+        : positive
+        ? AppPalette.accent
+        : const Color(0xFFE0A445);
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
       decoration: BoxDecoration(
-        color: danger ? const Color(0xFF2A1416) : const Color(0xFF211A12),
+        color: danger
+            ? const Color(0xFF2A1416)
+            : positive
+            ? AppPalette.accent.withValues(alpha: 0.08)
+            : const Color(0xFF211A12),
         borderRadius: BorderRadius.circular(8),
         border: Border.all(color: border.withValues(alpha: 0.35)),
       ),
@@ -2231,6 +2361,85 @@ class AppTheme {
         titleLarge: TextStyle(fontSize: 20, fontWeight: FontWeight.w700),
         titleMedium: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
         bodyLarge: TextStyle(fontSize: 16, color: AppPalette.textSoft),
+      ),
+    );
+  }
+}
+
+final _strongLetter = RegExp(r'\p{L}', unicode: true);
+
+bool _isRightToLeftRune(int rune) =>
+    (rune >= 0x0590 && rune <= 0x08FF) ||
+    (rune >= 0xFB1D && rune <= 0xFDFF) ||
+    (rune >= 0xFE70 && rune <= 0xFEFF) ||
+    (rune >= 0x10800 && rune <= 0x10FFF) ||
+    (rune >= 0x1E800 && rune <= 0x1EFFF);
+
+/// A transcript in Persian, Arabic or Hebrew reads right to left inside the
+/// left-to-right app. As with dir="auto" on the web, the first letter decides
+/// the direction, so alignment and end punctuation follow the text.
+TextDirection _transcriptDirection(String text) {
+  for (final rune in text.runes) {
+    if (_strongLetter.hasMatch(String.fromCharCode(rune))) {
+      return _isRightToLeftRune(rune) ? TextDirection.rtl : TextDirection.ltr;
+    }
+  }
+  return TextDirection.ltr;
+}
+
+/// Whether the person chose one of the larger accessibility text sizes, where
+/// side-by-side layouts no longer leave room for whole words.
+bool _largeText(BuildContext context) =>
+    MediaQuery.textScalerOf(context).scale(10) > 16;
+
+/// Page titles grow with Dynamic Type up to 1.5x, about where iOS stops
+/// growing its own large titles, so a title word never breaks across lines
+/// at the accessibility text sizes.
+class _PageTitle extends StatelessWidget {
+  const _PageTitle(this.text, {this.style});
+
+  final String text;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    return MediaQuery.withClampedTextScaling(
+      maxScaleFactor: 1.5,
+      child: Text(
+        text,
+        style: style ?? Theme.of(context).textTheme.displaySmall,
+      ),
+    );
+  }
+}
+
+/// What a pack with files in its staging folder says on its card.
+String _partialDownloadNotice(LocalModel model) => model.needsRepair
+    ? 'A file of this pack failed its check, so it cannot be used. Tap Resume to repair it; only the files that failed are downloaded again.'
+    : 'Download paused at ${formatBytes(model.partialBytes)} of ${formatBytes(model.downloadBytes)}. The part already downloaded is kept on this $_deviceLabel.';
+
+/// The confirming button of a destructive dialog. It accepts taps only once
+/// the dialog has fully appeared, so a quick double tap on the button that
+/// opened the dialog cannot also confirm it.
+class _ConfirmButton extends StatelessWidget {
+  const _ConfirmButton({required this.label, required this.onPressed});
+
+  final String label;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    final animation = ModalRoute.of(context)?.animation;
+    if (animation == null) {
+      return FilledButton(onPressed: onPressed, child: Text(label));
+    }
+    return AnimatedBuilder(
+      animation: animation,
+      builder: (context, _) => FilledButton(
+        onPressed: animation.status == AnimationStatus.completed
+            ? onPressed
+            : null,
+        child: Text(label),
       ),
     );
   }

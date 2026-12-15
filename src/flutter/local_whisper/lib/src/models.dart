@@ -82,6 +82,26 @@ class TranscriptionLanguage {
       all.firstWhere((item) => item.id == id, orElse: () => all[1]);
 
   static bool isKnown(String id) => all.any((item) => item.id == id);
+
+  /// The language as a sentence reads it: "in German", or a plain phrase
+  /// for Detect automatically instead of "in Detect automatically".
+  String get sentencePhrase =>
+      isAuto ? 'with automatic language detection' : 'in $label';
+
+  /// The language of a saved or detected locale the way a person reads it:
+  /// its name ("German", or "English" for a bare "en" an engine reported),
+  /// "Detected automatically" for the automatic choice, else the locale as is.
+  static String displayName(String localeId) {
+    if (localeId == autoId || localeId.isEmpty) return 'Detected automatically';
+    for (final item in all) {
+      if (item.id == localeId) return item.label;
+    }
+    final code = localeId.split(RegExp('[-_]')).first.toLowerCase();
+    for (final item in all) {
+      if (item.code == code) return item.englishName ?? item.label;
+    }
+    return localeId;
+  }
 }
 
 class NativeSpeechStatus {
@@ -510,6 +530,7 @@ class LocalModel {
     this.installedFiles = 0,
     this.progress = 0,
     this.partialBytes = 0,
+    this.needsRepair = false,
   });
 
   final String id;
@@ -541,6 +562,10 @@ class LocalModel {
 
   /// Bytes already in the staging folder from an unfinished download.
   final int partialBytes;
+
+  /// The installed pack failed its file check and was moved back to an
+  /// unfinished download, so Resume repairs it. Found on load, not saved.
+  final bool needsRepair;
 
   String? get repoId => sources.isEmpty ? null : sources.first.repoId;
 
@@ -580,6 +605,8 @@ class LocalModel {
     int? installedFiles,
     double? progress,
     int? partialBytes,
+    bool? needsRepair,
+    String? installNote,
   }) {
     return LocalModel(
       id: id,
@@ -596,12 +623,13 @@ class LocalModel {
       downloadBytes: downloadBytes,
       languageCodes: languageCodes,
       supportsAutoLanguage: supportsAutoLanguage,
-      installNote: installNote,
+      installNote: installNote ?? this.installNote,
       localPath: localPath ?? this.localPath,
       installedBytes: installedBytes ?? this.installedBytes,
       installedFiles: installedFiles ?? this.installedFiles,
       progress: progress ?? this.progress,
       partialBytes: partialBytes ?? this.partialBytes,
+      needsRepair: needsRepair ?? this.needsRepair,
     );
   }
 
@@ -676,11 +704,6 @@ class TranscriptEntry {
   final String? host;
   final bool onDevice;
 
-  String get prettyDate {
-    final local = createdAt.toLocal();
-    return '${local.month}/${local.day} ${local.hour.toString().padLeft(2, '0')}:${local.minute.toString().padLeft(2, '0')}';
-  }
-
   String get sourceLabel {
     final engineName = engine;
     if (!onDevice && host != null) {
@@ -701,7 +724,8 @@ class TranscriptEntry {
   }) {
     return TranscriptEntry(
       id: DateTime.now().microsecondsSinceEpoch.toString(),
-      createdAt: DateTime.now(),
+      // Saved in UTC so the time still reads right after a time zone change.
+      createdAt: DateTime.now().toUtc(),
       rawText: rawText,
       finalText: finalText,
       modeName: modeName,

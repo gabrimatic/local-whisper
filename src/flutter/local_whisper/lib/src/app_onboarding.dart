@@ -16,6 +16,7 @@ class OnboardingFlow extends StatefulWidget {
     required this.onRequestMicrophone,
     required this.onOpenAppSettings,
     required this.onDownloadModel,
+    required this.onSelectModel,
     required this.onCancelDownload,
     required this.onDiscardPartial,
     required this.onKeyboardPracticeVerified,
@@ -37,6 +38,7 @@ class OnboardingFlow extends StatefulWidget {
   final VoidCallback onRequestMicrophone;
   final VoidCallback onOpenAppSettings;
   final ValueChanged<LocalModel> onDownloadModel;
+  final ValueChanged<LocalModel> onSelectModel;
   final ValueChanged<LocalModel> onCancelDownload;
   final ValueChanged<LocalModel> onDiscardPartial;
   final VoidCallback onKeyboardPracticeVerified;
@@ -52,6 +54,10 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   bool _handlingPracticeVerification = false;
   int _index = 0;
 
+  /// Bumped on every update from the app, so an open model sheet shows
+  /// live install state instead of the state it was opened with.
+  final _sheetRevision = ValueNotifier<int>(0);
+
   bool get _modelReady =>
       widget.selectedModel.state == ModelInstallState.installed ||
       widget.selectedModel.state == ModelInstallState.bundled;
@@ -66,7 +72,18 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   }
 
   @override
+  void didUpdateWidget(OnboardingFlow oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    // The sheet is another route, so it is told after this frame rather
+    // than marked dirty in the middle of this build.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _sheetRevision.value += 1;
+    });
+  }
+
+  @override
   void dispose() {
+    _sheetRevision.dispose();
     _practiceController.removeListener(_handlePracticeTextChanged);
     _practiceController.dispose();
     _controller.dispose();
@@ -91,6 +108,9 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
   }
 
   void _goTo(int index) {
+    // The practice field lives on the last step; leaving it closes its
+    // keyboard instead of covering the step the person moves to.
+    FocusManager.instance.primaryFocus?.unfocus();
     _controller.animateToPage(
       index,
       duration: const Duration(milliseconds: 320),
@@ -104,11 +124,15 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
       showDragHandle: true,
       isScrollControlled: true,
       backgroundColor: AppPalette.surface,
-      builder: (context) => _SetupModelChoicesSheet(
-        models: widget.models,
-        selectedModelId: widget.selectedModel.id,
-        downloadingModelIds: widget.downloadingModelIds,
-        onDownloadModel: widget.onDownloadModel,
+      builder: (context) => ValueListenableBuilder<int>(
+        valueListenable: _sheetRevision,
+        builder: (context, _, _) => _SetupModelChoicesSheet(
+          models: widget.models,
+          selectedModelId: widget.selectedModel.id,
+          downloadingModelIds: widget.downloadingModelIds,
+          onDownloadModel: widget.onDownloadModel,
+          onSelectModel: widget.onSelectModel,
+        ),
       ),
     );
   }
@@ -210,7 +234,8 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
         icon: Icons.keyboard_rounded,
         title: 'Enable Local Whisper Keyboard',
         body:
-            'Open Settings, add Local Whisper Keyboard, then return here. In the practice field, switch to Local Whisper Keyboard and tap Verify on the keyboard.\n\n${widget.keyboardStatus.message}',
+            // The keyboard status shows in its own notice below the card.
+            'Open Settings, add Local Whisper Keyboard, then return here. In the practice field, switch to Local Whisper Keyboard and tap Verify on the keyboard.',
         action: _SetupActions(
           primaryLabel: 'Open Settings',
           primaryIcon: Icons.settings_rounded,
@@ -250,48 +275,56 @@ class _OnboardingFlowState extends State<OnboardingFlow> {
     // would leave no room for the page, so it steps aside.
     final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
 
-    return Scaffold(
-      backgroundColor: AppPalette.background,
-      resizeToAvoidBottomInset: true,
-      body: SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              if (!keyboardOpen) ...[
-                Text(
-                  'Set up Local Whisper',
-                  style: theme.textTheme.headlineMedium,
+    // The system back gesture steps back through setup like the Back
+    // button; only the first step lets it leave the app.
+    return PopScope(
+      canPop: _index == 0,
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop && _index > 0) _goTo(_index - 1);
+      },
+      child: Scaffold(
+        backgroundColor: AppPalette.background,
+        resizeToAvoidBottomInset: true,
+        body: SafeArea(
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(18, 14, 18, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (!keyboardOpen) ...[
+                  _PageTitle(
+                    'Set up Local Whisper',
+                    style: theme.textTheme.headlineMedium,
+                  ),
+                  const SizedBox(height: 8),
+                  Text(
+                    'Step ${_index + 1} of ${steps.length}: ${steps[_index].label}',
+                    style: theme.textTheme.bodyLarge,
+                  ),
+                  const SizedBox(height: 12),
+                ],
+                LinearProgressIndicator(
+                  value: (_index + 1) / steps.length,
+                  minHeight: 8,
+                  borderRadius: BorderRadius.circular(99),
+                  semanticsLabel: 'Setup progress',
                 ),
-                const SizedBox(height: 8),
-                Text(
-                  'Step ${_index + 1} of ${steps.length}: ${steps[_index].label}',
-                  style: theme.textTheme.bodyLarge,
-                ),
-                const SizedBox(height: 12),
-              ],
-              LinearProgressIndicator(
-                value: (_index + 1) / steps.length,
-                minHeight: 8,
-                borderRadius: BorderRadius.circular(99),
-                semanticsLabel: 'Setup progress',
-              ),
-              const SizedBox(height: 16),
-              Expanded(
-                child: PageView.builder(
-                  controller: _controller,
-                  physics: const NeverScrollableScrollPhysics(),
-                  onPageChanged: (value) => setState(() => _index = value),
-                  itemCount: steps.length,
-                  itemBuilder: (context, index) => _SetupPage(
-                    data: steps[index],
-                    keyboardStatus: widget.keyboardStatus,
-                    practiceController: _practiceController,
+                const SizedBox(height: 16),
+                Expanded(
+                  child: PageView.builder(
+                    controller: _controller,
+                    physics: const NeverScrollableScrollPhysics(),
+                    onPageChanged: (value) => setState(() => _index = value),
+                    itemCount: steps.length,
+                    itemBuilder: (context, index) => _SetupPage(
+                      data: steps[index],
+                      keyboardStatus: widget.keyboardStatus,
+                      practiceController: _practiceController,
+                    ),
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
         ),
       ),
@@ -459,10 +492,7 @@ class _SetupModelChoice extends StatelessWidget {
           ],
           if (paused) ...[
             const SizedBox(height: 12),
-            _InlineNotice(
-              text:
-                  'Download paused at ${formatBytes(model.partialBytes)} of ${formatBytes(model.downloadBytes)}. The part already downloaded is kept on this $_deviceLabel.',
-            ),
+            _InlineNotice(text: _partialDownloadNotice(model)),
           ],
           if (error != null && !downloading) ...[
             const SizedBox(height: 12),
@@ -530,12 +560,17 @@ class _SetupModelChoicesSheet extends StatelessWidget {
     required this.selectedModelId,
     required this.downloadingModelIds,
     required this.onDownloadModel,
+    required this.onSelectModel,
   });
 
   final List<LocalModel> models;
   final String selectedModelId;
   final Set<String> downloadingModelIds;
   final ValueChanged<LocalModel> onDownloadModel;
+
+  /// Picks a pack that is already ready, such as a remote server set up
+  /// earlier, so setup continues with it.
+  final ValueChanged<LocalModel> onSelectModel;
 
   @override
   Widget build(BuildContext context) {
@@ -627,6 +662,14 @@ class _SetupModelChoicesSheet extends StatelessWidget {
                                   : 'Install',
                             ),
                           )
+                        : isReady && !isSelected
+                        ? TextButton(
+                            onPressed: () {
+                              Navigator.of(context).pop();
+                              onSelectModel(model);
+                            },
+                            child: const Text('Use'),
+                          )
                         : null,
                   );
                 },
@@ -674,7 +717,7 @@ class _SetupPage extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(data.title, style: theme.textTheme.headlineSmall),
+                _PageTitle(data.title, style: theme.textTheme.headlineSmall),
                 const SizedBox(height: 10),
                 Text(data.body, style: theme.textTheme.bodyLarge),
                 const SizedBox(height: 18),
@@ -692,7 +735,10 @@ class _SetupPage extends StatelessWidget {
           ),
           if (data.label == 'Keyboard') ...[
             const SizedBox(height: 14),
-            _InlineNotice(text: keyboardStatus.message),
+            _InlineNotice(
+              text: keyboardStatus.message,
+              positive: keyboardStatus.keyboardSeen,
+            ),
             const SizedBox(height: 14),
             const _KeyboardHelpPanel(),
           ],

@@ -83,6 +83,11 @@ class ModelStore {
   static const _manifestName = 'local-whisper-model.json';
   static const _partsFolder = '.parts';
   static const _stagingStateName = '.local-whisper-download.json';
+
+  /// Left in the staging folder by a pack that failed its check after it
+  /// was installed, so the card asks for a repair instead of a resume. A
+  /// resumed download prunes it with other unknown files.
+  static const _repairMarkerName = '.local-whisper-repair';
   static const _maxRetryWait = Duration(seconds: 60);
   static const _freeSpaceReserve = 64 * 1024 * 1024;
   static const _maxHashFailures = 2;
@@ -286,6 +291,11 @@ class ModelStore {
       }
       await _demoteBrokenInstall(catalogModel, root);
       final partial = await _stagingBytes(catalogModel, root);
+      final needsRepair =
+          partial > 0 &&
+          await File(
+            '${root.path}/${catalogModel.id}.download/$_repairMarkerName',
+          ).exists();
       models.add(
         catalogModel.copyWith(
           state: ModelInstallState.notInstalled,
@@ -294,6 +304,7 @@ class ModelStore {
           installedFiles: 0,
           progress: 0,
           partialBytes: partial,
+          needsRepair: needsRepair,
         ),
       );
     }
@@ -623,12 +634,16 @@ class ModelStore {
           throw _friendlyDownloadError(error);
         }
         final wait = _retryDelay(error, attempts);
-        report(
-          await _length(part),
-          status: DownloadStatus.waitingToRetry,
-          retryIn: wait.inSeconds,
+        final partBytes = await _length(part);
+        await _waitToRetry(
+          wait,
+          cancelToken,
+          (seconds) => report(
+            partBytes,
+            status: DownloadStatus.waitingToRetry,
+            retryIn: seconds,
+          ),
         );
-        await cancelToken.wait(wait);
         report(await _length(part), status: DownloadStatus.downloading);
       }
     }
@@ -708,6 +723,10 @@ class ModelStore {
     final sink = part.openWrite(
       mode: append ? FileMode.append : FileMode.write,
     );
+    // A write that fails between flushes (a full disk) ends the sink through
+    // done, and a later flush() then never completes; waiting on both turns
+    // that failure into an error instead of a download stuck forever.
+    final writeDone = sink.done..ignore();
     var received = offset;
     var sinceFlush = 0;
     Object? writeError;
@@ -721,7 +740,7 @@ class ModelStore {
         // file has streamed into a sink that silently drops it.
         if (sinceFlush >= 4 * 1024 * 1024) {
           sinceFlush = 0;
-          await sink.flush();
+          await Future.any([sink.flush(), writeDone]);
         }
         onBytes(received);
       }
@@ -890,19 +909,40 @@ class ModelStore {
           throw _friendlyDownloadError(error);
         }
         final wait = _retryDelay(error, attempt);
-        reporter.update(
-          DownloadProgress(
-            receivedBytes: 0,
-            totalBytes: 0,
-            filesDone: 0,
-            filesTotal: 0,
-            status: DownloadStatus.waitingToRetry,
-            retryInSeconds: wait.inSeconds,
+        await _waitToRetry(
+          wait,
+          cancelToken,
+          (seconds) => reporter.update(
+            DownloadProgress(
+              receivedBytes: 0,
+              totalBytes: 0,
+              filesDone: 0,
+              filesTotal: 0,
+              status: DownloadStatus.waitingToRetry,
+              retryInSeconds: seconds,
+            ),
+            force: true,
           ),
-          force: true,
         );
-        await cancelToken.wait(wait);
       }
+    }
+  }
+
+  /// Waits before a retry and reports the seconds left once a second, so
+  /// "Trying again in N s" counts down instead of standing still.
+  Future<void> _waitToRetry(
+    Duration wait,
+    ModelDownloadCancelToken cancelToken,
+    void Function(int seconds) show,
+  ) async {
+    var left = wait;
+    while (left > Duration.zero) {
+      show((left.inMilliseconds / 1000).ceil());
+      final step = left < const Duration(seconds: 1)
+          ? left
+          : const Duration(seconds: 1);
+      await cancelToken.wait(step);
+      left -= step;
     }
   }
 
@@ -1136,6 +1176,7 @@ class ModelStore {
       if (sameModel && !await staging.exists()) {
         await manifest.delete();
         await target.rename(staging.path);
+        await File('${staging.path}/$_repairMarkerName').writeAsString('');
       } else {
         await target.delete(recursive: true);
       }

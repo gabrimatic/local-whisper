@@ -103,6 +103,11 @@ void main() {
             case 'markKeyboardSeen':
               keyboardSeen = true;
               return null;
+            // Both native bridges report a finished copy with true; a
+            // platform error is now shown instead of retried on the plain
+            // clipboard.
+            case 'copyText':
+              return true;
           }
           throw PlatformException(code: 'missing', message: call.method);
         });

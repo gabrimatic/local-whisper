@@ -35,7 +35,7 @@ void main() {
     expect(markdown, startsWith('# Local Whisper History'));
     expect(markdown, contains('## 2026-05-12 08:30 UTC'));
     expect(markdown, contains('- Mode: Clean Dictation'));
-    expect(markdown, contains('- Locale: en-US'));
+    expect(markdown, contains('- Language: English (US)'));
     expect(markdown, contains('- Duration: 2.4s'));
     expect(markdown, contains('### Final'));
     expect(markdown, contains('Hello, local whisper.'));

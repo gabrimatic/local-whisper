@@ -115,8 +115,14 @@ class HistoryStore {
     await _excludeFromBackup?.call(file.path);
   }
 
+  /// The saved transcripts, newest first. A file written with more entries
+  /// (an older version, or the move out of preferences) shows only the
+  /// latest [maxEntries], as the History tab promises.
   Future<List<TranscriptEntry>> loadHistory() {
-    return _queue.run(_readHistoryFile);
+    return _queue.run(
+      () async =>
+          (await _readHistoryFile()).take(maxEntries).toList(growable: false),
+    );
   }
 
   Future<void> saveHistory(List<TranscriptEntry> entries) {
@@ -158,7 +164,9 @@ class HistoryStore {
         ..writeln('## ${_exportDate(entry.createdAt)}')
         ..writeln()
         ..writeln('- Mode: ${entry.modeName}')
-        ..writeln('- Locale: ${entry.localeId}')
+        ..writeln(
+          '- Language: ${TranscriptionLanguage.displayName(entry.localeId)}',
+        )
         ..writeln('- Duration: ${entry.duration.toStringAsFixed(1)}s')
         ..writeln('- Transcribed by: ${entry.sourceLabel}')
         ..writeln()
