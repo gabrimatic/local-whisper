@@ -104,11 +104,11 @@ WhisperKit runs Whisper Core ML models through `whisperkit-cli serve`, a small s
 Install the CLI, then switch:
 
 ```bash
-wh doctor --fix
+brew install whisperkit-cli
 wh engine whisperkit
 ```
 
-You can also install the CLI directly with `brew install whisperkit-cli`.
+If the CLI goes missing while WhisperKit is the selected engine, `wh doctor --fix` installs it again.
 
 Local Whisper downloads the selected model from `argmaxinc/whisperkit-coreml` into `~/.whisper/models`, with the same progress, cancel, and resume as every other model. A complete copy under `~/Documents/huggingface` from an earlier version is used as it is. If a WhisperKit server is already running on the port, Local Whisper uses it, with whatever model that server loaded.
 

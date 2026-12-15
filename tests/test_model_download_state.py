@@ -731,7 +731,7 @@ def test_whisperkit_engine_start_does_not_install_cli(monkeypatch):
     monkeypatch.setattr(
         whisperkit_mod,
         "require_whisperkit_cli",
-        Mock(side_effect=RuntimeError("WhisperKit CLI is not installed. Run: wh doctor --fix")),
+        Mock(side_effect=RuntimeError("WhisperKit CLI is not installed. Run: brew install whisperkit-cli")),
     )
     popen = Mock()
     monkeypatch.setattr(whisperkit_mod.subprocess, "Popen", popen)
@@ -739,5 +739,5 @@ def test_whisperkit_engine_start_does_not_install_cli(monkeypatch):
     engine = WhisperKitEngine()
 
     assert engine.start() is False
-    assert "wh doctor --fix" in engine.last_error
+    assert "brew install whisperkit-cli" in engine.last_error
     popen.assert_not_called()

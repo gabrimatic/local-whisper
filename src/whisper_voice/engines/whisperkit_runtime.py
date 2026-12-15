@@ -122,5 +122,5 @@ def require_whisperkit_cli() -> str:
     if existing:
         return existing
     raise RuntimeError(
-        "WhisperKit CLI is not installed. Run: wh doctor --fix"
+        "WhisperKit CLI is not installed. Run: brew install whisperkit-cli"
     )

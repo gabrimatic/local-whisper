@@ -244,7 +244,7 @@ Switch with `wh engine apple_speech`. The current engine stays loaded until the 
 
 ### WhisperKit
 
-Whisper on Apple Neural Engine via [Argmax](https://github.com/argmaxinc/WhisperKit), served by `whisperkit-cli` on this Mac at `localhost:50060`. Install the CLI with `wh doctor --fix` or `brew install whisperkit-cli`, then switch with `wh engine whisperkit`.
+Whisper on Apple Neural Engine via [Argmax](https://github.com/argmaxinc/WhisperKit), served by `whisperkit-cli` on this Mac at `localhost:50060`. Install the CLI with `brew install whisperkit-cli`, then switch with `wh engine whisperkit`.
 
 Local Whisper downloads the selected Core ML model into `~/.whisper/models` with the same progress, cancel, and resume as other models; a complete copy under `~/Documents/huggingface` is used as it is. WhisperKit runs on this Mac only. For a WhisperKit server on another machine, use the remote server engine.
 

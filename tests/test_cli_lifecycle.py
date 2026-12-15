@@ -303,7 +303,7 @@ class TestEngineSwitchModelPreparation:
         writes = []
 
         def fail_check():
-            raise RuntimeError("WhisperKit CLI is not installed. Run: wh doctor --fix")
+            raise RuntimeError("WhisperKit CLI is not installed. Run: brew install whisperkit-cli")
 
         monkeypatch.setattr(whisperkit_runtime, "require_whisperkit_cli", fail_check)
         monkeypatch.setattr(
