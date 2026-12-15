@@ -11,6 +11,7 @@ import numpy as np
 import sounddevice as sd
 
 from ..config.schema import DEFAULT_TTS_VOICE, parse_tts_speed
+from ..mlx_memory import limit_buffer_cache
 from ..utils import log
 from .base import TTSError, TTSProvider
 from .voices import VoiceError, check_voice, voices_in_folder
@@ -98,6 +99,7 @@ class KokoroTTSProvider(TTSProvider):
                 return False
             try:
                 log(f"Loading Kokoro model: {model_id}...", "INFO")
+                limit_buffer_cache()
                 from kokoro_mlx import KokoroTTS
                 model = KokoroTTS.from_pretrained(str(path))
                 voices = voices_in_folder(path)

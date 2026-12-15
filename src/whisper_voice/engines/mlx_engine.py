@@ -31,6 +31,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import get_config
+from ..mlx_memory import limit_buffer_cache
 from ..utils import log
 from .base import TranscriptionEngine
 from .mlx_catalog import find_mlx_model
@@ -119,6 +120,7 @@ class MLXEngine(TranscriptionEngine):
             return self._fail(f"{spec.label} is not on this Mac yet.")
 
         log(f"Loading {spec.label} ({path})...", "INFO")
+        limit_buffer_cache()
         started = time.monotonic()
         # Some model families print a progress bar for every request.
         os.environ.setdefault("TQDM_DISABLE", "1")

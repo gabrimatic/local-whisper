@@ -17,6 +17,7 @@ from pathlib import Path
 import numpy as np
 
 from ..config import get_config
+from ..mlx_memory import limit_buffer_cache
 from ..utils import log
 from .base import TranscriptionEngine
 from .status import engine_model_load_path, mark_engine_model_warmed
@@ -75,6 +76,7 @@ class ParakeetEngine(TranscriptionEngine):
             return False
 
         log(f"Loading Parakeet model ({model_name})...", "INFO")
+        limit_buffer_cache()
         load_start = time.monotonic()
         try:
             from parakeet_mlx import from_pretrained

@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from ..config import get_config
+from ..mlx_memory import limit_buffer_cache
 from ..utils import log
 from .base import TranscriptionEngine
 from .qwen3_models import DEFAULT_QWEN3_ASR_MODEL
@@ -69,6 +70,7 @@ class Qwen3ASREngine(TranscriptionEngine):
             return False
 
         log(f"Loading Qwen3-ASR model ({model_name})...", "INFO")
+        limit_buffer_cache()
         load_start = time.monotonic()
         try:
             from qwen3_asr_mlx import Qwen3ASR
