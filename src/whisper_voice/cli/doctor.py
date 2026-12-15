@@ -258,7 +258,9 @@ def cmd_doctor(args: list):
         if spacy_ok:
             _doctor_pass("spaCy model (en_core_web_sm)")
         else:
-            hint = "Run: python -m spacy download en_core_web_sm" if not fix else ""
+            # Name the interpreter this install runs on: a bare "python" is a
+            # different one for Homebrew and for a source checkout's venv.
+            hint = f"Run: {python} -m spacy download en_core_web_sm" if not fix else ""
             _doctor_fail("spaCy model en_core_web_sm not found", hint)
             if fix:
                 _doctor_fixing("python -m spacy download en_core_web_sm")
