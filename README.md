@@ -445,7 +445,7 @@ wh doctor --fix     # Auto-repair issues
 wh doctor --report  # Write a shareable report (transcript log lines redacted)
 wh setup            # Finish first-time setup after Homebrew install
 wh log              # Tail service log
-wh update           # Pull, upgrade deps, warm up models, rebuild, restart
+wh update           # Pull, install the locked deps, warm up models, rebuild, restart
 wh version          # Show version
 wh uninstall        # Remove Local Whisper
 ```

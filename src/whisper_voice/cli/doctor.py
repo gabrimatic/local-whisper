@@ -667,6 +667,38 @@ def cmd_doctor(args: list):
     sys.exit(0 if core_ok else 1)
 
 
+def _apple_intelligence_extra() -> bool:
+    """macOS 26 or later gets the Apple Intelligence extra, as in setup.sh."""
+    import platform
+
+    try:
+        return int(platform.mac_ver()[0].split(".")[0]) >= 26
+    except (ValueError, IndexError):
+        return False
+
+
+def _pip_target(project_root: Path) -> str:
+    target = str(project_root)
+    return f"{target}[apple-intelligence]" if _apple_intelligence_extra() else target
+
+
+def _install_dependencies(project_root: Path, python: str):
+    """Install the locked dependencies into the venv, like setup.sh."""
+    uv = shutil.which("uv")
+    venv = Path(python).parent.parent
+    # Only ever sync into the project's own virtual environment.
+    if uv and (project_root / "uv.lock").exists() and (venv / "pyvenv.cfg").exists():
+        cmd = [uv, "sync", "--locked", "--no-dev", "--inexact", "--python", str(python)]
+        if _apple_intelligence_extra():
+            cmd.extend(["--extra", "apple-intelligence"])
+        env = dict(os.environ, UV_PROJECT_ENVIRONMENT=str(venv))
+        result = subprocess.run(cmd, cwd=str(project_root), env=env)
+        if result.returncode == 0:
+            return result
+        print(f"{C_YELLOW}  Locked install failed. Falling back to pip without the lock.{C_RESET}")
+    return subprocess.run([python, "-m", "pip", "install", "-e", _pip_target(project_root)])
+
+
 def cmd_update(
     status_callback: Callable[[str, str], None] | None = None,
     restart_callback: Callable[[], None] | None = None,
@@ -772,12 +804,13 @@ def cmd_update(
     else:
         return fail("Update failed: git not found")
 
-    # Step 2: pip install -e . --upgrade
+    # Step 2: install the dependencies the release was tested with, the same
+    # way setup.sh does: exactly uv.lock, or plain pip without upgrading when
+    # uv or the lock is missing. An eager pip upgrade moved dozens of packages
+    # past the lock to versions nobody had tested together.
     print(f"\n  {C_BOLD}2/5  Updating Python dependencies...{C_RESET}")
     report("processing", "Updating: installing dependencies...")
-    result = subprocess.run(
-        [python, "-m", "pip", "install", "-e", str(project_root), "--upgrade", "--upgrade-strategy", "eager"],
-    )
+    result = _install_dependencies(project_root, python)
     if result.returncode != 0:
         print(f"{C_RED}  pip install failed{C_RESET}", file=sys.stderr)
         if pulled and pre_pull_sha and git:

@@ -73,7 +73,7 @@ def test_source_update_uses_fast_forward_pull_and_waits_for_ready(monkeypatch, t
 
     assert ["/usr/bin/git", "-C", str(tmp_path), "fetch", "--prune", "origin"] in calls
     assert ["/usr/bin/git", "-C", str(tmp_path), "pull", "--ff-only", "origin", "main"] in calls
-    assert ["/tmp/python", "-m", "pip", "install", "-e", str(tmp_path), "--upgrade", "--upgrade-strategy", "eager"] in calls
+    assert ["/tmp/python", "-m", "pip", "install", "-e", doctor._pip_target(tmp_path)] in calls
     assert restarted == [True]
     assert statuses[-1] == ("processing", "Updating: restarting service...")
 
