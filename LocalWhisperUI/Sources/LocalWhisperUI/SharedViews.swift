@@ -219,7 +219,6 @@ struct CommitSlider<Label: View>: View {
             // Fixed track width: sliders next to short labels otherwise
             // stretch across the whole card and every row looks different.
             .frame(width: 210)
-            .accessibilityLabel(rowTitle ?? "Value")
             label(snapped(localValue))
                 .accessibilityHidden(true)
         }
@@ -276,7 +275,6 @@ struct StepperRowControl: View {
                 .accessibilityHidden(true)
             Stepper(rowTitle ?? "Value", value: Binding(get: { value }, set: { onChange($0) }), in: range, step: step)
                 .labelsHidden()
-                .accessibilityLabel(rowTitle ?? "Value")
                 .accessibilityValue(display)
         }
     }
