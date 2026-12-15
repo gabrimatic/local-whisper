@@ -154,8 +154,18 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
       "localeId": locale,
       "message": micGranted
         ? "The microphone is allowed."
-        : "Microphone access is not allowed yet. Tap Allow, or turn it on in Settings > Local Whisper.",
+        : microphoneDenied()
+        ? "Microphone access is turned off. Turn it on in \(settingsPath), then try again."
+        : "Microphone access is not allowed yet. Local Whisper asks for it when you start recording.",
     ]
+  }
+
+  /// Where the app's own switches live in the Settings app.
+  private var settingsPath: String {
+    if #available(iOS 18.0, *) {
+      return "Settings > Apps > Local Whisper"
+    }
+    return "Settings > Local Whisper"
   }
 
   private func microphoneGranted() -> Bool {
@@ -163,6 +173,14 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
       return AVAudioApplication.shared.recordPermission == .granted
     }
     return AVAudioSession.sharedInstance().recordPermission == .granted
+  }
+
+  /// Denied means iOS will not ask again; only the Settings app can change it.
+  private func microphoneDenied() -> Bool {
+    if #available(iOS 17.0, *) {
+      return AVAudioApplication.shared.recordPermission == .denied
+    }
+    return AVAudioSession.sharedInstance().recordPermission == .denied
   }
 
   private func requestPermissions(result: @escaping FlutterResult) {
@@ -185,7 +203,7 @@ final class LocalSpeechBridge: NSObject, FlutterStreamHandler {
       return
     }
     guard microphoneGranted() else {
-      result(FlutterError(code: "permissionDenied", message: "Microphone access is not allowed. Turn it on in Settings > Local Whisper.", details: nil))
+      result(FlutterError(code: "permissionDenied", message: "Microphone access is not allowed. Turn it on in \(settingsPath).", details: nil))
       return
     }
 

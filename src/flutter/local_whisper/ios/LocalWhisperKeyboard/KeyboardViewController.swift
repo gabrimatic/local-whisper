@@ -21,6 +21,10 @@ final class KeyboardViewController: UIInputViewController {
     view.backgroundColor = panel
     view.isOpaque = true
     view.clipsToBounds = true
+    // The keyboard has a fixed height, so its labels stop growing at the
+    // largest standard text size instead of being pushed out of view at the
+    // accessibility sizes.
+    view.maximumContentSizeCategory = .extraExtraExtraLarge
     buildKeyboard()
   }
 
