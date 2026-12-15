@@ -116,20 +116,29 @@ struct VocabularyPanel: View {
                     )
                 }
             } else {
-                ForEach(filteredRules, id: \.key) { rule in
-                    RuleRow(
-                        spoken: rule.key,
-                        replacement: rule.value,
-                        onEdit: {
-                            // Load into the editor row for tweaking. Focusing
-                            // the field also scrolls the add card into view.
-                            newSpoken = rule.key
-                            newReplacement = rule.value
-                            editingOriginalKey = rule.key
-                            addFocus = .replacement
-                        },
-                        onRemove: { removeRule(rule.key) }
-                    )
+                // One lazy stack, so only the rows on screen are built. As
+                // separate card rows, a large imported list was built all
+                // at once and froze the app.
+                let rules = filteredRules
+                LazyVStack(spacing: 0) {
+                    ForEach(Array(rules.enumerated()), id: \.element.key) { index, rule in
+                        RuleRow(
+                            spoken: rule.key,
+                            replacement: rule.value,
+                            onEdit: {
+                                // Load into the editor row for tweaking. Focusing
+                                // the field also scrolls the add card into view.
+                                newSpoken = rule.key
+                                newReplacement = rule.value
+                                editingOriginalKey = rule.key
+                                addFocus = .replacement
+                            },
+                            onRemove: { removeRule(rule.key) }
+                        )
+                        if index < rules.count - 1 {
+                            RowDivider()
+                        }
+                    }
                 }
             }
         }
