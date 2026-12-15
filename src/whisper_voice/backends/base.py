@@ -418,4 +418,10 @@ class GrammarBackend(ABC):
             if code_block_match:
                 result = code_block_match.group(1).strip()
 
+        # Models sometimes end lines with markdown hard breaks (two spaces
+        # before the newline). Pasted into a text field those are stray
+        # spaces — drop them unless the user's own text already had them.
+        if not re.search(r"[ \t]+\n", original or ""):
+            result = re.sub(r"[ \t]+\n", "\n", result)
+
         return result.strip()
