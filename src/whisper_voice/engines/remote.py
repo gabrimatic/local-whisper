@@ -489,8 +489,13 @@ class RemoteEngine(TranscriptionEngine):
             if language:
                 optional.append(("language", language))
             prompt = ". ".join(part for part in (own_prompt, ", ".join(terms)) if part)
-            if len(prompt) > MAX_PROMPT_CHARS:
-                prompt = prompt[:MAX_PROMPT_CHARS].rsplit(",", 1)[0]
+            if len(prompt) > MAX_PROMPT_CHARS - 1:
+                prompt = prompt[:MAX_PROMPT_CHARS - 1].rsplit(",", 1)[0]
+            if terms and prompt and prompt[-1] not in ".!?":
+                # Whisper copies the style of its prompt: a term list that
+                # trails off without a full stop makes it drop sentence-ending
+                # punctuation from the transcription.
+                prompt += "."
             if prompt:
                 optional.append(("prompt", prompt))
         return required, optional

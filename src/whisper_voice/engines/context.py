@@ -84,7 +84,10 @@ def build_term_list(rules: Mapping[object, object], *, max_chars: int = 800) -> 
     """Preferred spellings as a short comma list, for models that take hints.
 
     Whisper-style prompts are capped at a couple of hundred tokens, so this is
-    the bare terms without the spoken forms.
+    the bare terms without the spoken forms. The list ends with a full stop:
+    Whisper copies the style of its prompt, and a prompt that trails off
+    without one makes it drop sentence-ending punctuation and capitals from
+    the transcription.
     """
     seen: set[str] = set()
     terms: list[str] = []
@@ -96,10 +99,10 @@ def build_term_list(rules: Mapping[object, object], *, max_chars: int = 800) -> 
     out = ""
     for term in sorted(terms, key=str.casefold):
         candidate = f"{out}, {term}" if out else term
-        if len(candidate) > max_chars:
+        if len(candidate) + 1 > max_chars:
             break
         out = candidate
-    return out
+    return f"{out}." if out else ""
 
 
 __all__ = [
