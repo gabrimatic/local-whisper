@@ -23,7 +23,7 @@ struct OverlayView: View {
         }
         .padding(.horizontal, Theme.Spacing.m)
         .padding(.vertical, Theme.Spacing.xs)
-        // Grows to two lines for long errors instead of cutting them off.
+        // Grows to three lines for long errors instead of cutting them off.
         .frame(width: Self.pillWidth)
         .frame(minHeight: Self.pillHeight)
         .fixedSize(horizontal: false, vertical: true)
@@ -177,7 +177,10 @@ struct OverlayView: View {
             Text(errorLabel)
                 .font(Theme.Typography.bodyEmphasized)
                 .foregroundStyle(.primary)
-                .lineLimit(2)
+                // Three lines: the microphone errors end with the fix
+                // ("Check System Settings > Sound > Input..."), which two
+                // lines cut off.
+                .lineLimit(3)
                 .minimumScaleFactor(0.85)
                 .truncationMode(.tail)
                 .fixedSize(horizontal: false, vertical: true)
