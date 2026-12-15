@@ -81,6 +81,9 @@ struct OnboardingView: View {
             // Closing the window at any point counts as "seen it".
             OnboardingFlag.markCompleted()
             ActivationPolicy.shared.release()
+            // The Window scene keeps this view's state after it closes, so a
+            // replay would open on the page it was closed on. Start over.
+            step = .welcome
         }
     }
 
