@@ -74,6 +74,24 @@ def location_label(location: str) -> str:
     }.get(location, "Unknown")
 
 
+# One number, hex, or dotted groups of them: "134744072", "0x08080808",
+# "8.8.2056". The system resolver reads these as IPv4 addresses (134744072 is
+# 8.8.8.8), so they are never the name of a machine on the local network.
+_NUMERIC_HOST_RE = re.compile(r"^(?:0[xX][0-9A-Fa-f]+|[0-9]+)(?:\.(?:0[xX][0-9A-Fa-f]+|[0-9]+))*$")
+
+
+def is_numeric_host(host: str) -> bool:
+    """True for a host written as numbers that is not a plain IP address."""
+    name = (host or "").strip().strip("[]").rstrip(".")
+    if not _NUMERIC_HOST_RE.match(name):
+        return False
+    try:
+        ipaddress.ip_address(name)
+    except ValueError:
+        return True
+    return False
+
+
 def classify_host(host: str) -> str:
     """Classify a hostname or IP literal as this Mac, the LAN, or the internet.
 
@@ -105,6 +123,10 @@ def classify_host(host: str) -> str:
         # Carrier-grade NAT space, used by Tailscale and similar overlays.
         if ip.version == 4 and ip in ipaddress.ip_network("100.64.0.0/10"):
             return LOCATION_LAN
+        return LOCATION_INTERNET
+    if is_numeric_host(name):
+        # An IP address in an old spelling. Where it points is not judged
+        # here; it is never trusted as a local name.
         return LOCATION_INTERNET
     if name.endswith(".local") or name.endswith(".lan") or name.endswith(".home.arpa"):
         return LOCATION_LAN
@@ -160,6 +182,10 @@ def resolve_endpoint(raw_url: str) -> RemoteEndpoint:
     try:
         ipaddress.ip_address(host.split("%", 1)[0])
     except ValueError:
+        if is_numeric_host(host):
+            raise RemoteConfigError(
+                f"'{host}' is not a plain IP address. Write it as four numbers, for example 192.168.1.5."
+            ) from None
         labels = host.rstrip(".").split(".")
         if not all(_HOST_LABEL_RE.match(label) for label in labels):
             raise RemoteConfigError(f"'{host}' is not a valid host name.") from None
@@ -356,6 +382,7 @@ __all__ = [
     "keychain_delete",
     "keychain_get",
     "keychain_set",
+    "is_numeric_host",
     "location_label",
     "redact",
     "resolve_endpoint",
