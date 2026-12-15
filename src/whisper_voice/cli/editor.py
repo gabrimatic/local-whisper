@@ -4,6 +4,7 @@
 
 import math
 import os
+import shutil
 import subprocess
 import sys
 
@@ -425,11 +426,25 @@ def cmd_config(args: list):
         return
 
     if args[0] == "edit":
-        editor = os.environ.get("EDITOR", "open")
+        editor = os.environ.get("EDITOR", "").strip() or "open"
         if editor == "open":
             subprocess.run(["open", str(config_path)])
-        else:
-            os.execvp(editor, [editor, str(config_path)])
+            return
+        # $EDITOR often carries arguments ("code -w", "subl -w").
+        import shlex
+
+        try:
+            command = shlex.split(editor)
+        except ValueError:
+            command = []
+        if not command or shutil.which(command[0]) is None:
+            print(
+                f"{C_RED}$EDITOR is set to '{editor}', which is not a command on this Mac.{C_RESET}\n"
+                f"{C_DIM}Open the file yourself: {config_path}{C_RESET}",
+                file=sys.stderr,
+            )
+            sys.exit(1)
+        os.execvp(command[0], [*command, str(config_path)])
         return
 
     if args[0] == "path":

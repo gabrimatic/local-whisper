@@ -148,6 +148,8 @@ def _redact_log_line(line: str) -> str:
 # starts with a time must not pass for an entry.
 _LOG_ENTRY_RE = re.compile(r"^  \d{2}:\d{2}:\d{2}  \S+  ")
 _TRACEBACK_START = "Traceback (most recent call last):"
+_TRACEBACK_FRAME_RE = re.compile(r'^\s+File ".*", line \d+')
+_EXCEPTION_NAME_RE = re.compile(r"^[A-Za-z_][\w.]*$")
 
 
 def _redact_log_lines(lines: list[str]) -> list[str]:
@@ -159,12 +161,16 @@ def _redact_log_lines(lines: list[str]) -> list[str]:
     middle of such an entry, so unmarked lines before the first entry go too.
 
     A Python traceback is kept even there, since a crash right after a
-    dictation is what the report is for: its frames stay, and the message on
-    its last line is redacted because it can quote the text being processed.
+    dictation is what the report is for. Inside a transcript only lines with
+    the exact shape of a traceback survive: each ``File "...", line N`` frame,
+    the one source line under it, and the exception's name. Its message is
+    redacted because it can quote the text being processed, and anything
+    else is dropped.
     """
     out: list[str] = []
     in_transcript = True
     in_traceback = False
+    after_frame = False
     for line in lines:
         if _LOG_ENTRY_RE.match(line):
             redacted = _redact_log_line(line)
@@ -173,14 +179,27 @@ def _redact_log_lines(lines: list[str]) -> list[str]:
             out.append(redacted)
         elif line.startswith(_TRACEBACK_START):
             in_traceback = True
+            after_frame = False
             out.append(line)
+        elif in_traceback and not in_transcript:
+            # Not transcript territory: keep the traceback as it is.
+            out.append(line)
+            if line[:1] not in (" ", "\t"):
+                in_traceback = False
         elif in_traceback:
-            if line[:1] in (" ", "\t"):
-                out.append(line)  # a frame or its source line
-                continue
-            in_traceback = False
-            name, colon, _message = line.partition(":")
-            out.append(f"{name}: <redacted>" if colon and in_transcript else line)
+            if _TRACEBACK_FRAME_RE.match(line):
+                out.append(line)
+                after_frame = True
+            elif after_frame and line[:1] in (" ", "\t"):
+                out.append(line)  # the source line under a frame
+                after_frame = False
+            else:
+                after_frame = False
+                if line[:1] not in (" ", "\t"):
+                    in_traceback = False
+                    name, colon, _message = line.partition(":")
+                    if _EXCEPTION_NAME_RE.match(name.strip()):
+                        out.append(f"{name}: <redacted>" if colon else name)
         elif not in_transcript:
             out.append(line)
     return out
