@@ -239,14 +239,16 @@ def cmd_doctor(args: list):
         else:
             core_ok = False
 
-    # 6. spaCy model (only required when TTS is enabled)
+    # 6. spaCy model (only required when TTS is on with the Kokoro voice model)
     try:
         from whisper_voice.config import load_config
         tts_enabled = load_config().tts.enabled
+        tts_provider = load_config().tts.provider
     except Exception:
         tts_enabled = False
+        tts_provider = "kokoro"
 
-    if tts_enabled:
+    if tts_enabled and tts_provider == "kokoro":
         spacy_ok = False
         try:
             result = subprocess.run(
@@ -278,7 +280,7 @@ def cmd_doctor(args: list):
             else:
                 core_ok = False
     else:
-        _doctor_info("spaCy model (TTS disabled, not required)")
+        _doctor_info("spaCy model (only the Kokoro voice needs it)")
 
     # 7. Active transcription model only. Users who switch engines later
     # download + warm on that engine's first call (lazy-loaded).
@@ -363,35 +365,39 @@ def cmd_doctor(args: list):
     except Exception as exc:
         _doctor_warn(f"Could not inspect the active model: {exc}")
 
-    # 8. Kokoro TTS model (only required when TTS is enabled)
+    # 8. The read-aloud voice model (only required when TTS is enabled)
     if tts_enabled:
-        from whisper_voice.engines.status import kokoro_model_spec
+        from whisper_voice.engines.status import tts_model_specs
+        from whisper_voice.tts import active_tts_settings
 
         from .models import download_with_progress
 
         try:
             from whisper_voice.config import load_config as _load_config
 
-            kokoro_spec = kokoro_model_spec(_load_config().kokoro_tts.model)
+            _provider, _model, _voice, _speed = active_tts_settings(_load_config())
+            voice_specs = tts_model_specs(_provider, _model)
         except ValueError as exc:
-            kokoro_spec = None
-            _doctor_fail(f"Kokoro TTS model setting is not valid: {exc}")
+            voice_specs = None
+            _doctor_fail(f"Text-to-speech model setting is not valid: {exc}")
             core_ok = False
-        if kokoro_spec is None:
+        missing_specs = [spec for spec in voice_specs or () if spec.load_path is None]
+        if voice_specs is None:
             pass
-        elif kokoro_spec.load_path is not None:
-            _doctor_pass("Kokoro TTS model")
+        elif not missing_specs:
+            _doctor_pass(f"{voice_specs[0].label} (text to speech)")
         else:
             hint = "Run: wh doctor --fix" if not fix else ""
-            _doctor_fail("Kokoro TTS model not downloaded", hint)
+            _doctor_fail(f"{voice_specs[0].label} not downloaded", hint)
             if fix:
-                _doctor_fixing("Downloading Kokoro TTS model...")
-                ok, error = download_with_progress(kokoro_spec)
-                if ok:
-                    _doctor_pass("Kokoro TTS model downloaded")
-                else:
-                    _doctor_fail(error)
-                    core_ok = False
+                for spec in missing_specs:
+                    _doctor_fixing(f"Downloading {spec.label}...")
+                    ok, error = download_with_progress(spec)
+                    if ok:
+                        _doctor_pass(f"{spec.label} downloaded")
+                    else:
+                        _doctor_fail(error)
+                        core_ok = False
             else:
                 core_ok = False
     else:
@@ -879,11 +885,13 @@ def _update_models(required: bool = False) -> bool:
         config = load_config()
         active_engine = config.transcription.engine
         tts_enabled = bool(config.tts.enabled)
-        kokoro_model = config.kokoro_tts.model
+        from whisper_voice.tts import active_tts_settings
+
+        tts_provider, tts_model, _voice, _speed = active_tts_settings(config)
     except Exception:
         active_engine = "parakeet_v3"
         tts_enabled = False
-        kokoro_model = None
+        tts_provider, tts_model = "kokoro", None
 
     ok = True
 
@@ -930,24 +938,25 @@ def _update_models(required: bool = False) -> bool:
 
     if tts_enabled:
         try:
-            from whisper_voice.engines.status import kokoro_model_spec
+            from whisper_voice.engines.status import tts_model_specs
 
-            kokoro_spec = kokoro_model_spec(kokoro_model)
+            voice_specs = tts_model_specs(tts_provider, tts_model)
         except ValueError as exc:
-            print(f"{C_YELLOW}  The Kokoro voice setting is not valid: {exc}{C_RESET}")
-            kokoro_spec = None
-        if kokoro_spec is not None and kokoro_spec.load_path is None:
-            print(f"  {C_DIM}Downloading the Kokoro voice{C_RESET}")
-            done, error = download_with_progress(kokoro_spec)
-            if done:
-                print(f"  {C_GREEN}✓{C_RESET}  Kokoro voice downloaded")
+            print(f"{C_YELLOW}  The text-to-speech voice setting is not valid: {exc}{C_RESET}")
+            voice_specs = []
+        for spec in voice_specs:
+            if spec.load_path is None:
+                print(f"  {C_DIM}Downloading the {spec.label}{C_RESET}")
+                done, error = download_with_progress(spec)
+                if done:
+                    print(f"  {C_GREEN}✓{C_RESET}  {spec.label} downloaded")
+                else:
+                    # The voice is optional: report it, never fail setup over it.
+                    print(f"{C_YELLOW}  {error}{C_RESET}")
             else:
-                # The voice is optional: report it, never fail setup over it.
-                print(f"{C_YELLOW}  {error}{C_RESET}")
-        elif kokoro_spec is not None:
-            print(f"  {C_GREEN}✓{C_RESET}  Kokoro voice is on this Mac")
+                print(f"  {C_GREEN}✓{C_RESET}  {spec.label} is on this Mac")
     else:
-        print(f"{C_DIM}  Kokoro voice skipped (text-to-speech is off).{C_RESET}")
+        print(f"{C_DIM}  Text-to-speech voice skipped (text-to-speech is off).{C_RESET}")
 
     return ok or not required
 

@@ -51,6 +51,19 @@ def _interactive_config() -> None:
             return str(exc)
         return None
 
+    def _validate_named_voice(provider: str):
+        def check(value: str):
+            from whisper_voice.engines.status import phonon_voices_spec
+            from whisper_voice.tts.kokoro_tts import phonon_voices_in
+
+            path = phonon_voices_spec().load_path
+            if path is None:
+                return None  # Voices not on disk yet: nothing to check against.
+            if value.strip() not in phonon_voices_in(path):
+                return f"Unknown {provider.capitalize()} voice '{value.strip()}'. List them with: wh whisper --voices"
+            return None
+        return check
+
     def _validate_tts_speed(value):
         try:
             parse_tts_speed(value)
@@ -114,7 +127,10 @@ def _interactive_config() -> None:
         {"type": "choice",  "label": "Backend",          "section": "grammar",       "key": "backend",                "value": _get("grammar", "backend", "apple_intelligence"),       "options": ["apple_intelligence", "ollama", "lm_studio"]},
         {"type": "header",  "label": "Text to Speech"},
         {"type": "bool",    "label": "Enabled",          "section": "tts",           "key": "enabled",                "value": _get("tts", "enabled", False)},
-        {"type": "string",  "label": "Voice",            "section": "kokoro_tts",    "key": "voice",                  "value": _get("kokoro_tts", "voice", DEFAULT_TTS_VOICE),         "hint": "af_heart  af_bella  bf_emma  (wh whisper --voices)", "validate": _validate_tts_voice},
+        {"type": "choice",  "label": "Voice model",      "section": "tts",           "key": "provider",               "value": _get("tts", "provider", "kokoro"),                      "options": ["kokoro", "phonon", "ming"]},
+        {"type": "string",  "label": "Kokoro voice",     "section": "kokoro_tts",    "key": "voice",                  "value": _get("kokoro_tts", "voice", DEFAULT_TTS_VOICE),         "hint": "af_heart  af_bella  bf_emma  (wh whisper --voices)", "validate": _validate_tts_voice},
+        {"type": "string",  "label": "Phonon voice",     "section": "phonon_tts",    "key": "voice",                  "value": _get("phonon_tts", "voice", "Easton"),                  "hint": "Easton  Zoey  Harper  Miles  (wh whisper --voices)", "validate": _validate_named_voice("phonon")},
+        {"type": "choice",  "label": "Ming voice",       "section": "ming_tts",      "key": "voice",                  "value": _get("ming_tts", "voice", "US_Emma"),                   "options": ["US_Emma", "US_James", "US_Stella", "UK_Charlotte", "UK_George"]},
         {"type": "float",   "label": "Speed",            "section": "kokoro_tts",    "key": "speed",                  "value": _get("kokoro_tts", "speed", 1.0),                       "hint": f"{TTS_SPEED_MIN}-{TTS_SPEED_MAX}  1.0=normal", "validate": _validate_tts_speed},
         {"type": "string",  "label": "Shortcut",         "section": "tts",           "key": "speak_shortcut",         "value": _get("tts", "speak_shortcut", "alt+t"),                 "validate": _validate_shortcut_value},
         {"type": "header",  "label": "UI"},
@@ -379,6 +395,14 @@ def _interactive_config() -> None:
         sys.stdout.flush()
 
 
+def _active_voice(data: dict) -> str:
+    """"Model, voice" of the read-aloud voice in a config.toml dict."""
+    provider = data.get("tts", {}).get("provider", "kokoro")
+    defaults = {"kokoro": ("kokoro_tts", "af_heart"), "phonon": ("phonon_tts", "Easton"), "ming": ("ming_tts", "US_Emma")}
+    section, default = defaults.get(provider, defaults["kokoro"])
+    return f"{provider}, {data.get(section, {}).get('voice', default)}"
+
+
 def cmd_config(args: list):
     """Show, edit, or print path to config."""
     config_path = _get_config_path()
@@ -413,7 +437,7 @@ def cmd_config(args: list):
             print()
             print(f"  {C_DIM}Engine{C_RESET}      {engine_label}")
             print(f"  {C_DIM}Grammar{C_RESET}     {_on_off(data.get('grammar',{}).get('enabled',False))}  {C_DIM}{data.get('grammar',{}).get('backend','')}{C_RESET}")
-            print(f"  {C_DIM}TTS{C_RESET}         {_on_off(data.get('tts',{}).get('enabled',False))}  {C_DIM}{data.get('kokoro_tts',{}).get('voice','af_heart')}{C_RESET}")
+            print(f"  {C_DIM}TTS{C_RESET}         {_on_off(data.get('tts',{}).get('enabled',False))}  {C_DIM}{_active_voice(data)}{C_RESET}")
             idle = data.get("service", {}).get("idle_unload_minutes", 20)
             idle_label = "never" if idle == 0 else f"{idle}m"
             print(f"  {C_DIM}Idle unload{C_RESET} {C_GREEN}{idle_label}{C_RESET}")

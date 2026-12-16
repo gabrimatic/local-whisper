@@ -7,7 +7,7 @@ import signal
 import sys
 from pathlib import Path
 
-from .constants import C_CYAN, C_DIM, C_RED, C_RESET, CMD_SOCKET_PATH
+from .constants import C_BOLD, C_CYAN, C_DIM, C_RED, C_RESET, CMD_SOCKET_PATH
 from .lifecycle import _is_running
 
 # The command server reads at most this many bytes per request.
@@ -213,27 +213,28 @@ def _whisper_options(args: list) -> dict:
 
 
 def _list_voices() -> None:
-    """Print the Kokoro voices on this Mac, one per line, name first."""
+    """Print the voices of the active voice model, one per line, name first."""
     from whisper_voice.config import DEFAULT_TTS_VOICE, get_config
-    from whisper_voice.tts.voices import RECOMMENDED_VOICES, VoiceError, installed_voices, voice_label
+    from whisper_voice.tts.voices import RECOMMENDED_VOICES, VoiceError, active_voices
 
     config = get_config()
     try:
-        voices = installed_voices(config.kokoro_tts.model)
+        model_name, voices, in_use = active_voices(config)
     except VoiceError as e:
         _fail(str(e))
-    in_use = config.kokoro_tts.voice
+    kokoro = config.tts.provider == "kokoro"
     color = sys.stdout.isatty()
-    width = max(len(v) for v in voices)
-    for name in voices:
+    if color:
+        print(f"  {C_BOLD}{model_name} voices{C_RESET}{C_DIM}  (change the voice model with: wh config){C_RESET}")
+    width = max(len(v) for v, _ in voices)
+    for name, label in voices:
         notes = []
-        if name == DEFAULT_TTS_VOICE:
+        if kokoro and name == DEFAULT_TTS_VOICE:
             notes.append("default")
-        if name in RECOMMENDED_VOICES:
+        if kokoro and name in RECOMMENDED_VOICES:
             notes.append("most natural")
         if name == in_use:
             notes.append("in use")
-        label = voice_label(name)
         note = f"  ({', '.join(notes)})" if notes else ""
         if color:
             print(f"  {C_CYAN}{name:<{width}}{C_RESET}  {label}{C_DIM}{note}{C_RESET}")

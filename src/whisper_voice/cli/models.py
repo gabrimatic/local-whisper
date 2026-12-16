@@ -127,19 +127,24 @@ def _targets() -> list[dict]:
         MANAGED_ENGINES,
         engine_model_spec,
         kokoro_model_spec,
+        ming_model_spec,
         model_spec_status,
+        phonon_model_spec,
+        phonon_voices_spec,
     )
 
     cfg = get_config()
     active = cfg.transcription.engine
     rows: list[dict] = []
 
-    def add(key: str, spec, *, in_use: bool, note: str = "") -> None:
+    def add(key: str, spec, *, in_use: bool, note: str = "", extra=()) -> None:
         status = model_spec_status(spec)
         rows.append({
             "key": key,
             "label": spec.label,
             "spec": spec,
+            # Downloads that belong to this model (Phonon's voice files).
+            "extra": tuple(extra),
             "status": status,
             "in_use": in_use,
             "note": note,
@@ -170,10 +175,18 @@ def _targets() -> list[dict]:
         except ValueError as exc:
             rows.append({"key": "mlx", "label": "Model library", "error": str(exc)})
 
-    try:
-        add("kokoro", kokoro_model_spec(cfg.kokoro_tts.model), in_use=cfg.tts.enabled, note="text-to-speech voice")
-    except ValueError as exc:
-        rows.append({"key": "kokoro", "label": "Kokoro voice", "error": str(exc)})
+    voice_models = (
+        ("kokoro", "Kokoro voice", lambda: kokoro_model_spec(cfg.kokoro_tts.model), (), "text-to-speech voice"),
+        ("phonon", "Phonon voice", lambda: phonon_model_spec(cfg.phonon_tts.model),
+         (phonon_voices_spec(),), "text-to-speech voice, English, with its voices"),
+        ("ming", "Ming-3.0 voice", lambda: ming_model_spec(cfg.ming_tts.model), (),
+         "text-to-speech voice, the most natural"),
+    )
+    for key, label, make_spec, extra, note in voice_models:
+        try:
+            add(key, make_spec(), in_use=cfg.tts.enabled and cfg.tts.provider == key, note=note, extra=extra)
+        except ValueError as exc:
+            rows.append({"key": key, "label": label, "error": str(exc)})
     return rows
 
 
@@ -232,6 +245,18 @@ def _find(name: str) -> dict | None:
     return None
 
 
+def _download_extra(row: dict) -> None:
+    """Fetch the downloads that belong to a model, such as Phonon's voices."""
+    for extra in row.get("extra", ()):
+        if extra.load_path is not None:
+            continue
+        print(f"{C_DIM}Downloading {extra.label}{C_RESET}")
+        ok, error = download_with_progress(extra)
+        if not ok:
+            print(f"{C_RED}{error}{C_RESET}", file=sys.stderr)
+            sys.exit(1)
+
+
 def cmd_models(args: list) -> None:
     """Show, download or remove models."""
     if not args:
@@ -264,6 +289,7 @@ def cmd_models(args: list) -> None:
         if spec.load_path is not None:
             damaged = _damaged_bytes(spec)
             if not damaged:
+                _download_extra(row)
                 print(f"{C_GREEN}{spec.label} is already on this Mac.{C_RESET}")
                 return
             from whisper_voice.engines.model_store import format_bytes
@@ -276,6 +302,7 @@ def cmd_models(args: list) -> None:
             if not ok:
                 print(f"{C_RED}{error}{C_RESET}", file=sys.stderr)
                 sys.exit(1)
+            _download_extra(row)
             print(f"{C_GREEN}{spec.label} is ready.{C_RESET}")
             return
         if spec.ref.is_folder:
@@ -286,6 +313,7 @@ def cmd_models(args: list) -> None:
         if not ok:
             print(f"{C_RED}{error}{C_RESET}", file=sys.stderr)
             sys.exit(1)
+        _download_extra(row)
         print(f"{C_GREEN}{spec.label} is ready.{C_RESET}")
         return
 
@@ -297,7 +325,8 @@ def cmd_models(args: list) -> None:
     if spec.ref.is_folder:
         print(f"{C_RED}{spec.label} is in your own folder. Local Whisper does not delete it.{C_RESET}", file=sys.stderr)
         sys.exit(1)
-    if remove_model_spec(spec):
+    removed_extra = [remove_model_spec(extra) for extra in row.get("extra", ())]
+    if remove_model_spec(spec) or any(removed_extra):
         print(f"{C_GREEN}Removed {spec.label}.{C_RESET}")
     else:
         print(f"{C_DIM}{spec.label} was not on this Mac.{C_RESET}")
