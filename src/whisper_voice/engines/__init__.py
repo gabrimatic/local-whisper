@@ -81,7 +81,7 @@ ENGINE_REGISTRY: dict[str, EngineInfo] = {
     "mlx": EngineInfo(
         id="mlx",
         name="Model library",
-        description="More on-device models: Fluid Speech Pro, Whisper large-v3 turbo, Nemotron",
+        description="More on-device models: Cohere Transcribe 2.0, Fluid Speech Pro, Whisper large-v3 turbo, Nemotron",
         factory=_create_mlx,
         capabilities=frozenset({EngineCapability.CONTEXTUAL_PROMPTING}),
     ),

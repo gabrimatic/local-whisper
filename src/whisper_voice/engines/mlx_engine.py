@@ -39,7 +39,7 @@ from .status import engine_model_spec, mark_engine_model_warmed
 
 # Families that split long recordings themselves. Anything else gets short
 # segments from the pipeline, which is always safe.
-_LONG_AUDIO_FAMILIES = frozenset({"whisper", "fluid_speech", "parakeet", "nemotron_asr"})
+_LONG_AUDIO_FAMILIES = frozenset({"whisper", "fluid_speech", "parakeet", "nemotron_asr", "cohere_asr_v2"})
 _MAX_HINT_CHARS = 800
 
 
@@ -258,6 +258,9 @@ class MLXEngine(TranscriptionEngine):
         elif self._family == "parakeet":
             wanted["chunk_duration"] = 120.0
             wanted["overlap_duration"] = 15.0
+        elif self._family == "cohere_asr_v2":
+            # "clean" drops fillers and false starts, like Fluid's clean mode.
+            wanted["transcript_mode"] = "clean" if cfg.clean_mode else "verbatim"
         if not self._generate_params:
             return {key: value for key, value in wanted.items() if key == "language"}
         accepts_any = "kwargs" in self._generate_params
