@@ -98,7 +98,7 @@ def _packages_section() -> str:
     lines = ["## Python packages", ""]
     packages = [
         "sounddevice", "numpy", "pynput", "pyobjc-framework-AVFoundation",
-        "qwen3_asr_mlx", "kokoro_mlx", "requests", "soundfile", "misaki",
+        "mlx_audio", "requests", "soundfile", "misaki",
         "apple_fm_sdk",
     ]
     for pkg in packages:

@@ -162,7 +162,7 @@ def cmd_doctor(args: list):
     missing_pkgs = []
     for pkg in [
         "sounddevice", "numpy", "pynput", "AVFoundation", "parakeet_mlx",
-        "qwen3_asr_mlx", "kokoro_mlx", "requests", "soundfile", "misaki",
+        "mlx_audio", "requests", "soundfile", "misaki",
     ]:
         try:
             __import__(pkg)

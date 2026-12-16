@@ -69,12 +69,12 @@ def test_user_facing_privacy_copy_allows_setup_network_access():
 
 
 def test_project_does_not_use_mlx_audio_runtime():
-    """mlx-audio is the runtime of the optional "mlx" engine only.
+    """mlx-audio is the runtime of the optional engines and the Kokoro voice.
 
     It is declared as a dependency and imported lazily inside
-    engines/mlx_engine.py; nothing on the default path (registry, model
-    status, transcriber, service start, setup, Parakeet, Qwen3-ASR) touches
-    it, so the default engine never pays for it.
+    engines/mlx_engine.py, engines/qwen3_asr.py and tts/kokoro_tts.py; nothing
+    on the default path (registry, model status, transcriber, service start,
+    setup, Parakeet) touches it, so the default engine never pays for it.
     """
     pyproject = tomllib.loads(_read("pyproject.toml"))
     assert any(
@@ -88,7 +88,6 @@ def test_project_does_not_use_mlx_audio_runtime():
         "src/whisper_voice/transcriber.py",
         "src/whisper_voice/app.py",
         "src/whisper_voice/engines/parakeet.py",
-        "src/whisper_voice/engines/qwen3_asr.py",
     ]
     for path in checked_paths:
         content = _read(path).lower()
@@ -150,7 +149,7 @@ def test_qwen3_vocabulary_context_is_visible_and_capability_gated():
     assert "4,096 characters" in swift_settings
     assert "local context before transcription" in vocabulary_panel
     assert "Qwen vocabulary" in cli_editor
-    assert "qwen3-asr-mlx==0.3.0" in pyproject["project"]["dependencies"]
+    assert any(dep.startswith("mlx-audio") for dep in pyproject["project"]["dependencies"])
 
     for path in (
         "README.md",

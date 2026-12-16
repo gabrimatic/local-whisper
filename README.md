@@ -189,7 +189,7 @@ The fast default for English and 24 European languages. In-process via [parakeet
 
 ### Qwen3-ASR
 
-In-process via [qwen3-asr-mlx](https://github.com/gabrimatic/qwen3-asr-mlx). No local server. Native long-audio support, up to 20 minutes in a single pass. Qwen3-ASR detects language from the audio. Switch with `wh engine qwen3_asr`; choose a size in Settings or `wh config`, or run `wh engine qwen3_asr 1.7b` / `wh engine qwen3_asr 0.6b`.
+In-process via [mlx-audio](https://github.com/Blaizzy/mlx-audio). No local server. Native long-audio support, up to 20 minutes in a single pass. Qwen3-ASR detects language from the audio. Switch with `wh engine qwen3_asr`; choose a size in Settings or `wh config`, or run `wh engine qwen3_asr 1.7b` / `wh engine qwen3_asr 0.6b`.
 
 Local Whisper uses a community-maintained MLX conversion and runtime, not Qwen's official PyTorch stack. The default `mlx-community/Qwen3-ASR-1.7B-bf16` model provides higher quality. The `mlx-community/Qwen3-ASR-0.6B-bf16` option uses less memory and has lower latency, with a quality tradeoff. Both paths download once from Hugging Face and then run locally.
 
@@ -285,7 +285,7 @@ Details: [Remote server](https://gabrimatic.github.io/local-whisper/product/engi
 
 ## Text-to-Speech
 
-Kokoro-82M via [kokoro-mlx](https://github.com/gabrimatic/kokoro-mlx). Runs in-process after install. No local server. Streaming playback starts before full synthesis completes.
+Kokoro-82M via [mlx-audio](https://github.com/Blaizzy/mlx-audio). Runs in-process after install. No local server. Streaming playback starts before full synthesis completes.
 
 Toggle from the menu bar or Settings -> Voice. Turning it on downloads the Kokoro voice model (about 360 MB) and uses the spaCy `en_core_web_sm` dictionary plus system `espeak-ng`. Run `./setup.sh` while the toggle is on to pre-fetch the assets before the first speak. If the voice is missing when the service starts with text-to-speech on, it downloads then; until it is on disk, the shortcut shows "Voice not ready".
 
@@ -930,7 +930,7 @@ Data stored in `~/.whisper/`:
 
 ## Credits
 
-[parakeet-mlx](https://github.com/senstella/parakeet-mlx) (MLX port of NVIDIA Parakeet) · [mlx-audio](https://github.com/Blaizzy/mlx-audio) · [Fluid Speech Pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-mlx) by FluidVoice · [Whisper](https://github.com/openai/whisper) by OpenAI · [Nemotron](https://huggingface.co/nvidia) by NVIDIA · [Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by [NVIDIA NeMo](https://github.com/NVIDIA/NeMo) · [qwen3-asr-mlx](https://github.com/gabrimatic/qwen3-asr-mlx) (MLX port of Qwen3-ASR) · [kokoro-mlx](https://github.com/gabrimatic/kokoro-mlx) (MLX port of Kokoro-82M) · [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) by [Qwen Team](https://qwen.ai) · [Kokoro-82M](https://github.com/remsky/Kokoro-FastAPI) · [WhisperKit](https://github.com/argmaxinc/WhisperKit) by [Argmax](https://www.argmaxinc.com) · [Apple Intelligence](https://www.apple.com/apple-intelligence/) · [Apple FM SDK](https://github.com/apple/python-apple-fm-sdk) · [Ollama](https://ollama.com) · [LM Studio](https://lmstudio.ai) · [SwiftUI](https://developer.apple.com/swiftui/)
+[parakeet-mlx](https://github.com/senstella/parakeet-mlx) (MLX port of NVIDIA Parakeet) · [mlx-audio](https://github.com/Blaizzy/mlx-audio) · [Fluid Speech Pro](https://huggingface.co/FluidVoice-Labs/fluid-speech-pro-mlx) by FluidVoice · [Whisper](https://github.com/openai/whisper) by OpenAI · [Nemotron](https://huggingface.co/nvidia) by NVIDIA · [Parakeet-TDT](https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3) by [NVIDIA NeMo](https://github.com/NVIDIA/NeMo) · [Qwen3-ASR](https://github.com/QwenLM/Qwen3-ASR) by [Qwen Team](https://qwen.ai) · [Kokoro-82M](https://github.com/remsky/Kokoro-FastAPI) · [WhisperKit](https://github.com/argmaxinc/WhisperKit) by [Argmax](https://www.argmaxinc.com) · [Apple Intelligence](https://www.apple.com/apple-intelligence/) · [Apple FM SDK](https://github.com/apple/python-apple-fm-sdk) · [Ollama](https://ollama.com) · [LM Studio](https://lmstudio.ai) · [SwiftUI](https://developer.apple.com/swiftui/)
 
 Fluid Speech Pro by FluidVoice. Built on NVIDIA Parakeet TDT 0.6B v3 and Moondream Parakeet Ultra.
 

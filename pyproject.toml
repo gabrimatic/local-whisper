@@ -34,10 +34,9 @@ dependencies = [
     "pyobjc-framework-Cocoa>=12.2",
     "pyobjc-framework-Quartz>=12.2",
     "parakeet-mlx>=0.8.0",
-    "qwen3-asr-mlx==0.3.0",
-    # Runtime for the Model library engine only; imported when it is selected.
-    "mlx-audio>=0.6.8",
-    "kokoro-mlx>=0.1.2",
+    # Runtime for the Model library and Qwen3-ASR engines and the Kokoro
+    # voice; imported when one of them is used.
+    "mlx-audio>=0.6.12",
     "soundfile>=0.14.0",
     "misaki[en]>=0.9.4",
     # Kokoro/misaki pull pydantic through spaCy. Pydantic declares the

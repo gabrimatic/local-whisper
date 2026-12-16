@@ -391,7 +391,7 @@ struct Qwen3Section: View {
             if modelPresetBinding.wrappedValue == "custom" {
                 SettingRow(
                     title: "Model ID",
-                    subtitle: ModelFieldCopy.subtitle("a qwen3-asr-mlx-compatible repo")
+                    subtitle: ModelFieldCopy.subtitle("an MLX Qwen3-ASR repo")
                 ) {
                     DeferredTextField(
                         label: "Model ID",
