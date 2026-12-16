@@ -2,7 +2,7 @@ name: local_whisper_flutter
 description: "Offline-first Flutter dictation app for Local Whisper on iOS and Android."
 publish_to: 'none'
 
-version: 1.13.2+9
+version: 1.13.3+10
 
 environment:
   sdk: ^3.11.5
