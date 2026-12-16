@@ -158,6 +158,12 @@ class MainActivity : FlutterActivity() {
                         result.success(null)
                     }
 
+                    "beginTranscriptionWork" -> result.success(TranscriptionService.start(this))
+                    "endTranscriptionWork" -> {
+                        TranscriptionService.stop(call.argument<Int>("token"))
+                        result.success(null)
+                    }
+
                     "freeDiskBytes" -> result.success(freeDiskBytes(call.argument<String>("path")))
                     "networkStatus" -> result.success(networkStatus())
                     "copyText" -> {
@@ -212,6 +218,13 @@ class MainActivity : FlutterActivity() {
             ?.forEach { it.delete() }
     }
 
+    // The Flutter engine that runs a transcription ends with the activity,
+    // so its foreground service must not outlive it.
+    override fun onDestroy() {
+        if (isFinishing) TranscriptionService.stopAll()
+        super.onDestroy()
+    }
+
     // Back on the first screen sends the app to the background, as Android
     // 12 and later do for launcher apps, instead of closing it. Closing
     // destroyed the Flutter engine, which lost a recording that was being
@@ -228,7 +241,8 @@ class MainActivity : FlutterActivity() {
     ) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
         if (requestCode == permissionRequestCode) {
-            val granted = grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED
+            val microphone = permissions.indexOf(Manifest.permission.RECORD_AUDIO)
+            val granted = grantResults.getOrNull(microphone) == PackageManager.PERMISSION_GRANTED
             permissionResult?.success(granted)
             permissionResult = null
         }
@@ -260,11 +274,16 @@ class MainActivity : FlutterActivity() {
             return
         }
         permissionResult = result
-        ActivityCompat.requestPermissions(
-            this,
-            arrayOf(Manifest.permission.RECORD_AUDIO),
-            permissionRequestCode,
-        )
+        // The notification shown while a recording is transcribed in the
+        // background needs its own permission on Android 13 and later; it is
+        // asked together with the microphone. Saying no only hides it.
+        val permissions =
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                arrayOf(Manifest.permission.RECORD_AUDIO, Manifest.permission.POST_NOTIFICATIONS)
+            } else {
+                arrayOf(Manifest.permission.RECORD_AUDIO)
+            }
+        ActivityCompat.requestPermissions(this, permissions, permissionRequestCode)
     }
 
     private fun startRecording(

@@ -87,6 +87,7 @@ WhisperKit Large v3 and Apple SpeechTranscriber are wired for iOS transcription.
 - The Android input method exposes Insert latest transcript, Verify, punctuation, space, new-line, delete, settings, and haptics. Add `android.permission.VIBRATE` with the input method so haptics never crash the app.
 - Android debug QA can seed the recommended pack and interaction data with `--dart-define=LOCAL_WHISPER_QA_SEED=true`.
 - Android records WAV audio through `AudioRecord`, hands the path to Flutter, and transcribes in a background isolate with sherpa-onnx. Do not add Android cloud speech fallback.
+- While a stopped recording is transcribed, `TranscriptionService` runs as a foreground service (media processing on Android 15+, data sync on Android 10 to 14) with an ongoing notification, so Android does not kill the work when the app goes to the background. The notification permission is asked together with the microphone on Android 13+; without it the notification is hidden and the work is still protected. If Android refuses to start the service, the transcription runs as before.
 
 ## Supported Edge Cases
 

@@ -169,6 +169,29 @@ class NativeSetupService {
     } catch (_) {}
   }
 
+  /// Android: starts a foreground service with a notification so a
+  /// recording being transcribed survives the app going to the background.
+  /// Returns a token for [endTranscriptionWork], or null where the service
+  /// could not start; the work then runs without it.
+  Future<int?> beginTranscriptionWork() async {
+    if (!Platform.isAndroid) return null;
+    try {
+      final value = await _method.invokeMethod<num>('beginTranscriptionWork');
+      return value?.toInt();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> endTranscriptionWork(int? token) async {
+    if (token == null) return;
+    try {
+      await _method.invokeMethod<void>('endTranscriptionWork', {
+        'token': token,
+      });
+    } catch (_) {}
+  }
+
   Future<String?> readSecret(String account) async {
     try {
       return await _method.invokeMethod<String>('secretGet', {

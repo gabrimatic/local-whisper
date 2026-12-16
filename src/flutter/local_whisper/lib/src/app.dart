@@ -768,6 +768,8 @@ class _AppControllerState extends State<AppController>
     final background = isRemote
         ? await _setup.beginBackgroundWork('Sending the recording')
         : null;
+    // Android keeps the app alive in the background until the text is saved.
+    final transcriptionWork = await _setup.beginTranscriptionWork();
     try {
       NativeSpeechResult result;
       if (isRemote) {
@@ -866,6 +868,7 @@ class _AppControllerState extends State<AppController>
       _showError(canceled ? 'Transcription canceled.' : _friendlyError(error));
     } finally {
       await _setup.endBackgroundWork(background);
+      await _setup.endTranscriptionWork(transcriptionWork);
     }
   }
 
