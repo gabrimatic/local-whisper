@@ -182,10 +182,10 @@ struct OnboardingView: View {
     private var speakSubtitle: String {
         let combo = appState.config.tts.speakShortcut
         if !appState.config.tts.enabled {
-            return "Off for now. Turn it on in Settings, Voice. It downloads the Kokoro voice, \(appState.kokoroDownloadSizeText)."
+            return "Off for now. Turn it on in Settings, Voice. It downloads the \(appState.activeVoiceModelName) voice, \(appState.voiceDownloadSizeText)."
         }
         if combo.isEmpty { return "Set a shortcut in Settings, Voice." }
-        return "\(KeyboardGlyph.display(combo)) reads the current selection with the Kokoro voice."
+        return "\(KeyboardGlyph.display(combo)) reads the current selection with the \(appState.activeVoiceModelName) voice."
     }
 
     private var welcomeStep: some View {

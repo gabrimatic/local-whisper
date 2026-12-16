@@ -12,7 +12,8 @@ struct VoicePanel: View {
             subtitle: "Read text aloud and speak punctuation while dictating."
         ) {
             ttsCard
-            if appState.config.tts.enabled {
+            // Only Kokoro takes another model from a setting.
+            if appState.config.tts.enabled && appState.config.tts.provider == "kokoro" {
                 ttsAdvancedCard
             }
             dictationCard
@@ -25,7 +26,7 @@ struct VoicePanel: View {
         SettingsCard(
             icon: "speaker.wave.2.fill",
             title: "Text to speech",
-            description: "Kokoro-82M runs on this Mac after a one-time download."
+            description: "Runs on this Mac after a one-time download of the voice model you pick."
         ) {
             ToggleRow(
                 title: "Read selected text aloud",
@@ -36,16 +37,35 @@ struct VoicePanel: View {
                 appState.ipcClient?.sendConfigUpdate(section: "tts", key: "enabled", value: v)
             }
 
-            WideRow {
-                kokoroStatus
+            SettingRow(
+                title: "Voice model",
+                subtitle: voiceModelSubtitle
+            ) {
+                Picker("Voice model", selection: Binding(
+                    get: { appState.config.tts.provider },
+                    set: { v in
+                        appState.config.tts.provider = v
+                        appState.ipcClient?.sendConfigUpdate(section: "tts", key: "provider", value: v)
+                    }
+                )) {
+                    Text("Kokoro").tag("kokoro")
+                    Text("Phonon").tag("phonon")
+                    Text("Ming-3.0").tag("ming")
+                }
+                .pickerStyle(.menu)
+                .fixedSize()
             }
 
-            if let progress = kokoroProgress {
+            WideRow {
+                voiceModelStatus
+            }
+
+            if let progress = voiceProgress {
                 WideRow {
                     HStack(alignment: .top, spacing: Theme.Spacing.s) {
-                        DownloadProgressBar(progress: progress, subject: "Kokoro voice")
+                        DownloadProgressBar(progress: progress, subject: "\(appState.activeVoiceModelName) voice")
                         if progress.isActive && progress.canCancel {
-                            Button("Cancel") { appState.cancelDownload("kokoro_tts") }
+                            Button("Cancel") { appState.cancelDownload(appState.activeVoiceTarget) }
                                 .buttonStyle(.bordered)
                                 .controlSize(.small)
                                 .help("Stop this download. Read aloud stays on and tries again next time.")
@@ -54,15 +74,15 @@ struct VoicePanel: View {
                 }
             }
 
-            if let failure = appState.failure(for: "kokoro_tts"), kokoroProgress?.isActive != true {
+            if let failure = appState.failure(for: appState.activeVoiceTarget), voiceProgress?.isActive != true {
                 WideRow {
                     FailureNotice(
-                        title: kokoroFailureTitle,
+                        title: voiceFailureTitle,
                         reason: failure,
                         retryLabel: "Try again",
                         retryDisabled: appState.connectionState != .connected || !appState.config.tts.enabled,
-                        onRetry: { appState.retryKokoroDownload() },
-                        onDismiss: { appState.dismissFailure(for: "kokoro_tts") }
+                        onRetry: { appState.retryVoiceDownload() },
+                        onDismiss: { appState.dismissFailure(for: appState.activeVoiceTarget) }
                     )
                 }
             }
@@ -91,85 +111,143 @@ struct VoicePanel: View {
 
             if appState.config.tts.enabled {
                 SettingRow(title: "Voice") {
-                    Picker("Voice", selection: Binding(
-                        get: { appState.config.kokoroTts.voice },
-                        set: { v in
-                            appState.config.kokoroTts.voice = v
-                            appState.ipcClient?.sendConfigUpdate(section: "kokoro_tts", key: "voice", value: v)
+                    switch appState.config.tts.provider {
+                    case "phonon":
+                        Picker("Voice", selection: Binding(
+                            get: { appState.config.phononTts.voice },
+                            set: { v in
+                                appState.config.phononTts.voice = v
+                                appState.ipcClient?.sendConfigUpdate(section: "phonon_tts", key: "voice", value: v)
+                            }
+                        )) {
+                            ForEach(Self.phononVoiceGroups, id: \.title) { group in
+                                Section(group.title) {
+                                    ForEach(group.voices, id: \.self) { Text($0).tag($0) }
+                                }
+                            }
                         }
-                    )) {
-                        Section("American female") {
-                            Text("Heart").tag("af_heart")
-                            Text("Bella").tag("af_bella")
-                            Text("Nova").tag("af_nova")
-                            Text("Sky").tag("af_sky")
-                            Text("Sarah").tag("af_sarah")
-                            Text("Nicole").tag("af_nicole")
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    case "ming":
+                        Picker("Voice", selection: Binding(
+                            get: { appState.config.mingTts.voice },
+                            set: { v in
+                                appState.config.mingTts.voice = v
+                                appState.ipcClient?.sendConfigUpdate(section: "ming_tts", key: "voice", value: v)
+                            }
+                        )) {
+                            Section("American") {
+                                Text("Emma").tag("US_Emma")
+                                Text("James").tag("US_James")
+                                Text("Stella").tag("US_Stella")
+                            }
+                            Section("British") {
+                                Text("Charlotte").tag("UK_Charlotte")
+                                Text("George").tag("UK_George")
+                            }
                         }
-                        Section("American male") {
-                            Text("Adam").tag("am_adam")
-                            Text("Echo").tag("am_echo")
-                            Text("Eric").tag("am_eric")
-                            Text("Liam").tag("am_liam")
+                        .pickerStyle(.menu)
+                        .fixedSize()
+                    default:
+                        Picker("Voice", selection: Binding(
+                            get: { appState.config.kokoroTts.voice },
+                            set: { v in
+                                appState.config.kokoroTts.voice = v
+                                appState.ipcClient?.sendConfigUpdate(section: "kokoro_tts", key: "voice", value: v)
+                            }
+                        )) {
+                            Section("American female") {
+                                Text("Heart").tag("af_heart")
+                                Text("Bella").tag("af_bella")
+                                Text("Nova").tag("af_nova")
+                                Text("Sky").tag("af_sky")
+                                Text("Sarah").tag("af_sarah")
+                                Text("Nicole").tag("af_nicole")
+                            }
+                            Section("American male") {
+                                Text("Adam").tag("am_adam")
+                                Text("Echo").tag("am_echo")
+                                Text("Eric").tag("am_eric")
+                                Text("Liam").tag("am_liam")
+                            }
+                            Section("British female") {
+                                Text("Alice").tag("bf_alice")
+                                Text("Emma").tag("bf_emma")
+                            }
+                            Section("British male") {
+                                Text("Daniel").tag("bm_daniel")
+                                Text("George").tag("bm_george")
+                            }
                         }
-                        Section("British female") {
-                            Text("Alice").tag("bf_alice")
-                            Text("Emma").tag("bf_emma")
-                        }
-                        Section("British male") {
-                            Text("Daniel").tag("bm_daniel")
-                            Text("George").tag("bm_george")
-                        }
+                        .pickerStyle(.menu)
+                        .fixedSize()
                     }
-                    .pickerStyle(.menu)
-                    .fixedSize()
                 }
             }
         }
     }
 
-    // MARK: Kokoro model state
+    // MARK: Voice model state
+
+    /// Phonon's English voices, as its voice catalog groups them.
+    private static let phononVoiceGroups: [(title: String, voices: [String])] = [
+        ("American female", ["Zoey", "Juniper", "Everly", "Harper", "Hadley", "Delia", "Marlowe", "Brooklyn"]),
+        ("American male", ["Easton", "Micah", "Trevor", "Russell", "Preston", "Miles", "Sterling"]),
+        ("British female", ["Maeve", "Freya", "Pippa", "Elodie-Rose", "Imogen", "Lottie", "Bryony", "Tilly"]),
+        ("British male", ["Alfie", "Hugh", "Edwin", "Spencer", "Toby", "Teddy", "Reuben"]),
+        ("Characters", ["Captain Silas Blackwater", "Morwenna of the Deep", "Old Mortlake", "Azgorath",
+                        "Fennick the Young Elf", "The Thing Under the Stairs", "Vyrmathrax the Ancient",
+                        "Grub the Ogre", "Master Aldric", "The Snow Queen", "Sir Bramwell", "Fairy Godmother"]),
+    ]
+
+    private var voiceModelSubtitle: String {
+        switch appState.config.tts.provider {
+        case "phonon": return "English. Starts speaking at once and is the lightest. Fixed speed."
+        case "ming":   return "The most natural voice. A 3 GB download. Fixed speed."
+        default:       return "Many languages and an adjustable speed."
+        }
+    }
+
+    private var voiceStatus: VoiceModelStatus? { appState.activeVoiceStatus }
 
     /// Where the voice's files are, as the service reports it.
-    private var kokoroCacheDir: String? {
-        appState.kokoroStatus?.cacheDir.flatMap { $0.isEmpty ? nil : $0 }
+    private var voiceCacheDir: String? {
+        voiceStatus?.cacheDir.flatMap { $0.isEmpty ? nil : $0 }
     }
 
-    private var kokoroDownloaded: Bool {
-        appState.kokoroStatus?.downloaded == true
+    private var voiceDownloaded: Bool {
+        voiceStatus?.downloaded == true
     }
 
-
-
-    private var kokoroProgress: DownloadProgress? {
-        guard let progress = appState.downloadStates["kokoro_tts"], !progress.isFailed else { return nil }
+    private var voiceProgress: DownloadProgress? {
+        guard let progress = appState.downloadStates[appState.activeVoiceTarget], !progress.isFailed else { return nil }
         return progress
     }
 
-    private var kokoroFailureTitle: String {
-        appState.downloadStates["kokoro_tts"]?.failedWhileLoading == true
-            ? "Could not load the Kokoro voice"
-            : "Kokoro voice download failed"
+    private var voiceFailureTitle: String {
+        appState.downloadStates[appState.activeVoiceTarget]?.failedWhileLoading == true
+            ? "Could not load the \(appState.activeVoiceModelName) voice"
+            : "\(appState.activeVoiceModelName) voice download failed"
     }
 
     @ViewBuilder
-    private var kokoroStatus: some View {
+    private var voiceModelStatus: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-            if appState.kokoroStatus == nil {
+            if voiceStatus == nil {
                 Text("The voice's status appears once the background service is connected.")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.TextColor.secondary)
-            } else if kokoroDownloaded {
+            } else if voiceDownloaded {
                 HStack(spacing: 4) {
                     Image(systemName: "laptopcomputer")
                         .font(.system(size: 10, weight: .semibold))
                         .accessibilityHidden(true)
-                    Text(kokoroFilesText)
+                    Text(voiceFilesText)
                         .font(Theme.Typography.caption)
                         .lineLimit(2)
                         .truncationMode(.middle)
                         .textSelection(.enabled)
-                    if let dir = kokoroCacheDir, FileManager.default.fileExists(atPath: dir) {
+                    if let dir = voiceCacheDir, FileManager.default.fileExists(atPath: dir) {
                         Button {
                             NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: dir)
                         } label: {
@@ -177,41 +255,42 @@ struct VoicePanel: View {
                         }
                         .buttonStyle(.borderless)
                         .help("Show in Finder")
-                        .accessibilityLabel("Show Kokoro voice files in Finder")
+                        .accessibilityLabel("Show \(appState.activeVoiceModelName) voice files in Finder")
                     }
                 }
                 .foregroundStyle(Theme.TextColor.secondary)
             } else {
-                InlineNotice(kind: .info, text: kokoroMissingText)
+                InlineNotice(kind: .info, text: voiceMissingText)
             }
-            if let message = appState.kokoroStatus?.message, !message.isEmpty {
+            if let message = voiceStatus?.message, !message.isEmpty {
                 Text(message)
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(appState.kokoroStatus?.downloadStatus == "invalid"
-                        || appState.kokoroStatus?.downloadStatus == "folder_missing"
+                    .foregroundStyle(voiceStatus?.downloadStatus == "invalid"
+                        || voiceStatus?.downloadStatus == "folder_missing"
                         ? Theme.Tone.warning.color : Theme.TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
     }
 
-    private var kokoroFilesText: String {
+    private var voiceFilesText: String {
         var line = "On this Mac"
-        if let mb = appState.kokoroStatus?.sizeMb, mb > 0 { line += ", uses \(Format.megabytes(mb))" }
-        if let dir = kokoroCacheDir {
-            line += appState.kokoroStatus?.source == "folder" ? " · Your folder: \(Format.path(dir))" : " · Files: \(Format.path(dir))"
+        if let mb = voiceStatus?.sizeMb, mb > 0 { line += ", uses \(Format.megabytes(mb))" }
+        if let dir = voiceCacheDir {
+            line += voiceStatus?.source == "folder" ? " · Your folder: \(Format.path(dir))" : " · Files: \(Format.path(dir))"
         }
         return line
     }
 
-    private var kokoroMissingText: String {
-        if appState.kokoroStatus?.canDownload == false {
+    private var voiceMissingText: String {
+        if voiceStatus?.canDownload == false {
             return "The voice model is not available yet. Check the model below."
         }
-        let size = appState.kokoroDownloadSizeText
+        let size = appState.voiceDownloadSizeText
+        let name = appState.activeVoiceModelName
         return appState.config.tts.enabled
-            ? "The Kokoro voice is not on this Mac yet. It downloads \(size) to this Mac."
-            : "Turning this on downloads the Kokoro voice, \(size), to this Mac."
+            ? "The \(name) voice is not on this Mac yet. It downloads \(size) to this Mac."
+            : "Turning this on downloads the \(name) voice, \(size), to this Mac."
     }
 
     private var ttsConflicts: [String: String] {

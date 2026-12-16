@@ -33,6 +33,11 @@ final class AppState {
     private(set) var qwenModels: [CatalogModel] = []
     /// Disk state of the Kokoro voice.
     private(set) var kokoroStatus: VoiceModelStatus?
+    /// Disk state of every voice model, keyed by download id.
+    private(set) var voiceModelStatuses: [String: VoiceModelStatus] = [:]
+    /// Download ids of the read-aloud voice models. Their downloads never
+    /// block an engine switch.
+    static let voiceTargets: Set<String> = ["kokoro_tts", "phonon_tts", "ming_tts"]
     // Live tester results (Vocabulary / Voice panels).
     var replacementTestResult: PipelineTestResult?
     var dictationTestResult: PipelineTestResult?
@@ -242,6 +247,7 @@ final class AppState {
         mlxModels = extras.mlxModels
         qwenModels = extras.qwenModels
         kokoroStatus = extras.kokoro
+        voiceModelStatuses = extras.voiceModels
         removingEngines = []
         removingModels = []
 
@@ -326,7 +332,7 @@ final class AppState {
 
     private func recordFailure(target: String, message: String) {
         targetErrors[target] = message
-        if target != "kokoro_tts" { lastFailedTarget = target }
+        if !Self.voiceTargets.contains(target) { lastFailedTarget = target }
     }
 
     /// Why the last attempt for this engine or download failed, if it did.
@@ -354,13 +360,13 @@ final class AppState {
     /// one while busy, so every surface gates its controls on this.
     var isEngineOperationInFlight: Bool {
         switchingEngineID != nil || queuedEngineSwitch != nil || downloadStates.contains { key, value in
-            key != "kokoro_tts" && value.isActive
+            !Self.voiceTargets.contains(key) && value.isActive
         }
     }
 
     /// An engine download that can be stopped to make room for another choice.
     var cancelableEngineDownload: DownloadProgress? {
-        downloadStates.values.first { $0.target != "kokoro_tts" && $0.isActive && $0.canCancel }
+        downloadStates.values.first { !Self.voiceTargets.contains($0.target) && $0.isActive && $0.canCancel }
     }
 
     /// Engine controls stay usable while a running download can be canceled:
@@ -405,7 +411,7 @@ final class AppState {
     private func sendQueuedSwitchIfIdle() {
         guard let queued = queuedEngineSwitch else { return }
         let stillBusy = switchingEngineID != nil
-            || downloadStates.contains { $0.key != "kokoro_tts" && $0.value.isActive }
+            || downloadStates.contains { !Self.voiceTargets.contains($0.key) && $0.value.isActive }
         guard !stillBusy else { return }
         queuedEngineSwitch = nil
         requestEngineSwitch(queued)
@@ -469,10 +475,45 @@ final class AppState {
         ipcClient?.sendCancelDownload(target)
     }
 
-    func retryKokoroDownload() {
-        targetErrors["kokoro_tts"] = nil
-        if downloadStates["kokoro_tts"]?.isFailed == true { downloadStates.removeValue(forKey: "kokoro_tts") }
-        ipcClient?.sendRetryDownload("kokoro_tts")
+    /// Fetch and load the voice model in use again after a failure.
+    func retryVoiceDownload() {
+        let target = activeVoiceTarget
+        targetErrors[target] = nil
+        if downloadStates[target]?.isFailed == true { downloadStates.removeValue(forKey: target) }
+        ipcClient?.sendRetryDownload(target)
+    }
+
+    /// Download id of the voice model Read aloud uses.
+    var activeVoiceTarget: String {
+        switch config.tts.provider {
+        case "phonon": return "phonon_tts"
+        case "ming":   return "ming_tts"
+        default:       return "kokoro_tts"
+        }
+    }
+
+    /// Name of the voice model Read aloud uses.
+    var activeVoiceModelName: String {
+        switch config.tts.provider {
+        case "phonon": return "Phonon"
+        case "ming":   return "Ming-3.0"
+        default:       return "Kokoro"
+        }
+    }
+
+    /// Disk state of the voice model Read aloud uses.
+    var activeVoiceStatus: VoiceModelStatus? {
+        voiceModelStatuses[activeVoiceTarget] ?? (activeVoiceTarget == "kokoro_tts" ? kokoroStatus : nil)
+    }
+
+    /// What the voice model in use downloads, from the service when it knows.
+    var voiceDownloadSizeText: String {
+        if let bytes = activeVoiceStatus?.downloadSizeBytes, bytes > 0 { return Format.bytes(bytes) }
+        switch config.tts.provider {
+        case "phonon": return "about 110 MB"
+        case "ming":   return "about 3 GB"
+        default:       return "about 360 MB"
+        }
     }
 
     // MARK: - Permissions
@@ -557,6 +598,8 @@ final class AppState {
     /// Display name for an engine id or download target.
     func targetName(_ id: String) -> String {
         if id == "kokoro_tts" { return "Kokoro voice" }
+        if id == "phonon_tts" { return "Phonon voice" }
+        if id == "ming_tts" { return "Ming-3.0 voice" }
         if let engine = engine(id) {
             // The library's name alone does not say which model it is.
             if engine.isModelLibrary, let label = engine.modelLabel, !label.isEmpty {
@@ -575,11 +618,6 @@ final class AppState {
         }
     }
 
-    /// What turning on Read aloud downloads, from the service when it knows.
-    var kokoroDownloadSizeText: String {
-        if let bytes = kokoroStatus?.downloadSizeBytes, bytes > 0 { return Format.bytes(bytes) }
-        return "about 360 MB"
-    }
 
     /// Host that recordings go to, when the active engine is off this Mac.
     var offDeviceHost: String? {
@@ -590,7 +628,7 @@ final class AppState {
     /// The download the menu should show: engine downloads first.
     var prominentDownload: DownloadProgress? {
         let active = downloadStates.values.filter(\.isActive)
-        return active.first { $0.target != "kokoro_tts" } ?? active.first
+        return active.first { !Self.voiceTargets.contains($0.target) } ?? active.first
     }
 
     /// Service narration while idle ("Loading Qwen3-ASR…", permission

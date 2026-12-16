@@ -522,6 +522,30 @@ struct TTSConfig: Codable, Sendable {
     }
 }
 
+/// Model and voice of the Phonon or Ming-3.0 read-aloud voice.
+struct NamedVoiceConfig: Codable, Sendable {
+    var model: String
+    var voice: String
+
+    enum CodingKeys: String, CodingKey { case model, voice }
+
+    init(model: String, voice: String) {
+        self.model = model
+        self.voice = voice
+    }
+
+    static let phononDefault = NamedVoiceConfig(model: "gradium/phonon-31m-en", voice: "Easton")
+    static let mingDefault = NamedVoiceConfig(model: "mlx-community/Ming-3.0-tts-0.5B-bf16", voice: "US_Emma")
+
+    func decoded(from decoder: Decoder) -> NamedVoiceConfig {
+        guard let c = try? decoder.container(keyedBy: CodingKeys.self) else { return self }
+        return NamedVoiceConfig(
+            model: c.decodeOr(String.self, .model, model),
+            voice: c.decodeOr(String.self, .voice, voice)
+        )
+    }
+}
+
 struct KokoroTTSConfig: Codable, Sendable {
     var model: String = "mlx-community/Kokoro-82M-bf16"
     var voice: String = "af_heart"
@@ -609,6 +633,8 @@ struct AppConfig: Codable, Sendable {
     var shortcuts = ShortcutsConfig()
     var tts = TTSConfig()
     var kokoroTts = KokoroTTSConfig()
+    var phononTts = NamedVoiceConfig.phononDefault
+    var mingTts = NamedVoiceConfig.mingDefault
     var replacements = ReplacementsConfig()
     var dictation = DictationConfig()
 
@@ -620,6 +646,8 @@ struct AppConfig: Codable, Sendable {
         case appleIntelligence = "apple_intelligence"
         case lmStudio = "lm_studio"
         case kokoroTts = "kokoro_tts"
+        case phononTts = "phonon_tts"
+        case mingTts = "ming_tts"
     }
 
     init() {}
@@ -646,6 +674,12 @@ struct AppConfig: Codable, Sendable {
         shortcuts = c.decodeOr(ShortcutsConfig.self, .shortcuts, d.shortcuts)
         tts = c.decodeOr(TTSConfig.self, .tts, d.tts)
         kokoroTts = c.decodeOr(KokoroTTSConfig.self, .kokoroTts, d.kokoroTts)
+        if let nested = try? c.superDecoder(forKey: .phononTts) {
+            phononTts = d.phononTts.decoded(from: nested)
+        }
+        if let nested = try? c.superDecoder(forKey: .mingTts) {
+            mingTts = d.mingTts.decoded(from: nested)
+        }
         replacements = c.decodeOr(ReplacementsConfig.self, .replacements, d.replacements)
         dictation = c.decodeOr(DictationConfig.self, .dictation, d.dictation)
     }
@@ -904,7 +938,7 @@ extension CatalogModel: Decodable {
     }
 }
 
-/// Disk state of the Kokoro voice used by Read aloud.
+/// Disk state of a voice model used by Read aloud (Kokoro, Phonon, Ming-3.0).
 struct VoiceModelStatus: Sendable, Equatable {
     var downloaded = false
     var downloadStatus: String?
@@ -951,6 +985,8 @@ struct EnginesStatusExtras: Sendable {
     var mlxModels: [CatalogModel] = []
     var qwenModels: [CatalogModel] = []
     var kokoro: VoiceModelStatus?
+    /// Every voice model, keyed by its download id ("phonon_tts" ...).
+    var voiceModels: [String: VoiceModelStatus] = [:]
 }
 
 /// Permission state reported by the service, which owns the TCC grants.
@@ -1043,6 +1079,7 @@ private struct RawIncoming: Decodable {
     var mlx_models: LossyArray<CatalogModel>?
     var qwen3_models: LossyArray<CatalogModel>?
     var kokoro: Lossy<VoiceModelStatus>?
+    var voice_models: [String: Lossy<VoiceModelStatus>]?
 }
 
 // Separate struct so the `phase` field on download_progress, which has its
@@ -1176,7 +1213,8 @@ func decodeIncomingMessage(_ data: Data) throws -> IncomingMessage {
                 problem: nonEmpty(raw.problem?.value),
                 mlxModels: raw.mlx_models?.elements ?? [],
                 qwenModels: raw.qwen3_models?.elements ?? [],
-                kokoro: raw.kokoro?.value
+                kokoro: raw.kokoro?.value,
+                voiceModels: (raw.voice_models ?? [:]).compactMapValues(\.value)
             )
         )
     case "notification":

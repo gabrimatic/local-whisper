@@ -804,7 +804,7 @@ private struct StatusHero: View {
                 subject: appState.targetName(download.target),
                 showsBytes: download.target != "apple_speech"
             )
-            if download.target != "kokoro_tts" {
+            if !AppState.voiceTargets.contains(download.target) {
                 Text("Dictation keeps using the current engine until this is ready.")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.TextColor.secondary)
