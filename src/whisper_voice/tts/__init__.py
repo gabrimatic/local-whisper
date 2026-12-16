@@ -25,7 +25,7 @@ TTS_REGISTRY: dict[str, TTSProviderInfo] = {
     "kokoro": TTSProviderInfo(
         id="kokoro",
         name="Kokoro",
-        description="On-device TTS via kokoro-mlx (Apple Silicon, fast English)",
+        description="On-device TTS via mlx-audio (Apple Silicon, fast English)",
         factory=_kokoro_factory,
     ),
 }

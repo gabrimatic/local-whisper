@@ -3,7 +3,7 @@ title: "Text-to-speech"
 description: "Use Kokoro MLX voices from the keyboard shortcut or CLI."
 ---
 
-Text-to-speech uses Kokoro-82M through `kokoro-mlx`. It runs in process after install and does not require a local TTS server.
+Text-to-speech uses Kokoro-82M through `mlx-audio`. It runs in process after install and does not require a local TTS server.
 
 Turn it on from the menu bar or Settings -> Voice. The first enable downloads the Kokoro voice model (about 360 MB) with the shared model downloader, and uses the spaCy `en_core_web_sm` dictionary plus system `espeak-ng`. If text-to-speech is on and the voice is missing when the service starts, it downloads then.
 

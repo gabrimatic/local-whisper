@@ -1,11 +1,12 @@
 # SPDX-License-Identifier: MIT
 # Copyright (c) 2025-2026 Soroush Yousefpour
-"""Kokoro TTS provider via kokoro-mlx (Apple Silicon, fully offline)."""
+"""Kokoro TTS provider via mlx-audio (Apple Silicon, fully offline)."""
 
 import gc
 import queue
 import threading
 from collections.abc import Callable
+from pathlib import Path
 
 import numpy as np
 import sounddevice as sd
@@ -25,7 +26,7 @@ RENDER_SAMPLE_RATE = 24000
 
 class KokoroTTSProvider(TTSProvider):
     """
-    Kokoro-82M TTS via kokoro-mlx. Runs in-process on Apple Silicon.
+    Kokoro-82M TTS via mlx-audio. Runs in-process on Apple Silicon.
 
     The model is loaded lazily, always from its folder on disk, and kept in
     memory. Downloading it is the caller's job (the shared downloader runs
@@ -100,8 +101,7 @@ class KokoroTTSProvider(TTSProvider):
             try:
                 log(f"Loading Kokoro model: {model_id}...", "INFO")
                 limit_buffer_cache()
-                from kokoro_mlx import KokoroTTS
-                model = KokoroTTS.from_pretrained(str(path))
+                model = _KokoroModel.load(str(path))
                 voices = voices_in_folder(path)
                 with self._lock:
                     if self._model is not None and self._model_id != model_id:
@@ -113,7 +113,7 @@ class KokoroTTSProvider(TTSProvider):
                 log("Kokoro model loaded", "OK")
                 return True
             except ImportError:
-                self.last_error = "kokoro-mlx is not installed. Repair the install with: wh doctor --fix"
+                self.last_error = "mlx-audio is not installed. Repair the install with: wh doctor --fix"
                 log(self.last_error, "ERR")
                 return False
             except Exception as e:
@@ -136,8 +136,8 @@ class KokoroTTSProvider(TTSProvider):
             voices = list(self._voices)
         if model is None:
             raise TTSError("The Kokoro model was unloaded. Try again.")
-        # With no voice list read from disk, kokoro-mlx names a missing
-        # voice file itself.
+        # With no voice list read from disk, the model names a missing voice
+        # file itself when it is asked to speak.
         if voices or not speaker:
             try:
                 check_voice(speaker, voices)
@@ -190,7 +190,7 @@ class KokoroTTSProvider(TTSProvider):
 
         model = self._ready_model(speaker, speed)
 
-        # Share the speak lock: kokoro-mlx streaming is not safe to run twice
+        # Share the speak lock: Kokoro streaming is not safe to run twice
         # at once on one model. Keep checking stop while waiting for it.
         while not self._speak_lock.acquire(timeout=0.1):
             if stop_event.is_set():
@@ -258,6 +258,51 @@ def _clear_runtime_cache() -> None:
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+class _KokoroModel:
+    """Kokoro-82M from mlx-audio, streamed as float32 numpy chunks."""
+
+    _NATIVE_RATE = 24000
+
+    def __init__(self, model, path: str) -> None:
+        self._model = model
+        self._voices_dir = Path(path) / "voices"
+
+    @classmethod
+    def load(cls, path: str) -> "_KokoroModel":
+        from mlx_audio.tts.utils import load_model
+
+        return cls(load_model(path, model_type="kokoro"), path)
+
+    def generate_stream(self, text: str, voice: str, speed: float, sample_rate: int):
+        """Yield audio for ``text``; 48 kHz is the 24 kHz output upsampled 2x."""
+        # The voice is passed as its file on disk: by name, mlx-audio would
+        # download a voice that is missing here.
+        voice_file = self._voices_dir / f"{voice}.safetensors"
+        if not voice_file.is_file():
+            raise FileNotFoundError(f"The voice file for '{voice}' is not in {self._voices_dir}.")
+        # The first letter of a Kokoro voice is its language (af_heart is
+        # American English), which picks the text-to-phoneme rules.
+        for result in self._model.generate(
+            text, voice=str(voice_file), speed=speed, lang_code=voice[:1] or "a"
+        ):
+            audio = np.asarray(result.audio, dtype=np.float32).reshape(-1)
+            if audio.size and sample_rate == 2 * self._NATIVE_RATE:
+                audio = _resample_2x(audio)
+            yield audio
+
+    def close(self) -> None:
+        self._model = None
+
+
+def _resample_2x(audio: np.ndarray) -> np.ndarray:
+    """Upsample by exactly 2x with FFT zero-padding (band-limited, numpy only)."""
+    spectrum = np.fft.rfft(audio)
+    out_len = len(audio) * 2
+    padded = np.zeros(out_len // 2 + 1, dtype=spectrum.dtype)
+    padded[: len(spectrum)] = spectrum
+    return np.fft.irfft(padded, n=out_len).astype(np.float32) * 2.0
+
 
 def _synthesize_and_play(
     model,
