@@ -4,6 +4,13 @@ This changelog tracks notable Local Whisper changes.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- Qwen3-ASR and the Kokoro voice now run on [mlx-audio](https://github.com/Blaizzy/mlx-audio), which the Model library engine already used, instead of `qwen3-asr-mlx` and `kokoro-mlx`. On this Mac, with the same model files and settings, the text is the same and it is faster: a 10-minute recording on Qwen3-ASR 0.6B takes 21 seconds instead of 66 inside the app, and Kokoro reads 11 minutes of text in 17 seconds instead of 21. Voices, languages, speed, Vocabulary hints and the 48 kHz playback stay as they were. Two packages fewer to install.
+- mlx-audio 0.6.12.
+
 ## [1.13.2] - 2026-12-16
 
 ### Fixed
