@@ -227,7 +227,7 @@ def test_qwen_engine_passes_context_to_published_runtime(monkeypatch, tmp_path):
     calls = []
 
     class FakeModel:
-        def transcribe(self, path, **kwargs):
+        def generate(self, path, **kwargs):
             calls.append((path, kwargs))
             return SimpleNamespace(text="transcript")
 
@@ -262,7 +262,7 @@ def test_qwen_engine_passes_context_to_published_runtime(monkeypatch, tmp_path):
                 "repetition_penalty": 1.2,
                 "repetition_context_size": 100,
                 "chunk_duration": 1200.0,
-                "context": context,
+                "system_prompt": context,
             },
         )
     ]

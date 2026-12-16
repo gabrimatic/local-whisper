@@ -69,7 +69,7 @@ def qwen3_warm_sentinel_name(model_id: str) -> str:
 
 
 def qwen3_model_supports_contextual_prompting(model_id: str) -> bool:
-    """Whether a catalog model is validated with qwen3-asr-mlx context prompts."""
+    """Whether a catalog model is validated with Qwen3-ASR context prompts."""
     return any(
         model.id.casefold() == model_id.strip().casefold()
         and model.supports_contextual_prompting

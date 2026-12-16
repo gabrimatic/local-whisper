@@ -32,7 +32,7 @@ class TestQwen3ASRCleanup:
     def test_transcribe_clears_runtime_cache_on_success(self):
         engine = QWEN_MOD.Qwen3ASREngine()
         engine._model = Mock()
-        engine._model.transcribe.return_value = SimpleNamespace(text=" hello ")
+        engine._model.generate.return_value = SimpleNamespace(text=" hello ")
 
         with patch.object(engine, "_clear_runtime_cache") as clear_runtime_cache:
             text, err = engine.transcribe("fake.wav")
@@ -44,7 +44,7 @@ class TestQwen3ASRCleanup:
     def test_transcribe_clears_runtime_cache_on_error(self):
         engine = QWEN_MOD.Qwen3ASREngine()
         engine._model = Mock()
-        engine._model.transcribe.side_effect = RuntimeError("boom")
+        engine._model.generate.side_effect = RuntimeError("boom")
 
         with patch.object(engine, "_clear_runtime_cache") as clear_runtime_cache:
             text, err = engine.transcribe("fake.wav")
