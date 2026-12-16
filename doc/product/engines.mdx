@@ -63,6 +63,8 @@ The Model library (`mlx`) runs more on-device models in process through the MLX 
 
 | Model | ID | Languages | Download | License | Notes |
 | --- | --- | --- | --- | --- | --- |
+| Cohere Transcribe 2.0 | `cohere-transcribe-2` | 14 languages, including English, German, French, Spanish, Arabic, Japanese and Chinese | about 2.4 GB | Apache-2.0 | The most accurate here for English and German, and fast on long audio. Removes fillers itself (`clean_mode`). |
+| Cohere Transcribe 2.0 Nano | `cohere-transcribe-2-nano` | The same 14 languages | about 0.55 GB | Apache-2.0 | Small and very fast. Removes fillers itself (`clean_mode`). |
 | Fluid Speech Pro | `fluid-speech-pro` (default) | English and 24 European languages | about 2.4 GB | CC-BY-4.0 | Removes fillers and repeated words itself (`clean_mode`). |
 | Whisper large-v3 turbo | `whisper-large-v3-turbo` | 99 languages, including Persian | about 1.5 GB | MIT | Accepts Vocabulary spellings as hints. |
 | Nemotron Unified 0.6B | `nemotron-unified` | 25 European languages | about 0.7 GB | OpenMDW-1.1 | Smallest download in the library. |

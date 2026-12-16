@@ -4,7 +4,15 @@ This changelog tracks notable Local Whisper changes.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
-## [1.13.3] - 2026-12-16
+## [Unreleased]
+
+### Added
+
+- Cohere Transcribe 2.0 and Cohere Transcribe 2.0 Nano in the Model library (`wh engine mlx cohere-transcribe-2` or `cohere-transcribe-2-nano`). On this Mac both made no errors on English and German test recordings or on a 10-minute file of 1,720 words, which took 7 seconds on 2.0 and 3.4 seconds on Nano. Qwen3-ASR made 237 errors on the same file. 14 languages, including English, German, French, Spanish, Arabic, Japanese and Chinese. Clean mode drops fillers.
+- Two more read-aloud voice models next to Kokoro, chosen in Settings -> Voice or with `wh config`:
+  - Phonon 31M by Gradium: 42 English voices, starts speaking at once, about 110 MB, and the least memory. It reads 10 minutes of text in about 12 seconds.
+  - Ming-3.0 TTS 0.5B by inclusionAI: the most natural of the three, 5 English voices, a 3 GB download.
+  Both speak at a fixed speed. `wh whisper --voices` lists the voices of the model in use, `wh models download phonon` or `ming` fetches them, and `wh doctor` checks the one in use.
 
 ### Changed
 

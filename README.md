@@ -116,7 +116,7 @@ Details: [Installation](https://gabrimatic.github.io/local-whisper/reference/ins
 ## Features
 
 - **Global dictation hotkey**: start recording from any app without focusing a Local Whisper window. Double-tap Right Option copies the final text by default; hold Right Option records until release and pastes the final text at the cursor.
-- **On-device transcription** via in-process MLX for Parakeet-TDT v3, Qwen3-ASR, and the Model library (Fluid Speech Pro, Whisper large-v3 turbo, Nemotron), Apple SpeechAnalyzer/SpeechTranscriber on supported macOS 26 hardware, or WhisperKit through a small server on this Mac.
+- **On-device transcription** via in-process MLX for Parakeet-TDT v3, Qwen3-ASR, and the Model library (Cohere Transcribe 2.0 and 2.0 Nano, Fluid Speech Pro, Whisper large-v3 turbo, Nemotron), Apple SpeechAnalyzer/SpeechTranscriber on supported macOS 26 hardware, or WhisperKit through a small server on this Mac.
 - **Remote server, opt-in**: send recordings to a speech-to-text model on OpenAI, Groq, Mistral, or your own OpenAI-compatible server. Never the default, never a fallback; the API key stays in the macOS Keychain.
 - **Model downloads** through one downloader: size and free-space check first, progress, cancel, resume after a cancel, a dropped connection, or a restart, and checksum verification. Dictation keeps working while another model downloads.
 - **Grammar correction** via Apple Intelligence, Ollama, or LM Studio; optional. Ollama and LM Studio run on this Mac by default.
@@ -217,6 +217,8 @@ More on-device models through the MLX audio runtime (`mlx-audio`), loaded only w
 
 | Model | ID | Languages | Download | Notes |
 |-------|----|-----------|----------|-------|
+| Cohere Transcribe 2.0 | `cohere-transcribe-2` | 14 languages, including English, German, French, Spanish, Arabic, Japanese and Chinese | about 2.4 GB | The most accurate here for English and German, and fast on long audio. `clean_mode` drops fillers. Apache 2.0. |
+| Cohere Transcribe 2.0 Nano | `cohere-transcribe-2-nano` | The same 14 languages | about 0.55 GB | Small and very fast. `clean_mode` drops fillers. Apache 2.0. |
 | Fluid Speech Pro | `fluid-speech-pro` (default) | English and 24 European languages | about 2.4 GB | Removes fillers and repeated words itself (`clean_mode`). CC-BY-4.0. |
 | Whisper large-v3 turbo | `whisper-large-v3-turbo` | 99 languages, including Persian | about 1.5 GB | Accepts Vocabulary spellings as hints. MIT. |
 | Nemotron Unified 0.6B | `nemotron-unified` | 25 European languages | about 0.7 GB | Smallest download in the library. OpenMDW-1.1. |
@@ -285,9 +287,17 @@ Details: [Remote server](https://gabrimatic.github.io/local-whisper/product/engi
 
 ## Text-to-Speech
 
-Kokoro-82M via [mlx-audio](https://github.com/Blaizzy/mlx-audio). Runs in-process after install. No local server. Streaming playback starts before full synthesis completes.
+Three voice models, all in-process after install. No local server. Playback starts before the whole text is synthesized.
 
-Toggle from the menu bar or Settings -> Voice. Turning it on downloads the Kokoro voice model (about 360 MB) and uses the spaCy `en_core_web_sm` dictionary plus system `espeak-ng`. Run `./setup.sh` while the toggle is on to pre-fetch the assets before the first speak. If the voice is missing when the service starts with text-to-speech on, it downloads then; until it is on disk, the shortcut shows "Voice not ready".
+| Voice model | `[tts] provider` | Voices | Download | Notes |
+| --- | --- | --- | --- | --- |
+| Kokoro-82M | `kokoro` (default) | 50+ voices in 9 languages | about 360 MB | Adjustable speed. Needs spaCy `en_core_web_sm` and `espeak-ng`. |
+| Phonon 31M (Gradium) | `phonon` | 42 English voices (American, British, characters) | about 110 MB | Starts speaking at once and uses the least memory. Fixed speed. Apache 2.0. Runs on Gradium's `ptts` runtime. |
+| Ming-3.0 TTS 0.5B (inclusionAI) | `ming` | 5 English voices (American, British) | about 3 GB | The most natural voice. Fixed speed. MIT. Runs on mlx-audio. |
+
+Pick the voice model and voice in Settings -> Voice or with `wh config`. A new voice model downloads and loads right away, with progress. `wh whisper --voices` lists the voices of the model in use.
+
+Toggle from the menu bar or Settings -> Voice. Turning it on downloads the voice model in use. Run `./setup.sh` while the toggle is on to pre-fetch the assets before the first speak. If the voice is missing when the service starts with text-to-speech on, it downloads then; until it is on disk, the shortcut shows "Voice not ready".
 
 Use it from the keyboard or CLI:
 

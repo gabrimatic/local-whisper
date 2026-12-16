@@ -1,11 +1,19 @@
 ---
 title: "Text-to-speech"
-description: "Use Kokoro MLX voices from the keyboard shortcut or CLI."
+description: "Read text aloud with Kokoro, Phonon or Ming-3.0 from the keyboard shortcut or CLI."
 ---
 
-Text-to-speech uses Kokoro-82M through `mlx-audio`. It runs in process after install and does not require a local TTS server.
+Text-to-speech runs in process after install and does not require a local TTS server. Choose one of three voice models:
 
-Turn it on from the menu bar or Settings -> Voice. The first enable downloads the Kokoro voice model (about 360 MB) with the shared model downloader, and uses the spaCy `en_core_web_sm` dictionary plus system `espeak-ng`. If text-to-speech is on and the voice is missing when the service starts, it downloads then.
+| Voice model | `[tts] provider` | Voices | Download | Notes |
+| --- | --- | --- | --- | --- |
+| Kokoro-82M | `kokoro` (default) | 50+ voices in 9 languages | about 360 MB | Adjustable speed. Needs spaCy `en_core_web_sm` and `espeak-ng`. |
+| Phonon 31M (Gradium) | `phonon` | 42 English voices (American, British, characters) | about 110 MB | Starts speaking at once and uses the least memory. Fixed speed. Apache 2.0. Runs on Gradium's `ptts` runtime. |
+| Ming-3.0 TTS 0.5B (inclusionAI) | `ming` | 5 English voices (American, British) | about 3 GB | The most natural voice. Fixed speed. MIT. Runs on mlx-audio. |
+
+Pick the voice model and voice in Settings -> Voice or with `wh config`. A new voice model downloads and loads right away, with progress. `wh whisper --voices` lists the voices of the model in use.
+
+Turn it on from the menu bar or Settings -> Voice. The first enable downloads the voice model in use with the shared model downloader. If text-to-speech is on and the voice is missing when the service starts, it downloads then.
 
 Settings -> Voice shows the voice's download size, then progress with Cancel, and Try again if the download fails. Until the voice is on disk, pressing the speak shortcut shows "Voice not ready" instead of staying silent. The voice loads from its folder on disk and never contacts Hugging Face when it is already downloaded.
 
@@ -25,7 +33,7 @@ The overlay shows generation and speaking states.
 
 ## Speed
 
-`[kokoro_tts] speed` sets the speaking rate for the shortcut and the CLI: `1.0` is the voice's natural pace, `0.5` half speed, `2.0` double. A value outside 0.5 to 2.0 falls back to `1.0` with a warning. `--speed` overrides it for one call.
+Speed is a Kokoro setting; Phonon and Ming-3.0 always speak at their natural pace and refuse `--speed`. `[kokoro_tts] speed` sets the speaking rate for the shortcut and the CLI: `1.0` is the voice's natural pace, `0.5` half speed, `2.0` double. A value outside 0.5 to 2.0 falls back to `1.0` with a warning. `--speed` overrides it for one call.
 
 ## WAV output
 
@@ -34,7 +42,7 @@ The overlay shows generation and speaking states.
 | Property | Value |
 | --- | --- |
 | Container | WAV (RIFF) |
-| Sample rate | 24000 Hz (Kokoro's native rate) |
+| Sample rate | 24000 Hz, for every voice model |
 | Channels | 1 (mono) |
 | Samples | 16-bit signed PCM, little-endian |
 

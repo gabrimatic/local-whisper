@@ -50,7 +50,7 @@ word list with `wh replace`; unsupported engines receive none of this data.
 Whisper large-v3 turbo in the Model library and the remote server receive
 only the preferred spellings, as hints, when their own `use_vocabulary` is on.
 
-`wh engine mlx <model>` takes a library ID (`fluid-speech-pro`, `whisper-large-v3-turbo`, `nemotron-unified`), a Hugging Face repo id, or a folder path. A missing model downloads first, with progress; Ctrl+C cancels, and the next run continues where it stopped.
+`wh engine mlx <model>` takes a library ID (`cohere-transcribe-2`, `cohere-transcribe-2-nano`, `fluid-speech-pro`, `whisper-large-v3-turbo`, `nemotron-unified`), a Hugging Face repo id, or a folder path. A missing model downloads first, with progress; Ctrl+C cancels, and the next run continues where it stopped.
 
 ## Models
 
@@ -60,7 +60,7 @@ wh models download fluid-speech-pro    # Download one model
 wh models remove qwen3_asr             # Remove one model
 ```
 
-Names are `parakeet_v3`, `qwen3_asr`, `whisperkit`, `fluid-speech-pro`, `whisper-large-v3-turbo`, `nemotron-unified`, and `kokoro`. `wh models remove` refuses the model in use and never deletes a folder you pointed a model setting at.
+Names are `parakeet_v3`, `qwen3_asr`, `whisperkit`, `cohere-transcribe-2`, `cohere-transcribe-2-nano`, `fluid-speech-pro`, `whisper-large-v3-turbo`, `nemotron-unified`, and the voices `kokoro`, `phonon` and `ming`. `wh models remove` refuses the model in use and never deletes a folder you pointed a model setting at.
 
 ## Remote server
 

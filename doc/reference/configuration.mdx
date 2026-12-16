@@ -7,7 +7,7 @@ Local Whisper stores macOS service settings in `~/.whisper/config.toml`.
 
 Change most settings from the app or with `wh config`. Edit the TOML directly when you need exact control. A wrong value or type in a field prints a warning and uses that field's default; it never stops the service from starting.
 
-Model settings (`parakeet_v3.model`, `qwen3_asr.model`, `mlx.model`, `kokoro_tts.model`) take a Hugging Face repo id, downloaded to `~/.whisper/models`, or the path of a folder that already holds the model. Local Whisper never deletes a folder you point it at.
+Model settings (`parakeet_v3.model`, `qwen3_asr.model`, `mlx.model`, `kokoro_tts.model`, `phonon_tts.model`, `ming_tts.model`) take a Hugging Face repo id, downloaded to `~/.whisper/models`, or the path of a folder that already holds the model. Local Whisper never deletes a folder you point it at.
 
 Qwen3-ASR defaults to the higher-quality `mlx-community/Qwen3-ASR-1.7B-bf16` checkpoint. Set `qwen3_asr.model` to `mlx-community/Qwen3-ASR-0.6B-bf16` for lower memory use and latency at lower quality. These are community-maintained MLX conversions used through a community-maintained runtime, not Qwen's official PyTorch stack.
 
@@ -189,6 +189,7 @@ paste_result = true
 
 [tts]
 enabled = false
+# Voice model: kokoro, phonon (English, fastest and lightest) or ming (most natural)
 provider = "kokoro"
 speak_shortcut = "alt+t"
 
@@ -198,6 +199,16 @@ model = "mlx-community/Kokoro-82M-bf16"
 voice = "af_heart"
 # Speaking rate, 0.5 to 2.0. 1.0 is the voice's natural pace.
 speed = 1.0
+
+[phonon_tts]
+model = "gradium/phonon-31m-en"
+# One of the 42 English voices, for example Easton, Zoey, Harper or Miles
+voice = "Easton"
+
+[ming_tts]
+model = "mlx-community/Ming-3.0-tts-0.5B-bf16"
+# US_Emma, US_James, US_Stella, UK_Charlotte or UK_George
+voice = "US_Emma"
 ```
 
 ## Environment variables
