@@ -54,6 +54,7 @@ class IPCMixin:
             mlx_catalog_statuses,
             models_free_disk_bytes,
             qwen3_catalog_statuses,
+            tts_status,
         )
         active = self.config.transcription.engine
         engines = all_engine_statuses(active)
@@ -71,6 +72,12 @@ class IPCMixin:
             "mlx_models": mlx_catalog_statuses(),
             "qwen3_models": qwen3_catalog_statuses(),
             "kokoro": kokoro_status(self.config.kokoro_tts.model),
+            # Every voice model, keyed by its download id.
+            "voice_models": {
+                "kokoro_tts": tts_status("kokoro", self.config.kokoro_tts.model),
+                "phonon_tts": tts_status("phonon", self.config.phonon_tts.model),
+                "ming_tts": tts_status("ming", self.config.ming_tts.model),
+            },
             # Engine id while a switch is running, else null.
             "switching_to": getattr(self, "_switching_to", None),
             "free_disk_bytes": models_free_disk_bytes(),
@@ -316,6 +323,14 @@ class IPCMixin:
                 "model": cfg.kokoro_tts.model,
                 "voice": cfg.kokoro_tts.voice,
             },
+            "phonon_tts": {
+                "model": cfg.phonon_tts.model,
+                "voice": cfg.phonon_tts.voice,
+            },
+            "ming_tts": {
+                "model": cfg.ming_tts.model,
+                "voice": cfg.ming_tts.voice,
+            },
             "replacements": {
                 "enabled": cfg.replacements.enabled,
                 "rules": cfg.replacements.rules,
@@ -362,6 +377,14 @@ class IPCMixin:
             return value.strip().replace("_", "-"), None
         if section == "remote":
             return self._validate_remote_update(key, value)
+        if section == "tts" and key == "provider":
+            from .tts import TTS_REGISTRY
+            if value not in TTS_REGISTRY:
+                return value, f"Unknown voice model: {value}"
+        if section in ("phonon_tts", "ming_tts") and key == "voice":
+            if not isinstance(value, str) or not value.strip():
+                return value, "Choose a voice"
+            return value.strip(), None
         if (section, key) in self._MODEL_FIELDS:
             return self._validate_model_update(section, value)
         if section == "mlx" and key == "language":
@@ -379,6 +402,8 @@ class IPCMixin:
         ("qwen3_asr", "model"),
         ("mlx", "model"),
         ("kokoro_tts", "model"),
+        ("phonon_tts", "model"),
+        ("ming_tts", "model"),
     }
 
     def _validate_model_update(self, section: str, value):
@@ -608,9 +633,13 @@ class IPCMixin:
                     # without one, so a change here can fix a failed engine.
                     if self.config.transcription.engine == "mlx" and getattr(self, "_engine_problem", ""):
                         threading.Thread(target=self._switch_engine, args=("mlx",), daemon=True).start()
-                elif section == "kokoro_tts" and key == "model":
+                elif (section, key) in (("kokoro_tts", "model"), ("phonon_tts", "model"),
+                                        ("ming_tts", "model"), ("tts", "provider")):
+                    # A new voice model downloads and loads right away, with
+                    # progress in Settings, instead of on the first speak.
                     if self._tts_processor is not None:
-                        threading.Thread(target=self._preload_kokoro_model, daemon=True).start()
+                        threading.Thread(target=self._preload_tts_model, daemon=True).start()
+                    self._send_engines_status()
                 elif section == "remote":
                     # Nothing to load: the engine reads these on each
                     # request. The cards do need the new host, location and

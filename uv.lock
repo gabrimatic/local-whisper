@@ -483,6 +483,7 @@ dependencies = [
     { name = "mlx-audio" },
     { name = "numpy" },
     { name = "parakeet-mlx" },
+    { name = "ptts" },
     { name = "pydantic" },
     { name = "pynput" },
     { name = "pyobjc-framework-applicationservices" },
@@ -512,6 +513,7 @@ requires-dist = [
     { name = "mlx-audio", specifier = ">=0.6.12" },
     { name = "numpy", specifier = ">=2.4.4" },
     { name = "parakeet-mlx", specifier = ">=0.8.0" },
+    { name = "ptts", specifier = ">=0.9.0" },
     { name = "pydantic", specifier = "==2.14.1" },
     { name = "pynput", specifier = ">=1.8.1" },
     { name = "pyobjc-framework-applicationservices", specifier = ">=12.2" },
@@ -765,6 +767,18 @@ sdist = { url = "https://files.pythonhosted.org/packages/43/75/fe6b7bbd0dea530a0
 wheels = [
     { url = "https://files.pythonhosted.org/packages/f6/65/de465b6801740140c2b5d2db6c312ca7937dcfd0442f1ae7d50dee529544/preshed-3.0.13-cp311-cp311-macosx_11_0_arm64.whl", hash = "sha256:df642547a1a94079978a0ea8f4593ab4b8d3bd43f767bef0ef64d9a214f8c4c9", size = 137261, upload-time = "2026-03-23T08:56:25.303Z" },
     { url = "https://files.pythonhosted.org/packages/8e/ce/cad5a8145881a771e6c0d002f2e585fc19b962f120860b54d32af5baa342/preshed-3.0.13-cp312-cp312-macosx_11_0_arm64.whl", hash = "sha256:f05b08ce92399c0655b5e0eb5a1cc1f9e295703ed3aabdfaf6538dfa8ae23d57", size = 138010, upload-time = "2026-03-23T08:56:36.399Z" },
+]
+
+[[package]]
+name = "ptts"
+version = "0.9.0"
+source = { registry = "https://pypi.org/simple" }
+dependencies = [
+    { name = "numpy" },
+]
+sdist = { url = "https://files.pythonhosted.org/packages/aa/0b/28e6840d67533bd840cc0b58231df237f481c5bae7fdc712bd862dc37d65/ptts-0.9.0.tar.gz", hash = "sha256:ae9df80210fb5e5d9bd7705b3ae19970bffb85c78907325657578ed0635a5e31", size = 484694, upload-time = "2026-12-15T07:47:26.634Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/4e/87/bd532005832a840d128da8e37b9a9bc8aa4601f1e7fac4884254fb370b42/ptts-0.9.0-cp39-abi3-macosx_11_0_arm64.whl", hash = "sha256:44a688dfe9ad897edc86a5fba84c531483a524e36993f352b3221bd256e4f894", size = 8254716, upload-time = "2026-12-15T07:47:13.933Z" },
 ]
 
 [[package]]

@@ -381,6 +381,9 @@ paste_result = true
 # pre-fetch everything.
 enabled = false
 
+# Voice model: "kokoro" (Kokoro-82M, many languages, adjustable speed),
+# "phonon" (Phonon 31M, English, the fastest and lightest) or "ming"
+# (Ming-3.0 TTS 0.5B, the most natural, 7 languages, 3 GB download).
 provider = "kokoro"
 
 # Shortcut to trigger/stop speech (alt = Option key on macOS)
@@ -399,6 +402,22 @@ voice = "af_heart"
 # Speaking rate: 1.0 is the voice's natural pace, 0.5 is half speed, 2.0 is
 # double. Allowed range 0.5 to 2.0. wh whisper --speed overrides it per call.
 speed = 1.0
+
+[phonon_tts]
+# Phonon 31M by Gradium (Apache 2.0): English, starts speaking at once.
+model = "gradium/phonon-31m-en"
+
+# One of the English voices, for example Easton, Zoey, Harper, Miles or Freya.
+# List them with: wh whisper --voices (while Phonon is the voice model)
+voice = "Easton"
+
+[ming_tts]
+# Ming-3.0 TTS 0.5B by inclusionAI (MIT): the most natural voice here.
+# English, German, Spanish, French, Korean, Japanese and Chinese.
+model = "mlx-community/Ming-3.0-tts-0.5B-bf16"
+
+# US_James, US_Emma, US_Stella, UK_George or UK_Charlotte.
+voice = "US_Emma"
 
 [replacements]
 # Apply text replacements after transcription (and grammar correction if enabled).
@@ -629,6 +648,20 @@ class KokoroTTSConfig:
 
 
 @dataclass
+class PhononTTSConfig:
+    """Phonon TTS provider configuration."""
+    model: str = "gradium/phonon-31m-en"
+    voice: str = "Easton"
+
+
+@dataclass
+class MingTTSConfig:
+    """Ming-3.0 TTS provider configuration."""
+    model: str = "mlx-community/Ming-3.0-tts-0.5B-bf16"
+    voice: str = "US_Emma"
+
+
+@dataclass
 class ReplacementsConfig:
     """Post-transcription text replacement rules."""
     enabled: bool = False
@@ -671,5 +704,7 @@ class Config:
     shortcuts: ShortcutsConfig = field(default_factory=ShortcutsConfig)
     tts: TTSConfig = field(default_factory=TTSConfig)
     kokoro_tts: KokoroTTSConfig = field(default_factory=KokoroTTSConfig)
+    phonon_tts: PhononTTSConfig = field(default_factory=PhononTTSConfig)
+    ming_tts: MingTTSConfig = field(default_factory=MingTTSConfig)
     replacements: ReplacementsConfig = field(default_factory=ReplacementsConfig)
     dictation: DictationConfig = field(default_factory=DictationConfig)

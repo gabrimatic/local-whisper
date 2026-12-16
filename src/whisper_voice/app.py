@@ -212,10 +212,12 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         # on the first press of the speak shortcut.
         if self._tts_processor is not None:
             try:
-                from .engines.status import kokoro_model_spec
+                from .engines.status import tts_model_specs
+                from .tts import active_tts_settings
 
-                if kokoro_model_spec(self.config.kokoro_tts.model).load_path is None:
-                    threading.Thread(target=self._preload_kokoro_model, daemon=True).start()
+                provider_id, model_id, _voice, _speed = active_tts_settings(self.config)
+                if any(spec.load_path is None for spec in tts_model_specs(provider_id, model_id)):
+                    threading.Thread(target=self._preload_tts_model, daemon=True).start()
             except ValueError as exc:
                 log(f"Kokoro voice setting is not usable: {exc}", "WARN")
 

@@ -16,7 +16,9 @@ from .schema import (
     DEFAULT_TTS_VOICE,
     Config,
     KokoroTTSConfig,
+    MingTTSConfig,
     MLXConfig,
+    PhononTTSConfig,
     RemoteConfig,
     ShortcutsConfig,
     TTSConfig,
@@ -291,6 +293,22 @@ def _validate_config(config: Config):
         print("Config warning: [tts] speak_shortcut must be a string — using default", file=sys.stderr)
         config.tts.speak_shortcut = TTSConfig().speak_shortcut
 
+    if config.tts.provider not in ("kokoro", "phonon", "ming"):
+        print(
+            f"Config warning: [tts] provider {config.tts.provider!r} is not kokoro, phonon or ming. Using kokoro.",
+            file=sys.stderr,
+        )
+        config.tts.provider = "kokoro"
+    for section, defaults in (("phonon_tts", PhononTTSConfig()), ("ming_tts", MingTTSConfig())):
+        settings = getattr(config, section)
+        for name in ("model", "voice"):
+            value = getattr(settings, name)
+            if not isinstance(value, str) or not value.strip():
+                print(f"Config warning: [{section}] {name} is empty. Using {getattr(defaults, name)}.", file=sys.stderr)
+                setattr(settings, name, getattr(defaults, name))
+            else:
+                setattr(settings, name, value.strip())
+
     voice = config.kokoro_tts.voice.strip() if isinstance(config.kokoro_tts.voice, str) else ""
     if not voice:
         print(f"Config warning: [kokoro_tts] voice is empty. Using {DEFAULT_TTS_VOICE}.", file=sys.stderr)
@@ -414,6 +432,8 @@ _SECTIONS = (
     ("shortcuts", "shortcuts"),
     ("tts", "tts"),
     ("kokoro_tts", "kokoro_tts"),
+    ("phonon_tts", "phonon_tts"),
+    ("ming_tts", "ming_tts"),
     ("replacements", "replacements"),
     ("dictation", "dictation"),
 )

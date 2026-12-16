@@ -148,11 +148,13 @@ class TTSProcessor:
 
             # Read fresh config for per-call settings
             from .config import get_config
+            from .tts import active_tts_settings
             cfg = get_config()
-            provider.refresh(cfg.kokoro_tts.model)
+            _provider_id, model_id, voice, speed = active_tts_settings(cfg)
+            provider.refresh(model_id)
             # speak() returns quietly when the model cannot load (for example
             # the voice was never downloaded); say so instead of going idle.
-            if not provider.ensure_loaded(cfg.kokoro_tts.model):
+            if not provider.ensure_loaded(model_id):
                 self._show_error("Voice not ready")
                 terminal_status_sent = True
                 return
@@ -162,9 +164,9 @@ class TTSProcessor:
             provider.speak(
                 text,
                 self._stop_event,
-                speaker=cfg.kokoro_tts.voice,
+                speaker=voice,
                 on_playback_start=_on_playback_start,
-                speed=cfg.kokoro_tts.speed,
+                speed=speed,
             )
 
             if self._stop_event.is_set():

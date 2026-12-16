@@ -197,14 +197,17 @@ class CommandsMixin:
         if output not in (None, "wav"):
             send({"type": "error", "message": f"Unknown output format {output!r}. The only format is \"wav\"."})
             return
-        voice = request.get("voice") or self.config.kokoro_tts.voice
+        from .tts import active_tts_settings
+
+        provider_id, model_id, default_voice, default_speed = active_tts_settings(self.config)
+        voice = request.get("voice") or default_voice
         if not isinstance(voice, str):
-            send({"type": "error", "message": "The voice must be a voice name, for example af_heart."})
+            send({"type": "error", "message": f"The voice must be a voice name, for example {default_voice}."})
             return
         voice = voice.strip()
         speed = request.get("speed")
         try:
-            speed = parse_tts_speed(self.config.kokoro_tts.speed if speed is None else speed)
+            speed = parse_tts_speed(default_speed if speed is None else speed)
         except ValueError as e:
             send({"type": "error", "message": str(e)})
             return
@@ -232,12 +235,12 @@ class CommandsMixin:
                 send({"type": "error", "message": "The text-to-speech provider could not start. See: wh log"})
                 return
 
-            provider.refresh(self.config.kokoro_tts.model)
-            if not provider.ensure_loaded(self.config.kokoro_tts.model):
+            provider.refresh(model_id)
+            if not provider.ensure_loaded(model_id):
                 send({
                     "type": "error",
                     "message": getattr(provider, "last_error", "")
-                    or "The text-to-speech voice is not ready. Download it with: wh models download kokoro",
+                    or f"The text-to-speech voice is not ready. Download it with: wh models download {provider_id}",
                 })
                 return
 

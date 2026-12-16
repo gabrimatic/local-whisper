@@ -251,6 +251,88 @@ def kokoro_model_spec(model: str | None = None) -> ModelSpec:
     )
 
 
+DEFAULT_PHONON_MODEL = "gradium/phonon-31m-en"
+PHONON_VOICES_REPO = "gradium/phonon-voices"
+DEFAULT_MING_MODEL = "mlx-community/Ming-3.0-tts-0.5B-bf16"
+
+
+def phonon_model_spec(model: str | None = None) -> ModelSpec:
+    value = (model or DEFAULT_PHONON_MODEL).strip() or DEFAULT_PHONON_MODEL
+    return ModelSpec(
+        engine_id="phonon_tts",
+        label="Phonon voice",
+        ref=parse_model_ref(value),
+        # The 8-bit weights are what the runtime loads; the other formats in
+        # the repo are not needed.
+        allow_patterns=("config.json", "model.q8.gguf", "tokenizer.json", "default-voice.safetensors", "LICENSE"),
+        required_files=("config.json", "model.q8.gguf", "tokenizer.json"),
+        warm_sentinel=".phonon_warmed",
+        approx_bytes=int(0.065 * GB),
+    )
+
+
+def phonon_voices_spec() -> ModelSpec:
+    return ModelSpec(
+        engine_id="phonon_voices",
+        label="Phonon voices",
+        ref=parse_model_ref(PHONON_VOICES_REPO),
+        allow_patterns=("voices.jsonl", "voices/*.safetensors", "README.md"),
+        required_files=("voices.jsonl",),
+        warm_sentinel=".phonon_voices_warmed",
+        approx_bytes=int(0.045 * GB),
+    )
+
+
+def ming_model_spec(model: str | None = None) -> ModelSpec:
+    value = (model or DEFAULT_MING_MODEL).strip() or DEFAULT_MING_MODEL
+    return ModelSpec(
+        engine_id="ming_tts",
+        label="Ming-3.0 voice",
+        ref=parse_model_ref(value),
+        allow_patterns=None,
+        required_files=("config.json", "model.safetensors", "campplus.safetensors", "tokenizer.json"),
+        warm_sentinel=".ming_warmed",
+        approx_bytes=int(2.8 * GB),
+    )
+
+
+def tts_model_specs(provider: str, model: str | None = None) -> list[ModelSpec]:
+    """Every download a voice model needs, in the order to fetch them."""
+    if provider == "phonon":
+        return [phonon_model_spec(model), phonon_voices_spec()]
+    if provider == "ming":
+        return [ming_model_spec(model)]
+    return [kokoro_model_spec(model)]
+
+
+def tts_status(provider: str, model: str | None = None) -> dict:
+    """Disk status of a voice model, its voice files included."""
+    try:
+        specs = tts_model_specs(provider, model)
+    except ValueError as exc:
+        return {
+            "downloaded": False,
+            "download_status": "invalid",
+            "size_mb": None,
+            "cache_dir": None,
+            "can_download": False,
+            "message": str(exc),
+        }
+    statuses = [model_spec_status(spec) for spec in specs]
+    combined = dict(statuses[0])
+    missing = next((s for s in statuses if not s.get("downloaded")), None)
+    if missing is not None:
+        for key in ("downloaded", "download_status", "message", "can_download"):
+            if key in missing:
+                combined[key] = missing[key]
+    sizes = [s.get("size_mb") for s in statuses if s.get("size_mb")]
+    combined["size_mb"] = round(sum(sizes), 1) if sizes else combined.get("size_mb")
+    estimate = sum(spec.approx_bytes or 0 for spec in specs)
+    if estimate:
+        combined["download_size_bytes"] = estimate
+    return combined
+
+
 def _remote_status() -> dict:
     """Status for the remote engine: nothing on disk, so report where it points."""
     from .remote_support import api_key_for, try_resolve_endpoint

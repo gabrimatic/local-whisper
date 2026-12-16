@@ -13,8 +13,8 @@ from .engines.model_store import DownloadCanceled, DownloadError
 from .engines.status import (
     engine_model_spec,
     ensure_model_spec_cached,
-    kokoro_model_spec,
     remove_engine_cache,
+    tts_model_specs,
 )
 from .engines.whisperkit_runtime import require_whisperkit_cli
 from .grammar import Grammar
@@ -603,66 +603,74 @@ class SwitchingMixin:
         # ⌥T press is instant and the Voice panel can show a real bar during
         # the ~170 MB download instead of silently blocking the keystroke.
         threading.Thread(
-            target=self._preload_kokoro_model, daemon=True
+            target=self._preload_tts_model, daemon=True
         ).start()
 
-    def _preload_kokoro_model(self):
-        """Download + load Kokoro now so Settings shows progress and first-speak is instant."""
+    def _preload_tts_model(self):
+        """Download + load the active voice model now, so Settings shows progress
+        and the first speak is instant."""
+        from .tts import TTS_TARGETS, active_tts_settings, get_tts_provider_info
+
         processor = self._tts_processor
         if processor is None:
             return
         lock = self._kokoro_preload_lock
         if not lock.acquire(blocking=False):
             return
-        model_id = self.config.kokoro_tts.model
-        reporter = ProgressReporter("kokoro_tts", self.ipc.send)
+        provider_id, model_id, _voice, _speed = active_tts_settings(self.config)
+        target = TTS_TARGETS[provider_id]
+        name = get_tts_provider_info(provider_id).name
+        reporter = ProgressReporter(target, self.ipc.send)
         cancel_event = threading.Event()
-        self._register_download_cancel("kokoro_tts", cancel_event)
+        self._register_download_cancel(target, cancel_event)
         try:
             try:
-                spec = kokoro_model_spec(model_id)
+                specs = tts_model_specs(provider_id, model_id)
             except ValueError as exc:
                 reporter.finish(error=str(exc))
                 return
-            if spec.load_path is None:
+            for spec in specs:
+                if spec.load_path is not None:
+                    continue
                 reporter.phase("preparing", kind="download")
                 try:
                     ensure_model_spec_cached(
                         spec, cancel_event=cancel_event, on_progress=reporter.bytes
                     )
                 except DownloadCanceled:
-                    reporter.finish(error="Kokoro download canceled.", phase="canceled")
+                    reporter.finish(error=f"{name} download canceled.", phase="canceled")
                     return
                 except DownloadError as exc:
                     reporter.finish(error=str(exc))
                     return
             provider = processor.get_provider()
             if provider is None:
-                reporter.finish(error="The Kokoro voice could not be started.")
+                reporter.finish(error=f"The {name} voice could not be started.")
                 return
             reporter.phase("warming", kind="load")
             # refresh() drops a mismatched model without loading; ensure_loaded
             # forces the real load so the first speak is instant.
             provider.refresh(model_id)
             if not provider.ensure_loaded(model_id):
-                reporter.finish(error="The Kokoro voice could not be loaded. See the log for details.")
+                reporter.finish(error=getattr(provider, "last_error", "")
+                                or f"The {name} voice could not be loaded. See the log for details.")
                 return
             reporter.finish()
-            log("Kokoro preload complete", "OK")
+            log(f"{name} preload complete", "OK")
         except Exception as e:
-            log(f"Kokoro preload failed: {e}", "ERR")
-            reporter.finish(error=f"The Kokoro voice could not be prepared: {e}")
+            log(f"{name} preload failed: {e}", "ERR")
+            reporter.finish(error=f"The {name} voice could not be prepared: {e}")
         finally:
-            self._clear_download_cancel("kokoro_tts", cancel_event)
+            self._clear_download_cancel(target, cancel_event)
             lock.release()
 
     def _retry_download(self, target_id: str):
         """Run a failed or canceled download again."""
-        if target_id == "kokoro_tts":
+        if target_id in ("kokoro_tts", "phonon_tts", "ming_tts"):
             if self._tts_processor is None:
                 self._send_state_error("Turn text-to-speech on first.")
                 return
-            self._preload_kokoro_model()
+            self._preload_tts_model()
         elif target_id in ENGINE_REGISTRY:
             self._switch_engine(target_id, repair=True)
 

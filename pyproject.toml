@@ -37,6 +37,8 @@ dependencies = [
     # Runtime for the Model library and Qwen3-ASR engines and the Kokoro
     # voice; imported when one of them is used.
     "mlx-audio>=0.6.12",
+    # Gradium's runtime for the Phonon voice (numpy only).
+    "ptts>=0.9.0",
     "soundfile>=0.14.0",
     "misaki[en]>=0.9.4",
     # Kokoro/misaki pull pydantic through spaCy. Pydantic declares the

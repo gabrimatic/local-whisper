@@ -3,7 +3,9 @@
 """Kokoro TTS provider via mlx-audio (Apple Silicon, fully offline)."""
 
 import gc
+import json
 import queue
+import re
 import threading
 from collections.abc import Callable
 from pathlib import Path
@@ -31,7 +33,21 @@ class KokoroTTSProvider(TTSProvider):
     The model is loaded lazily, always from its folder on disk, and kept in
     memory. Downloading it is the caller's job (the shared downloader runs
     before ensure_loaded); this provider never touches the network.
+
+    The Phonon and Ming-3.0 providers below reuse all of this and only change
+    how their model is opened and where their voices come from.
     """
+
+    provider_id = "kokoro"
+    display_name = "Kokoro"
+    label = "Kokoro voice"
+    supports_speed = True
+
+    def _open_model(self, paths: list[Path]):
+        return _KokoroModel.load(str(paths[0]))
+
+    def _voices_from(self, paths: list[Path]) -> list[str]:
+        return voices_in_folder(paths[0])
 
     def __init__(self) -> None:
         self._model_id: str = ""
@@ -47,7 +63,7 @@ class KokoroTTSProvider(TTSProvider):
 
     @property
     def name(self) -> str:
-        return "Kokoro"
+        return self.display_name
 
     def start(self) -> bool:
         return True
@@ -85,24 +101,25 @@ class KokoroTTSProvider(TTSProvider):
             # every load ask Hugging Face and can fill a second cache.
             # Downloads happen before this, through the shared downloader.
             try:
-                from ..engines.status import kokoro_model_spec
+                from ..engines.status import tts_model_specs
 
-                path = kokoro_model_spec(model_id).load_path
+                paths = [spec.load_path for spec in tts_model_specs(self.provider_id, model_id)]
             except ValueError as e:
-                self.last_error = f"The Kokoro model setting is not usable: {e}"
+                self.last_error = f"The {self.display_name} model setting is not usable: {e}"
                 log(self.last_error, "ERR")
                 return False
-            if path is None:
+            if any(path is None for path in paths):
                 self.last_error = (
-                    "The Kokoro voice is not on this Mac yet. Download it with: wh models download kokoro"
+                    f"The {self.label} is not on this Mac yet. "
+                    f"Download it with: wh models download {self.provider_id}"
                 )
                 log(self.last_error, "ERR")
                 return False
             try:
-                log(f"Loading Kokoro model: {model_id}...", "INFO")
+                log(f"Loading {self.display_name} model: {model_id}...", "INFO")
                 limit_buffer_cache()
-                model = _KokoroModel.load(str(path))
-                voices = voices_in_folder(path)
+                model = self._open_model(paths)
+                voices = self._voices_from(paths)
                 with self._lock:
                     if self._model is not None and self._model_id != model_id:
                         self._release_model_locked()
@@ -110,14 +127,14 @@ class KokoroTTSProvider(TTSProvider):
                     self._model_id = model_id
                     self._voices = voices
                 self.last_error = ""
-                log("Kokoro model loaded", "OK")
+                log(f"{self.display_name} model loaded", "OK")
                 return True
-            except ImportError:
-                self.last_error = "mlx-audio is not installed. Repair the install with: wh doctor --fix"
+            except ImportError as e:
+                self.last_error = f"The {self.display_name} runtime is not installed ({e.name}). Repair the install with: wh doctor --fix"
                 log(self.last_error, "ERR")
                 return False
             except Exception as e:
-                self.last_error = f"The Kokoro model could not load: {e}"
+                self.last_error = f"The {self.display_name} model could not load: {e}"
                 log(self.last_error, "ERR")
                 return False
 
@@ -129,13 +146,17 @@ class KokoroTTSProvider(TTSProvider):
             raise TTSError(str(e)) from None
         with self._lock:
             model_id = self._model_id
+        if not self.supports_speed and float(speed) != 1.0:
+            raise TTSError(
+                f"{self.display_name} has no speed setting. Use speed 1.0, or the Kokoro voice model for another speed."
+            )
         if not self._load_model(model_id):
-            raise TTSError(self.last_error or "The Kokoro model could not load.")
+            raise TTSError(self.last_error or f"The {self.display_name} model could not load.")
         with self._lock:
             model = self._model
             voices = list(self._voices)
         if model is None:
-            raise TTSError("The Kokoro model was unloaded. Try again.")
+            raise TTSError(f"The {self.display_name} model was unloaded. Try again.")
         # With no voice list read from disk, the model names a missing voice
         # file itself when it is asked to speak.
         if voices or not speaker:
@@ -201,6 +222,7 @@ class KokoroTTSProvider(TTSProvider):
                 for audio in model.generate_stream(
                     chunk, voice=speaker, speed=speed, sample_rate=RENDER_SAMPLE_RATE
                 ):
+                    # Written files are always 24 kHz, whatever the model's own rate.
                     if stop_event.is_set():
                         return None
                     audio = np.asarray(audio, dtype=np.float32).reshape(-1)
@@ -214,7 +236,7 @@ class KokoroTTSProvider(TTSProvider):
         except TTSError:
             raise
         except Exception as e:
-            log(f"Kokoro synthesis error: {e}", "ERR")
+            log(f"{self.display_name} synthesis error: {e}", "ERR")
             raise TTSError(f"Speech synthesis failed: {e}") from e
         finally:
             self._speak_lock.release()
@@ -225,7 +247,7 @@ class KokoroTTSProvider(TTSProvider):
         with self._lock:
             self._release_model_locked()
         _clear_runtime_cache()
-        log("Kokoro model unloaded (idle)", "INFO")
+        log(f"{self.display_name} model unloaded (idle)", "INFO")
 
     def close(self) -> None:
         sd.stop()
@@ -263,6 +285,7 @@ class _KokoroModel:
     """Kokoro-82M from mlx-audio, streamed as float32 numpy chunks."""
 
     _NATIVE_RATE = 24000
+    playback_rate = _SAMPLE_RATE
 
     def __init__(self, model, path: str) -> None:
         self._model = model
@@ -295,6 +318,92 @@ class _KokoroModel:
         self._model = None
 
 
+class _PhononModel:
+    """Phonon from Gradium's own runtime (ptts), streamed as float32 chunks.
+
+    Loaded from folders on disk only: the runtime never downloads anything
+    for a local path, and voices come from the local voice catalog.
+    """
+
+    _NATIVE_RATE = 24000
+    playback_rate = _SAMPLE_RATE
+
+    def __init__(self, tts) -> None:
+        self._tts = tts
+
+    @classmethod
+    def load(cls, model_dir: Path, voices_dir: Path) -> "_PhononModel":
+        import ptts
+
+        return cls(ptts.TTS(str(model_dir), lang="en", quant="q8", voice_catalog=str(voices_dir)))
+
+    def generate_stream(self, text: str, voice: str, speed: float, sample_rate: int):
+        with self._tts.stream(text, voice=voice) as audio:
+            for pcm in audio:
+                chunk = np.asarray(pcm, dtype=np.float32).reshape(-1)
+                if chunk.size and sample_rate == 2 * self._NATIVE_RATE:
+                    chunk = _resample_2x(chunk)
+                yield chunk
+
+    def close(self) -> None:
+        self._tts = None
+
+
+class _MingModel:
+    """Ming-3.0 TTS 0.5B from mlx-audio.
+
+    The model returns a whole passage at once, so text is fed a few
+    sentences at a time and each piece plays while the next is made.
+    """
+
+    _NATIVE_RATE = 44100
+    playback_rate = _NATIVE_RATE
+    _PIECE_CHARS = 240
+
+    def __init__(self, model) -> None:
+        self._model = model
+
+    @classmethod
+    def load(cls, path: Path) -> "_MingModel":
+        from mlx_audio.tts.utils import load_model
+
+        return cls(load_model(str(path), model_type="dense"))
+
+    def generate_stream(self, text: str, voice: str, speed: float, sample_rate: int):
+        for piece in _sentence_groups(text, self._PIECE_CHARS):
+            for result in self._model.generate(piece, voice=voice):
+                chunk = np.asarray(result.audio, dtype=np.float32).reshape(-1)
+                if chunk.size and sample_rate != self._NATIVE_RATE:
+                    from scipy.signal import resample_poly
+
+                    chunk = resample_poly(chunk, sample_rate, self._NATIVE_RATE).astype(np.float32)
+                yield chunk
+
+    def close(self) -> None:
+        self._model = None
+
+
+_SENTENCE_END = re.compile(r"(?<=[.!?…。！？])\s+")
+
+
+def _sentence_groups(text: str, limit: int) -> list[str]:
+    """Whole sentences joined up to about ``limit`` characters per piece."""
+    pieces: list[str] = []
+    current = ""
+    for sentence in _SENTENCE_END.split(text.strip()):
+        sentence = sentence.strip()
+        if not sentence:
+            continue
+        if current and len(current) + 1 + len(sentence) > limit:
+            pieces.append(current)
+            current = sentence
+        else:
+            current = f"{current} {sentence}".strip()
+    if current:
+        pieces.append(current)
+    return pieces
+
+
 def _resample_2x(audio: np.ndarray) -> np.ndarray:
     """Upsample by exactly 2x with FFT zero-padding (band-limited, numpy only)."""
     spectrum = np.fft.rfft(audio)
@@ -316,6 +425,7 @@ def _synthesize_and_play(
 
     Raises TTSError when synthesis or playback fails.
     """
+    rate = getattr(model, "playback_rate", _SAMPLE_RATE)
     audio_q: queue.Queue[np.ndarray | None] = queue.Queue()
     first_chunk_ready = threading.Event()
     finished = threading.Event()
@@ -323,7 +433,7 @@ def _synthesize_and_play(
 
     def _produce() -> None:
         try:
-            for audio in model.generate_stream(text, voice=voice, speed=speed, sample_rate=_SAMPLE_RATE):
+            for audio in model.generate_stream(text, voice=voice, speed=speed, sample_rate=rate):
                 if stop_event.is_set():
                     return
                 audio = np.asarray(audio, dtype=np.float32)
@@ -353,10 +463,10 @@ def _synthesize_and_play(
 
     playback_started = False
     playback_error: Exception | None = None
-    write_size = _SAMPLE_RATE // 10  # 100ms pieces
+    write_size = rate // 10  # 100ms pieces
 
     try:
-        with sd.OutputStream(samplerate=_SAMPLE_RATE, channels=1, dtype="float32") as stream:
+        with sd.OutputStream(samplerate=rate, channels=1, dtype="float32") as stream:
             while not finished.is_set():
                 if stop_event.is_set():
                     break
@@ -414,3 +524,58 @@ def _split_text(text: str, max_chars: int) -> list[str]:
         chunks.append("\n\n".join(current))
 
     return chunks
+
+
+# ---------------------------------------------------------------------------
+# Phonon and Ming-3.0: same playback and rendering, different models
+# ---------------------------------------------------------------------------
+
+class PhononTTSProvider(KokoroTTSProvider):
+    """Phonon 31M (Gradium, Apache 2.0): English, very fast, light on memory."""
+
+    provider_id = "phonon"
+    display_name = "Phonon"
+    label = "Phonon voice"
+    supports_speed = False
+
+    def _open_model(self, paths: list[Path]):
+        return _PhononModel.load(paths[0], paths[1])
+
+    def _voices_from(self, paths: list[Path]) -> list[str]:
+        return phonon_voices_in(paths[1])
+
+
+class MingTTSProvider(KokoroTTSProvider):
+    """Ming-3.0 TTS 0.5B (inclusionAI, MIT): the most natural voice here."""
+
+    provider_id = "ming"
+    display_name = "Ming-3.0"
+    label = "Ming-3.0 voice"
+    supports_speed = False
+
+    def _open_model(self, paths: list[Path]):
+        return _MingModel.load(paths[0])
+
+    def _voices_from(self, paths: list[Path]) -> list[str]:
+        return list(MING_VOICES)
+
+
+# Ming-3.0's built-in English voices (its other built-in voices are Chinese).
+MING_VOICES = ("US_Emma", "US_James", "US_Stella", "UK_Charlotte", "UK_George")
+
+
+def phonon_voices_in(voices_dir: Path) -> list[str]:
+    """English voice names from a Phonon voice catalog folder, catalog order."""
+    names: list[str] = []
+    try:
+        with open(Path(voices_dir) / "voices.jsonl", encoding="utf-8") as catalog:
+            for line in catalog:
+                line = line.strip()
+                if not line:
+                    continue
+                entry = json.loads(line)
+                if entry.get("language") == "en" and entry.get("name"):
+                    names.append(str(entry["name"]))
+    except (OSError, ValueError):
+        return []
+    return names

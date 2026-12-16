@@ -87,3 +87,56 @@ def check_voice(name: str, available: list[str]) -> None:
     if unsupported and name[1:2] in _GENDERS and "_" in name:
         raise VoiceError(f"Voice '{name}' is {unsupported}, which this install cannot speak. List the voices with: wh whisper --voices")
     raise VoiceError(f"Unknown voice '{name}'. List the voices with: wh whisper --voices")
+
+
+_PHONON_LOCALES = {"en-us": "American English", "en-gb": "British English"}
+_MING_LABELS = {
+    "US_Emma": "American English, female",
+    "US_James": "American English, male",
+    "US_Stella": "American English, female",
+    "UK_Charlotte": "British English, female",
+    "UK_George": "British English, male",
+}
+
+
+def active_voices(cfg) -> tuple[str, list[tuple[str, str]], str]:
+    """(model name, [(voice, label)], voice in use) of the active voice model.
+
+    Raises VoiceError when the model or its voices are not on this Mac.
+    """
+    from ..tts import active_tts_settings, get_tts_provider_info
+
+    provider, model, voice, _speed = active_tts_settings(cfg)
+    name = get_tts_provider_info(provider).name
+    if provider == "kokoro":
+        return name, [(v, voice_label(v)) for v in installed_voices(model)], voice
+    if provider == "ming":
+        from .kokoro_tts import MING_VOICES
+
+        return name, [(v, _MING_LABELS.get(v, "")) for v in MING_VOICES], voice
+
+    import json
+
+    from ..engines.status import phonon_voices_spec
+
+    path = phonon_voices_spec().load_path
+    if path is None:
+        raise VoiceError("The Phonon voices are not on this Mac. Download them with: wh models download phonon")
+    entries: list[tuple[str, str]] = []
+    try:
+        with open(path / "voices.jsonl", encoding="utf-8") as catalog:
+            for line in catalog:
+                if not line.strip():
+                    continue
+                entry = json.loads(line)
+                if entry.get("language") != "en" or not entry.get("name"):
+                    continue
+                locale = _PHONON_LOCALES.get(str(entry.get("locale", "")).lower())
+                gender = str(entry.get("gender") or "").lower()
+                label = ", ".join(p for p in (locale, gender) if p) or "character voice"
+                entries.append((str(entry["name"]), label))
+    except (OSError, ValueError) as exc:
+        raise VoiceError(f"The Phonon voice list could not be read: {exc}") from None
+    if not entries:
+        raise VoiceError("The Phonon voice list is empty. Download it again with: wh models download phonon")
+    return name, entries, voice
