@@ -12,6 +12,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 - `wh update` on a source install keeps the dependency versions the release was tested with. It ran an eager `pip` upgrade that moved dozens of packages past `uv.lock`; it now installs the lock the way `./setup.sh` does.
 - `wh uninstall` asks before it deletes `~/.whisper`, and says that this includes the transcription history and its recordings.
 - `wh transcribe` on a file with no speech says "No speech detected" with Whisper-family engines instead of returning "Thank you.". The file gets the same speech check as a dictation first.
+- iPhone and iPad: starting a recording no longer freezes the app when iOS is slow to start the microphone. The audio setup runs off the main thread, and a start that takes more than 10 seconds says so instead of hanging.
+- Android: a recording that is being transcribed is no longer lost when Android closes the app in the background. A foreground service with a quiet notification keeps it running until the text is saved; it works without the notification if that permission is denied.
 
 ## [1.13.1] - 2026-12-15
 
