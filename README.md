@@ -501,7 +501,7 @@ The menu bar does not drive normal dictation. The global hotkey does. Use the me
 | Footer | Settings, retry last transcription, a More menu, and quit |
 | More | Copy last transcription, transcripts / audio / log folders, check for updates, restart the service, and replay the tutorial |
 
-The menu bar icon shows a slashed waveform when the service is not running and a warning when the speech engine has a problem. While a recording is sent to a remote server, the panel shows "Sending audio to host".
+The menu bar icon follows your voice while you record, folds to dots when the service is not running, and shows an exclamation mark when the speech engine has a problem. While a recording is sent to a remote server, the panel shows "Sending audio to host".
 
 ### Settings
 
@@ -800,10 +800,14 @@ local-whisper/
 │       ├── AppState.swift           # Observable state, IPC handler, ConnectionState
 │       ├── IPCClient.swift          # Unix socket client + connection-state publishing
 │       ├── IPCMessages.swift        # Codable message types
-│       ├── Theme.swift              # Typography, spacing, radii, tones, accents
+│       ├── Theme.swift              # Colors, type, spacing, radii, tones, motion
+│       ├── Controls.swift           # Buttons, switch, slider, stepper, fields, progress
+│       ├── Components.swift         # Panel scaffold, cards, rows, choice cards, toggles
+│       ├── VoiceView.swift          # The live voice: pill, menu, menu bar icon
+│       ├── TriggerDemo.swift        # The trigger key showing how it works
 │       ├── MenuBarView.swift        # Menu bar dropdown (status + connection state)
 │       ├── OverlayWindowController.swift
-│       ├── OverlayView.swift        # Floating pill: waveform + state
+│       ├── OverlayView.swift        # Floating pill: voice + state
 │       ├── OnboardingView.swift     # First-launch + replay tutorial
 │       ├── SettingsView.swift       # Sidebar root + section enum
 │       ├── RecordingPanel.swift     # Trigger key + audio cleanup
@@ -820,7 +824,7 @@ local-whisper/
 │       ├── AdvancedPanel.swift      # Live status, storage, diagnostics, service control
 │       ├── AboutView.swift          # Hero, credits, links, replay tutorial
 │       ├── SharedViews.swift        # DeferredText fields, StatusPill, InlineNotice, headers
-│       ├── Snapshots.swift          # --snapshot: render every panel to PNG
+│       ├── Snapshots.swift          # --snapshot: render every screen to PNG
 │       └── Constants.swift
 ├── src/flutter/local_whisper/        # Flutter iOS and Android app
 │   ├── lib/
@@ -956,6 +960,8 @@ This project is not affiliated with, endorsed by, or sponsored by OpenAI, Apple,
 ### Third-Party Licenses
 
 This project depends on [pynput](https://github.com/moses-palmer/pynput), licensed under LGPL-3.0. It remains under its own license.
+
+The macOS app is set in [IBM Plex Sans](https://github.com/IBM/plex), licensed under the SIL Open Font License 1.1. The license ships beside the font in the app.
 
 Other dependencies keep their own licenses. See each package for details.
 

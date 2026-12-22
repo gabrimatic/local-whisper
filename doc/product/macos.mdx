@@ -31,16 +31,20 @@ The menu bar icon is the status light:
 
 | Icon | Meaning |
 | --- | --- |
-| Waveform | Ready |
-| Slashed waveform | The background service is not running |
-| Download arrow | A model is downloading or the engine is switching |
-| Warning triangle | The speech engine has a problem |
+| Voice bars and a cursor, still | Ready |
+| Bars that follow your voice | Recording |
+| Dashes with the cursor running over them | Transcribing |
+| Check | The text was copied or pasted |
+| Exclamation mark alone | Something went wrong with this recording |
+| Bars rising and falling in a row | A model is downloading or the engine is switching |
+| Dots and a faded cursor | The background service is not running |
+| Dots and an exclamation mark | The speech engine has a problem |
 
 Clicking it opens a status panel:
 
 | Area | Purpose |
 | --- | --- |
-| Status | Connection pill and the current state: waveform and timer while recording, transcription progress, download progress with Cancel, "Switching to ...", an engine problem, or Ready. A Start button appears when the service is down |
+| Status | The connection beside the name, then the current state: waveform and timer while recording, transcription progress, download progress with Cancel, "Switching to ...", an engine problem, or Ready. A Start button appears when the service is down |
 | Quick toggles | Paste at cursor, replacements, read aloud, and sounds |
 | Engine / Grammar | Switch the transcription engine and grammar backend in place |
 | Recent | Latest transcriptions; click to copy, hover to reveal the audio in Finder |
@@ -143,4 +147,4 @@ Replay it any time from About or the More menu.
 
 ## Overlay states
 
-The floating overlay shows recording duration, waveform, processing progress, copied or pasted result, errors, and speaking state. Python publishes state snapshots over IPC. Swift drops stalled IPC consumers instead of blocking the transcription pipeline.
+The floating overlay shows recording duration, your live voice, transcription progress, copied or pasted result, errors, and speaking state. Python publishes state snapshots over IPC. Swift drops stalled IPC consumers instead of blocking the transcription pipeline.

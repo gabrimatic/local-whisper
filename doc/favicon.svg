@@ -1,7 +1,12 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-  <rect width="64" height="64" rx="14" fill="#101820"/>
-  <path d="M20 27c0-6.6 5.4-12 12-12s12 5.4 12 12v8c0 6.6-5.4 12-12 12s-12-5.4-12-12v-8z" fill="#2BAE9E"/>
-  <path d="M29 23h6v18h-6z" fill="#EAF8F5"/>
-  <path d="M18 33v3c0 7.7 6.3 14 14 14s14-6.3 14-14v-3" fill="none" stroke="#EAF8F5" stroke-width="4" stroke-linecap="round"/>
-  <path d="M32 50v7" stroke="#EAF8F5" stroke-width="4" stroke-linecap="round"/>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <rect width="100" height="100" rx="23" fill="#1B262C"/>
+  <g transform="translate(-6 -6) scale(1.12)">
+    <g fill="#BBE1FA">
+      <rect x="21.6" y="40" width="6.8" height="20" rx="3.4"/>
+      <rect x="32.1" y="29" width="6.8" height="42" rx="3.4"/>
+      <rect x="42.6" y="36" width="6.8" height="28" rx="3.4"/>
+      <rect x="53.1" y="32" width="6.8" height="36" rx="3.4"/>
+    </g>
+    <path d="M67.5 25.5q6 0 6.5 5q.5-5 6.5-5M74 30v40M67.5 74.5q6 0 6.5-5q.5 5 6.5 5" fill="none" stroke="#3282B8" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  </g>
 </svg>

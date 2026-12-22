@@ -4,9 +4,9 @@
   "name": "Local Whisper",
   "favicon": "/favicon.svg",
   "colors": {
-    "primary": "#2BAE9E",
-    "light": "#EAF8F5",
-    "dark": "#101820"
+    "primary": "#3282B8",
+    "light": "#BBE1FA",
+    "dark": "#1B262C"
   },
   "navigation": {
     "groups": [

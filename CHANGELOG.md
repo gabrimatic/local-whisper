@@ -4,6 +4,21 @@ This changelog tracks notable Local Whisper changes.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- The macOS app has a new design: ink and ice colors with one blue accent, set in IBM Plex Sans, in dark and light. Every feature, setting, shortcut and default is where it was.
+- The recording pill is one continuous drawing. A text cursor opens into your live voice, the bars fold into words while they are transcribed, and the cursor turns into a check when the text lands, or an exclamation mark with the reason when something went wrong. It grows and shrinks with what it has to say.
+- The menu bar icon is the same drawing: it follows your voice while you record and stands still when nothing happens.
+- The menu opens with the live state, and a transcript you click slides its Copied confirmation in from the side.
+- Settings -> Recording shows your own trigger key working, with your double-tap and hold timing, and plays again when you change them.
+- Settings -> Activity counts up, and its chart, top words, and top replacements are drawn to compare at a glance.
+- Settings -> Output shows the pill at the opacity you pick, live while you drag the slider.
+- The welcome window slides from page to page, shows the trigger key on the first page, and ticks its checklist as each check passes.
+- Buttons, switches, sliders, steppers, fields, and progress bars respond to the pointer and to every press. With Reduce Motion on, nothing slides or bounces: states fade into each other, and the bars still follow your voice in place.
+- New app icon: your voice as bars, and the cursor it becomes text at.
+
 ## [1.14.0] - 2026-12-16
 
 ### Added
