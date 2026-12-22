@@ -4,6 +4,8 @@ import SwiftUI
 
 struct RecordingPanel: View {
     @Environment(AppState.self) private var appState
+    @State private var demoGesture: TriggerDemo.Gesture = .doubleTap
+    @State private var demoRuns = 0
 
     var body: some View {
         PanelScaffold(
@@ -24,6 +26,14 @@ struct RecordingPanel: View {
             title: "Trigger",
             description: "Double-tap to start, tap once to stop. Or hold the key and release it to stop."
         ) {
+            TriggerDemo(
+                triggerKey: appState.config.hotkey.key,
+                doubleTapWindow: appState.config.hotkey.doubleTapThreshold,
+                holdTime: appState.config.hotkey.holdThreshold,
+                gesture: demoGesture,
+                replay: demoRuns
+            )
+
             SettingRow(
                 title: "Trigger key",
                 subtitle: "The key you double-tap or hold to dictate."
@@ -43,7 +53,7 @@ struct RecordingPanel: View {
                         }
                     }
                 }
-                .pickerStyle(.menu)
+                .inkMenuPicker()
                 .fixedSize()
             }
 
@@ -63,6 +73,7 @@ struct RecordingPanel: View {
                     step: 0.05,
                     onCommit: { newValue in
                         appState.config.hotkey.doubleTapThreshold = newValue
+                        demonstrate(.doubleTap)
                         appState.ipcClient?.sendConfigUpdate(section: "hotkey", key: "double_tap_threshold", value: newValue)
                     }
                 ) { v in
@@ -80,6 +91,7 @@ struct RecordingPanel: View {
                     step: 0.05,
                     onCommit: { newValue in
                         appState.config.hotkey.holdThreshold = newValue
+                        demonstrate(.hold)
                         appState.ipcClient?.sendConfigUpdate(section: "hotkey", key: "hold_threshold", value: newValue)
                     }
                 ) { v in
@@ -87,6 +99,12 @@ struct RecordingPanel: View {
                 }
             }
         }
+    }
+
+    /// Plays the new timing right where it was set.
+    private func demonstrate(_ gesture: TriggerDemo.Gesture) {
+        demoGesture = gesture
+        demoRuns += 1
     }
 
     /// An F-key trigger intercepts its keycode wholesale, silently killing

@@ -1,13 +1,12 @@
 import SwiftUI
-import Charts
 
 // MARK: - Activity panel
 
 struct ActivityPanel: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var snapshot: ActivitySnapshot = .empty
     @State private var loading = false
+    @State private var pointedDay: DailyBucket?
 
     var body: some View {
         PanelScaffold(
@@ -38,84 +37,65 @@ struct ActivityPanel: View {
     private var statCards: some View {
         Grid(horizontalSpacing: Theme.Spacing.m, verticalSpacing: Theme.Spacing.m) {
             GridRow {
-                statCard(title: "Sessions", value: "\(snapshot.totalSessions)", icon: "waveform", tint: Theme.Brand.accent, footnote: snapshot.firstSessionFootnote)
-                statCard(title: "Words", value: snapshot.totalWords.formatted(.number), icon: "textformat", tint: Theme.Brand.sky, footnote: snapshot.wordsPerSessionFootnote)
-                statCard(title: "Today", value: "\(snapshot.todaySessions)", icon: "sun.max.fill", tint: Theme.Tone.warning.color, footnote: "\(snapshot.todayWords.formatted(.number)) words")
-                statCard(title: "Last 7 days", value: "\(snapshot.weekSessions)", icon: "calendar", tint: Theme.Tone.success.color, footnote: "\(snapshot.weekWords.formatted(.number)) words")
+                statCard(title: "Sessions", value: snapshot.totalSessions, footnote: snapshot.firstSessionFootnote)
+                statCard(title: "Words", value: snapshot.totalWords, footnote: snapshot.wordsPerSessionFootnote)
+                statCard(title: "Today", value: snapshot.todaySessions, footnote: "\(snapshot.todayWords.formatted(.number)) words")
+                statCard(title: "Last 7 days", value: snapshot.weekSessions, footnote: "\(snapshot.weekWords.formatted(.number)) words")
             }
         }
     }
 
-    private func statCard(title: String, value: String, icon: String, tint: Color, footnote: String?) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.xs + 2) {
-            HStack(spacing: Theme.Spacing.xs + 2) {
-                Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .symbolRenderingMode(.hierarchical)
-                Text(title)
-                    .font(Theme.Typography.captionEmphasized)
-                    .foregroundStyle(Theme.TextColor.secondary)
-                    .textCase(.uppercase)
-            }
-            Text(value)
+    private func statCard(title: String, value: Int, footnote: String?) -> some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
+            Text(title)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(Theme.TextColor.secondary)
+            RollingNumber(value: value)
                 .font(Theme.Typography.display)
-                .monospacedDigit()
                 .lineLimit(1)
                 .minimumScaleFactor(0.6)
-                .numericTransition(reduceMotion)
-            if let footnote {
-                Text(footnote)
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(Theme.TextColor.tertiary)
-                    .lineLimit(1)
-            }
-            Spacer(minLength: 0)
+            Text(footnote ?? " ")
+                .font(Theme.Typography.caption)
+                .foregroundStyle(Theme.TextColor.tertiary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
-        .frame(maxWidth: .infinity, minHeight: 92, alignment: .topLeading)
+        .frame(maxWidth: .infinity, alignment: .topLeading)
         .padding(Theme.Spacing.l - 2)
-        .cardSurface(radius: Theme.Radius.medium)
+        .cardSurface()
+        .accessibilityElement(children: .combine)
     }
 
     // MARK: - 30-day chart
 
     @ViewBuilder
     private var activityChart: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.m - 2) {
-            HStack {
+        VStack(alignment: .leading, spacing: Theme.Spacing.m) {
+            HStack(alignment: .firstTextBaseline) {
                 Text("Last 30 days")
                     .font(Theme.Typography.headline)
+                    .accessibilityAddTraits(.isHeader)
                 Spacer()
-                Text("\(snapshot.monthWords.formatted(.number)) words · \(snapshot.monthSessions) sessions")
-                    .font(Theme.Typography.caption.monospacedDigit())
-                    .foregroundStyle(Theme.TextColor.secondary)
+                Text(chartReadout)
+                    .font(Theme.Typography.mono)
+                    .foregroundStyle(pointedDay == nil ? Theme.TextColor.secondary : Theme.TextColor.primary)
             }
-            if snapshot.dailyBuckets.isEmpty {
+            if snapshot.monthSessions == 0 {
                 emptyChart
             } else {
-                Chart(snapshot.dailyBuckets, id: \.date) { bucket in
-                    BarMark(
-                        x: .value("Day", bucket.date, unit: .day),
-                        y: .value("Words", bucket.words)
-                    )
-                    .foregroundStyle(Theme.Brand.accent.gradient)
-                    .cornerRadius(3)
-                }
-                .chartXAxis {
-                    AxisMarks(values: .stride(by: .day, count: 5)) { _ in
-                        AxisGridLine()
-                        AxisTick()
-                        AxisValueLabel(format: .dateTime.month(.abbreviated).day())
-                    }
-                }
-                .chartYAxis {
-                    AxisMarks(position: .leading)
-                }
-                .frame(height: 180)
+                DailyBars(buckets: snapshot.dailyBuckets, pointedDay: $pointedDay)
             }
         }
         .padding(Theme.Spacing.l)
-        .cardSurface(radius: Theme.Radius.medium)
+        .cardSurface()
+    }
+
+    /// The month's total, or the day under the pointer.
+    private var chartReadout: String {
+        guard let day = pointedDay else {
+            return "\(snapshot.monthWords.formatted(.number)) words · \(snapshot.monthSessions) sessions"
+        }
+        return day.summary
     }
 
     private var emptyChart: some View {
@@ -130,23 +110,19 @@ struct ActivityPanel: View {
     // MARK: - Top word / replacement cards
 
     private var topWordsCard: some View {
-        listCard(title: "Top words", icon: "textformat.size", tint: Theme.Brand.sky, items: snapshot.topWords, emptyText: "Words you say often will appear here.")
+        listCard(title: "Top words", items: snapshot.topWords, emptyText: "Words you say often will appear here.")
     }
 
     private var topRepsCard: some View {
-        listCard(title: "Top replacements", icon: "arrow.left.arrow.right", tint: Theme.Brand.accent, items: snapshot.topReplacements, emptyText: "Replacement triggers you actually use will rank here.")
+        listCard(title: "Top replacements", items: snapshot.topReplacements, emptyText: "Replacement triggers you actually use will rank here.")
     }
 
-    private func listCard(title: String, icon: String, tint: Color, items: [ActivityCount], emptyText: String) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.m - 2) {
-            HStack(spacing: Theme.Spacing.xs + 2) {
-                Image(systemName: icon)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .symbolRenderingMode(.hierarchical)
-                Text(title).font(Theme.Typography.headline)
-                Spacer()
-            }
+    private func listCard(title: String, items: [ActivityCount], emptyText: String) -> some View {
+        let most = items.first?.count ?? 1
+        return VStack(alignment: .leading, spacing: Theme.Spacing.m - 2) {
+            Text(title)
+                .font(Theme.Typography.headline)
+                .accessibilityAddTraits(.isHeader)
             if items.isEmpty {
                 Text(emptyText)
                     .font(Theme.Typography.caption)
@@ -154,31 +130,17 @@ struct ActivityPanel: View {
                     .frame(maxWidth: .infinity, minHeight: 120, alignment: .center)
                     .multilineTextAlignment(.center)
             } else {
-                VStack(spacing: Theme.Spacing.xs + 2) {
+                VStack(spacing: 3) {
                     ForEach(items.prefix(10).enumerated().map({ ($0.offset, $0.element) }), id: \.0) { index, item in
-                        HStack {
-                            Text("\(index + 1).")
-                                .foregroundStyle(Theme.TextColor.tertiary)
-                                .frame(width: 22, alignment: .leading)
-                                .monospacedDigit()
-                                .font(Theme.Typography.mono)
-                            Text(item.label)
-                                .font(Theme.Typography.body)
-                                .lineLimit(1)
-                                .truncationMode(.tail)
-                            Spacer()
-                            Text("\(item.count)")
-                                .font(Theme.Typography.mono)
-                                .foregroundStyle(Theme.TextColor.secondary)
-                                .monospacedDigit()
-                        }
+                        RankedRow(item: item, share: Double(item.count) / Double(max(most, 1)), index: index)
                     }
                 }
+                .padding(.horizontal, -Theme.Spacing.s)
             }
         }
         .padding(Theme.Spacing.l)
-        .frame(maxWidth: .infinity, alignment: .topLeading)
-        .cardSurface(radius: Theme.Radius.medium)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+        .cardSurface()
     }
 
     // MARK: - Refresh footer
@@ -186,14 +148,13 @@ struct ActivityPanel: View {
     private var refreshFooter: some View {
         HStack(spacing: Theme.Spacing.s) {
             if loading {
-                ProgressView().controlSize(.small)
+                InkSpinner()
                 Text("Reading history…")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.TextColor.secondary)
             } else {
                 Image(systemName: "clock.arrow.circlepath")
                     .foregroundStyle(Theme.TextColor.secondary)
-                    .symbolRenderingMode(.hierarchical)
                 Text(snapshot.lastUpdatedFootnote)
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.TextColor.secondary)
@@ -202,7 +163,7 @@ struct ActivityPanel: View {
             Button("Refresh") {
                 Task { await refresh() }
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.ink)
             .controlSize(.small)
             .disabled(loading)
         }
@@ -225,6 +186,150 @@ struct ActivityPanel: View {
     }
 }
 
+// MARK: - Pieces
+
+/// A figure that counts up to its value.
+private struct RollingNumber: View {
+    let value: Int
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.arrivesInstantly) private var instantly
+    @State private var shown = 0.0
+
+    var body: some View {
+        Figure(value: reduceMotion || instantly ? Double(value) : shown)
+            .accessibilityLabel(value.formatted(.number))
+            .onChange(of: value, initial: true) { _, next in
+                withAnimation(.timingCurve(0.16, 1, 0.3, 1, duration: 0.9)) { shown = Double(next) }
+            }
+    }
+
+    private struct Figure: View, @MainActor Animatable {
+        var value: Double
+        var animatableData: Double {
+            get { value }
+            set { value = newValue }
+        }
+
+        var body: some View { Text(Int(value.rounded()).formatted(.number)) }
+    }
+}
+
+/// Thirty days of words. Bars grow in one after another, the best day wears
+/// the accent, and the day under the pointer is read out above the chart.
+private struct DailyBars: View {
+    let buckets: [DailyBucket]
+    @Binding var pointedDay: DailyBucket?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.arrivesInstantly) private var instantly
+    @State private var grown = false
+
+    private static let height: CGFloat = 150
+
+    var body: some View {
+        let most = max(buckets.map(\.words).max() ?? 0, 1)
+        let best = buckets.last { $0.words == most }
+        let isGrown = grown || instantly
+        VStack(spacing: 6) {
+            GeometryReader { geo in
+                let slot = geo.size.width / CGFloat(max(buckets.count, 1))
+                HStack(alignment: .bottom, spacing: 0) {
+                    ForEach(Array(buckets.enumerated()), id: \.element.date) { index, bucket in
+                        let share = CGFloat(bucket.words) / CGFloat(most)
+                        Capsule(style: .circular)
+                            .fill(fill(bucket, isBest: bucket == best))
+                            .frame(width: max(3, slot * 0.58), height: isGrown ? max(3, Self.height * share) : 3)
+                            .frame(width: slot, height: Self.height, alignment: .bottom)
+                            .animation(
+                                reduceMotion
+                                    ? Theme.Motion.calm
+                                    : .spring(response: 0.5, dampingFraction: 0.72).delay(Double(index) * 0.014),
+                                value: isGrown
+                            )
+                            .animation(reduceMotion ? Theme.Motion.calm : Theme.Motion.page, value: bucket.words)
+                            .animation(Theme.Motion.hover, value: pointedDay)
+                            .accessibilityElement()
+                            .accessibilityLabel(bucket.summary)
+                    }
+                }
+                .contentShape(Rectangle())
+                .onContinuousHover { hover in
+                    switch hover {
+                    case .active(let point):
+                        let index = min(max(Int(point.x / slot), 0), buckets.count - 1)
+                        pointedDay = buckets.indices.contains(index) ? buckets[index] : nil
+                    case .ended:
+                        pointedDay = nil
+                    }
+                }
+            }
+            .frame(height: Self.height)
+            Rectangle().fill(Theme.Surface.divider).frame(height: 1)
+            dates
+        }
+        .onAppear { grown = true }
+    }
+
+    /// The first day, the middle one and today are enough to place a bar.
+    private var dates: some View {
+        HStack {
+            if let first = buckets.first, let last = buckets.last {
+                Text(first.date.formatted(.dateTime.day().month(.abbreviated)))
+                Spacer()
+                Text(buckets[buckets.count / 2].date.formatted(.dateTime.day().month(.abbreviated)))
+                Spacer()
+                Text(Calendar.current.isDateInToday(last.date) ? "Today" : last.date.formatted(.dateTime.day().month(.abbreviated)))
+            }
+        }
+        .font(Theme.Typography.captionSmall)
+        .foregroundStyle(Theme.TextColor.tertiary)
+        .accessibilityHidden(true)
+    }
+
+    private func fill(_ bucket: DailyBucket, isBest: Bool) -> Color {
+        if bucket == pointedDay { return Theme.TextColor.primary }
+        if isBest { return Theme.Brand.accent }
+        return Theme.TextColor.primary.opacity(bucket.words == 0 ? 0.16 : 0.36)
+    }
+}
+
+/// A word with a bar behind it as long as its share of the top one.
+private struct RankedRow: View {
+    let item: ActivityCount
+    let share: Double
+    let index: Int
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.arrivesInstantly) private var instantly
+    @State private var grown = false
+
+    var body: some View {
+        HStack {
+            Text(item.label)
+                .font(Theme.Typography.body)
+                .lineLimit(1)
+                .truncationMode(.tail)
+            Spacer()
+            Text("\(item.count)")
+                .font(Theme.Typography.mono)
+                .foregroundStyle(Theme.TextColor.secondary)
+        }
+        .padding(.horizontal, Theme.Spacing.s)
+        .frame(height: 24)
+        .background(alignment: .leading) {
+            GeometryReader { geo in
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(index == 0 ? Theme.Surface.selection : Theme.Surface.hover)
+                    .frame(width: grown || reduceMotion || instantly ? max(6, geo.size.width * share) : 0)
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .onAppear {
+            withAnimation(Theme.Motion.page.delay(Double(index) * 0.03)) { grown = true }
+        }
+    }
+}
+
 // MARK: - Snapshot model
 
 struct ActivityCount: Hashable, Sendable {
@@ -236,6 +341,12 @@ struct DailyBucket: Hashable, Sendable {
     let date: Date
     let words: Int
     let sessions: Int
+
+    /// "Tue 3 Dec · 420 words · 6 sessions"
+    var summary: String {
+        let day = date.formatted(.dateTime.weekday(.abbreviated).day().month(.abbreviated))
+        return "\(day) · \(words.formatted(.number)) words · \(sessions) \(sessions == 1 ? "session" : "sessions")"
+    }
 }
 
 struct ActivitySnapshot: Sendable {

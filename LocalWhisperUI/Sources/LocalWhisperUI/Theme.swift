@@ -3,13 +3,33 @@ import AppKit
 
 // MARK: - Theme
 //
-// Single source of truth for the app's visual language: color palette,
-// typography, spacing, radii, and semantic tones. Every surface (settings
-// window, menu bar panel, overlay, onboarding, About) reads from here.
+// Single source of truth for the app's visual language: colors, typography,
+// spacing, radii, motion and semantic tones. Every surface (settings window,
+// menu bar panel, pill, onboarding, About) reads from here.
 //
-// Identity: graphite surfaces, mint as the one interactive accent, sky as a
-// secondary informational hue. The settings sidebar is always graphite-dark
-// regardless of system appearance; content areas adapt to light/dark.
+// Identity: three colors. Ink is the ground, ice is the text, the accent
+// marks the one thing that is active or happening now. Light appearance
+// swaps the first two. Everything else is an alpha blend of the text color,
+// and red appears for real errors only.
+
+enum Palette {
+    static let ink = rgb(0x1B262C)
+    static let ice = rgb(0xBBE1FA)
+    static let accent = rgb(0x3282B8)
+    /// Ice blended into white: the light appearance's ground.
+    static let paper = rgb(0xEBF6FE)
+    static let redOnInk = rgb(0xFF6B5E)
+    static let redOnPaper = rgb(0xB3261E)
+
+    static func rgb(_ hex: UInt32) -> NSColor {
+        NSColor(
+            srgbRed: CGFloat((hex >> 16) & 0xFF) / 255.0,
+            green: CGFloat((hex >> 8) & 0xFF) / 255.0,
+            blue: CGFloat(hex & 0xFF) / 255.0,
+            alpha: 1
+        )
+    }
+}
 
 extension Color {
     /// Appearance-resolving color (light/dark decided at draw time).
@@ -19,115 +39,104 @@ extension Color {
         })
     }
 
-    init(hex: UInt32) {
-        self.init(
-            red: Double((hex >> 16) & 0xFF) / 255.0,
-            green: Double((hex >> 8) & 0xFF) / 255.0,
-            blue: Double(hex & 0xFF) / 255.0
-        )
+    /// The text color at an alpha. `contrast` replaces the alpha while the
+    /// system's Increase Contrast setting is on.
+    static func tone(dark: CGFloat, light: CGFloat, contrast: CGFloat? = nil) -> Color {
+        Color(nsColor: NSColor(name: nil) { appearance in
+            let match = appearance.bestMatch(from: [
+                .darkAqua, .aqua,
+                .accessibilityHighContrastDarkAqua, .accessibilityHighContrastAqua,
+            ])
+            let isDark = match == .darkAqua || match == .accessibilityHighContrastDarkAqua
+            let isStrong = match == .accessibilityHighContrastDarkAqua || match == .accessibilityHighContrastAqua
+            let alpha = isDark ? dark : light
+            return (isDark ? Palette.ice : Palette.ink)
+                .withAlphaComponent(isStrong ? (contrast ?? alpha) : alpha)
+        })
     }
-}
-
-private func nsHex(_ hex: UInt32, _ alpha: CGFloat = 1.0) -> NSColor {
-    NSColor(
-        srgbRed: CGFloat((hex >> 16) & 0xFF) / 255.0,
-        green: CGFloat((hex >> 8) & 0xFF) / 255.0,
-        blue: CGFloat(hex & 0xFF) / 255.0,
-        alpha: alpha
-    )
 }
 
 enum Theme {
 
-    // MARK: Palette
+    // MARK: Brand
 
     enum Brand {
-        // Graphite family (sidebar + dark surfaces).
-        static let graphiteDeep = Color(hex: 0x0A0F14)
-        static let graphite     = Color(hex: 0x10161D)
-        static let graphiteEdge = Color(hex: 0x1C2530)
-
-        // Mint — the single interactive accent.
-        static let mintDark  = Color(hex: 0x75E3BE)
-        static let mintLight = Color(hex: 0x00775A)
-        static let accent = Color.dynamic(light: nsHex(0x00775A), dark: nsHex(0x75E3BE))
-
-        // Sky — secondary informational hue.
-        static let skyDark  = Color(hex: 0x8DDCFF)
-        static let skyLight = Color(hex: 0x006491)
-        static let sky = Color.dynamic(light: nsHex(0x006491), dark: nsHex(0x8DDCFF))
-
-        // Legacy call sites resolve by scheme; both map to the dynamic colors.
-        static func accent(for colorScheme: ColorScheme) -> Color {
-            colorScheme == .dark ? mintDark : mintLight
-        }
-
-        static func sky(for colorScheme: ColorScheme) -> Color {
-            colorScheme == .dark ? skyDark : skyLight
-        }
+        /// Fills and glyphs. Text stays in the text colors: the accent on
+        /// the ground is under 4.5:1.
+        static let accent = Color(nsColor: Palette.accent)
+        /// Text and glyphs on an accent fill.
+        static let onAccent = Color.white
     }
 
     // MARK: Surfaces
 
     enum Surface {
-        /// Content-area window background.
-        static let window = Color.dynamic(light: nsHex(0xF4F5F7), dark: nsHex(0x10161D))
-        /// Raised card fill sitting on `window`.
-        static let card = Color.dynamic(light: .white, dark: nsHex(0x171F29))
-        /// Slightly recessed fill (search fields, key wells, code chips).
-        static let well = Color.dynamic(light: nsHex(0xECEEF1), dark: nsHex(0x121922))
-        /// Hairline stroke around cards.
-        static let stroke = Color.dynamic(light: nsHex(0x000000, 0.10), dark: nsHex(0xFFFFFF, 0.08))
-        /// Inset divider between card rows.
-        static let divider = Color.dynamic(light: nsHex(0x000000, 0.07), dark: nsHex(0xFFFFFF, 0.06))
+        /// The one ground every window and panel sits on.
+        static let window = Color.dynamic(light: Palette.paper, dark: Palette.ink)
+        static let windowNS = NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? Palette.ink : Palette.paper
+        }
+        /// Card fill sitting on `window`.
+        static let card = Color.tone(dark: 0.045, light: 0.04)
+        /// Chips, fields and key caps.
+        static let well = Color.tone(dark: 0.09, light: 0.06)
+        /// Hairline around cards and fields.
+        static let stroke = Color.tone(dark: 0.14, light: 0.14, contrast: 0.7)
+        /// Hairline around controls you can press.
+        static let controlStroke = Color.tone(dark: 0.20, light: 0.20, contrast: 0.8)
+        /// Divider between card rows.
+        static let divider = Color.tone(dark: 0.08, light: 0.09, contrast: 0.4)
         /// Hover wash over interactive rows.
-        static let hover = Color.dynamic(light: nsHex(0x000000, 0.045), dark: nsHex(0xFFFFFF, 0.05))
-
-        // Sidebar is always graphite, independent of system appearance.
-        // Text opacities keep at least 4.5:1 against the graphite fill.
-        static let sidebarTop = Brand.graphiteDeep
-        static let sidebarBottom = Color(hex: 0x0E141B)
-        static let sidebarStroke = Color.white.opacity(0.07)
-        static let sidebarTextPrimary = Color.white.opacity(0.92)
-        static let sidebarTextSecondary = Color.white.opacity(0.66)
-        static let sidebarTextTertiary = Color.white.opacity(0.60)
+        static let hover = Color.tone(dark: 0.07, light: 0.06)
+        /// The off side of a switch, the empty part of a track.
+        static let track = Color.tone(dark: 0.22, light: 0.20, contrast: 0.5)
+        /// The selected row or card.
+        static let selection = Color(nsColor: Palette.accent).opacity(0.34)
+        /// A chip that is on.
+        static let on = Color(nsColor: Palette.accent).opacity(0.24)
     }
 
     // MARK: Text
 
-    /// The system secondary and tertiary label colors fall under 4.5:1 on
-    /// the light card and window fills. These keep small text readable in
-    /// both appearances.
+    /// Alphas keep small text at 4.5:1 or better on the ground and on cards
+    /// in both appearances.
     enum TextColor {
-        static let secondary = Color.dynamic(light: nsHex(0x000000, 0.66), dark: nsHex(0xFFFFFF, 0.70))
-        static let tertiary = Color.dynamic(light: nsHex(0x000000, 0.58), dark: nsHex(0xFFFFFF, 0.58))
+        static let primary = Color.dynamic(light: Palette.ink, dark: Palette.ice)
+        static let secondary = Color.tone(dark: 0.72, light: 0.74, contrast: 0.92)
+        static let tertiary = Color.tone(dark: 0.63, light: 0.66, contrast: 0.85)
     }
 
     // MARK: Typography
     //
-    // Built on text styles so sizes follow the system's text size settings.
+    // IBM Plex Sans, bundled with the app. Sizes are tied to text styles so
+    // they follow the system's text size settings.
 
     enum Typography {
-        /// Hero numbers (Activity stat cards) and About hero.
-        static let display = Font.system(.largeTitle, design: .rounded).weight(.semibold)
+        /// Hero numbers (Activity stat cards).
+        static let display = plex(28, .light, .largeTitle).monospacedDigit()
         /// Panel page titles.
-        static let pageTitle = Font.system(.title, design: .rounded).weight(.bold)
+        static let pageTitle = plex(24, .light, .title)
         /// Window-level titles (About heading, onboarding steps).
-        static let title = Font.system(.title2, design: .rounded).weight(.semibold)
-        /// Card titles / section headers above cards.
-        static let sectionHeader = Font.body.weight(.semibold)
+        static let title = plex(20, .light, .title2)
+        /// Section headers above cards.
+        static let sectionHeader = plex(13, .medium, .body)
         /// Card titles inside panels.
-        static let headline = Font.title3.weight(.semibold)
+        static let headline = plex(15, .medium, .title3)
         /// Default body text.
-        static let body = Font.body
-        static let bodyEmphasized = Font.body.weight(.medium)
+        static let body = plex(13, .regular, .body)
+        static let bodyEmphasized = plex(13, .medium, .body)
         /// Supporting text under a label.
-        static let caption = Font.callout
-        static let captionEmphasized = Font.callout.weight(.medium)
-        /// Monospaced for numeric stats and key glyphs.
-        static let mono = Font.system(.callout, design: .monospaced)
-        static let monoLarge = Font.system(.title3, design: .monospaced).weight(.semibold)
-        static let monoSmall = Font.system(.subheadline, design: .monospaced)
+        static let caption = plex(12, .regular, .callout)
+        static let captionEmphasized = plex(12, .medium, .callout)
+        static let captionSmall = plex(11, .regular, .subheadline)
+        /// Figures of equal width for stats, times and key glyphs.
+        static let mono = plex(12, .regular, .callout).monospacedDigit()
+        static let monoLarge = plex(15, .medium, .title3).monospacedDigit()
+        static let monoSmall = plex(11, .medium, .subheadline).monospacedDigit()
+
+        static func plex(_ size: CGFloat, _ weight: PlexFont.Weight, _ style: Font.TextStyle) -> Font {
+            .custom(weight.rawValue, size: size, relativeTo: style)
+        }
     }
 
     // MARK: Spacing (multiples of 4)
@@ -145,21 +154,30 @@ enum Theme {
     // MARK: Corner radius
 
     enum Radius {
-        static let small: CGFloat = 6
+        static let small: CGFloat = 7
         static let medium: CGFloat = 10
-        static let large: CGFloat = 14
-        static let pill: CGFloat = 999
+        static let large: CGFloat = 12
     }
 
     // MARK: Motion
+    //
+    // Springs for things that move, ease out for things that fade. At most
+    // one thing loops on a surface, and nothing runs while it is hidden.
 
     enum Motion {
-        static let panelSwitch = Animation.snappy(duration: 0.20)
-        static let hover = Animation.easeOut(duration: 0.12)
-        static let state = Animation.smooth(duration: 0.18)
+        static let hover = Animation.easeOut(duration: 0.15)
+        static let state = Animation.easeOut(duration: 0.30)
+        /// Selection, switches, disclosure: quick with a soft landing.
+        static let spring = Animation.spring(response: 0.36, dampingFraction: 0.74)
+        /// Press feedback.
+        static let press = Animation.spring(response: 0.22, dampingFraction: 0.62)
+        /// Pages and panels settling into place.
+        static let page = Animation.timingCurve(0.2, 0.8, 0.2, 1, duration: 0.46)
+        /// Stands in for all of the above moves when Reduce Motion is on.
+        static let calm = Animation.easeOut(duration: 0.2)
     }
 
-    // MARK: Status tones (semantic colors used by StatusPill, badges, dots)
+    // MARK: Status tones (semantic colors used by StatusPill, notices, dots)
 
     enum Tone {
         case neutral
@@ -169,22 +187,43 @@ enum Theme {
         case info
         case accent
 
-        @MainActor
+        /// Glyphs, dots and washes.
         var color: Color {
             switch self {
             case .neutral: return TextColor.secondary
-            case .success: return Color.dynamic(light: nsHex(0x1E7D45), dark: nsHex(0x4CD97B))
-            case .warning: return Color.dynamic(light: nsHex(0xA05A00), dark: nsHex(0xFFB454))
-            case .danger:  return Color.dynamic(light: nsHex(0xB3261E), dark: nsHex(0xFF6B5E))
-            case .info:    return Brand.sky
-            case .accent:  return Brand.accent
+            case .warning: return TextColor.primary
+            case .danger:  return Color.dynamic(light: Palette.redOnPaper, dark: Palette.redOnInk)
+            case .success, .info, .accent: return Brand.accent
             }
         }
 
-        @MainActor
-        func color(for colorScheme: ColorScheme) -> Color {
-            color
+        /// Words in this tone, readable at small sizes.
+        var text: Color {
+            switch self {
+            case .neutral: return TextColor.secondary
+            case .danger:  return color
+            case .success, .warning, .info, .accent: return TextColor.primary
+            }
         }
+    }
+}
+
+// MARK: - Bundled typeface
+
+/// IBM Plex Sans (SIL Open Font License, text beside the font file), one
+/// variable file registered with this process at launch. Without it the
+/// system font is used.
+enum PlexFont {
+    enum Weight: String {
+        case light = "IBMPlexSans-Light"
+        case regular = "IBMPlexSans-Regular"
+        case medium = "IBMPlexSans-Medium"
+    }
+
+    static func register() {
+        guard let url = Bundle.main.resourceURL?.appendingPathComponent("Fonts/IBMPlexSans-Variable.ttf"),
+              FileManager.default.fileExists(atPath: url.path) else { return }
+        CTFontManagerRegisterFontsForURL(url as CFURL, .process, nil)
     }
 }
 
@@ -192,49 +231,55 @@ enum Theme {
 
 extension View {
 
+    /// Ground, text color, typeface and accent for the root of a window.
+    func themedRoot() -> some View {
+        font(Theme.Typography.body)
+            .foregroundStyle(Theme.TextColor.primary)
+            .tint(Theme.Brand.accent)
+            .buttonStyle(.ink)
+            .disclosureGroupStyle(.ink)
+            .progressViewStyle(.inkBars)
+    }
+
     /// Card surface used for grouped content blocks.
     func cardSurface(radius: CGFloat = Theme.Radius.large) -> some View {
-        background(Theme.Surface.card, in: RoundedRectangle(cornerRadius: radius))
+        background(Theme.Surface.card, in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: radius)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
                     .strokeBorder(Theme.Surface.stroke, lineWidth: 1)
             )
     }
 
     /// Tinted card surface (highlighted action cards).
     func tintedCard(_ color: Color, radius: CGFloat = Theme.Radius.large) -> some View {
-        background(color.opacity(0.08), in: RoundedRectangle(cornerRadius: radius))
+        background(color.opacity(0.14), in: RoundedRectangle(cornerRadius: radius, style: .continuous))
             .overlay(
-                RoundedRectangle(cornerRadius: radius)
-                    .strokeBorder(color.opacity(0.20), lineWidth: 1)
+                RoundedRectangle(cornerRadius: radius, style: .continuous)
+                    .strokeBorder(color.opacity(0.45), lineWidth: 1)
             )
     }
 }
 
-// MARK: - Section icon chip (rounded-square, brand-consistent)
+// MARK: - Section icon chip
 
 struct SectionIcon: View {
     let symbol: String
-    let tint: Color
+    var isActive = false
     var diameter: CGFloat = 32
     var fontSize: CGFloat = 14
-    @Environment(\.colorScheme) private var colorScheme
 
     var body: some View {
-        ZStack {
-            RoundedRectangle(cornerRadius: diameter * 0.3, style: .continuous)
-                .fill(tint.opacity(colorScheme == .dark ? 0.16 : 0.12))
-                .frame(width: diameter, height: diameter)
-                .overlay(
-                    RoundedRectangle(cornerRadius: diameter * 0.3, style: .continuous)
-                        .strokeBorder(tint.opacity(colorScheme == .dark ? 0.22 : 0.24), lineWidth: 1)
-                )
-            Image(systemName: symbol)
-                .font(.system(size: fontSize, weight: .semibold))
-                .foregroundStyle(tint)
-                .symbolRenderingMode(.hierarchical)
-        }
-        .accessibilityHidden(true)
+        RoundedRectangle(cornerRadius: diameter * 0.28, style: .continuous)
+            .fill(isActive ? Theme.Brand.accent : Theme.Surface.well)
+            .frame(width: diameter, height: diameter)
+            .overlay(
+                Image(systemName: symbol)
+                    .font(.system(size: fontSize, weight: .medium))
+                    .foregroundStyle(isActive ? Theme.Brand.onAccent : Theme.TextColor.primary)
+                    .contentTransition(.symbolEffect(.replace))
+            )
+            .animation(Theme.Motion.state, value: isActive)
+            .accessibilityHidden(true)
     }
 }
 
@@ -304,23 +349,23 @@ enum KeyboardGlyph {
     }
 }
 
-// MARK: - KeyCap rendering (small key glyph chip)
+// MARK: - Key cap
 
+/// A key with an edge: the bottom line is thicker, like the real thing.
 struct KeyCap: View {
     let label: String
     var emphasis: Bool = false
 
     var body: some View {
+        let shape = RoundedRectangle(cornerRadius: 6, style: .continuous)
         Text(label)
-            .font(Theme.Typography.monoSmall)
-            .padding(.horizontal, 6)
-            .padding(.vertical, 2.5)
-            .background(Theme.Surface.well, in: RoundedRectangle(cornerRadius: 5))
-            .overlay(
-                RoundedRectangle(cornerRadius: 5)
-                    .strokeBorder(Theme.Surface.stroke, lineWidth: 1)
-                    .opacity(emphasis ? 1.5 : 1)
-            )
-            .foregroundStyle(.primary)
+            .font(emphasis ? Theme.Typography.captionEmphasized : Theme.Typography.monoSmall)
+            .foregroundStyle(Theme.TextColor.primary)
+            .padding(.horizontal, emphasis ? 8 : 6)
+            .padding(.vertical, emphasis ? 3 : 2)
+            .background(Theme.Surface.well, in: shape)
+            .overlay(shape.strokeBorder(Theme.Surface.controlStroke, lineWidth: 1))
+            .background(shape.fill(Theme.Surface.controlStroke).offset(y: 1.5))
+            .padding(.bottom, 1.5)
     }
 }

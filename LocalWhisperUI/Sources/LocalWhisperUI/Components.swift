@@ -21,6 +21,7 @@ struct PanelScaffold<Content: View>: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(title)
                         .font(Theme.Typography.pageTitle)
+                        .accessibilityAddTraits(.isHeader)
                     if let subtitle {
                         Text(subtitle)
                             .font(Theme.Typography.body)
@@ -28,8 +29,13 @@ struct PanelScaffold<Content: View>: View {
                     }
                 }
                 .padding(.bottom, Theme.Spacing.xs)
+                .arrives(0)
 
-                content()
+                Group(subviews: content()) { cards in
+                    ForEach(Array(cards.enumerated()), id: \.element.id) { index, card in
+                        card.arrives(index + 1, every: 0.06)
+                    }
+                }
             }
             .padding(.horizontal, Theme.Spacing.xxxl)
             .padding(.top, Theme.Spacing.xxl)
@@ -47,7 +53,6 @@ struct SettingsCard<Content: View>: View {
     var icon: String? = nil
     var title: String? = nil
     var description: String? = nil
-    var tint: Color = Theme.Brand.accent
     @ViewBuilder var content: () -> Content
 
     var body: some View {
@@ -58,8 +63,8 @@ struct SettingsCard<Content: View>: View {
             VStack(spacing: 0) {
                 Group(subviews: content()) { subviews in
                     let lastID = subviews.last?.id
-                    ForEach(subviews) { subview in
-                        subview
+                    ForEach(Array(subviews.enumerated()), id: \.element.id) { index, subview in
+                        subview.arrives(index)
                         if subview.id != lastID {
                             RowDivider()
                         }
@@ -75,16 +80,15 @@ struct SettingsCard<Content: View>: View {
         HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.s) {
             if let icon {
                 Image(systemName: icon)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(tint)
-                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .frame(width: 16)
             }
             VStack(alignment: .leading, spacing: 2) {
                 if let title {
                     Text(title)
                         .font(Theme.Typography.sectionHeader)
-                        .foregroundStyle(.primary)
+                        .accessibilityAddTraits(.isHeader)
                 }
                 if let description {
                     Text(description)
@@ -156,8 +160,7 @@ struct ToggleRow: View {
     var body: some View {
         SettingRow(title: title, subtitle: subtitle) {
             Toggle(title, isOn: Binding(get: { isOn }, set: { onChange($0) }))
-                .toggleStyle(.switch)
-                .controlSize(.small)
+                .toggleStyle(.inkSwitch)
                 .labelsHidden()
         }
     }
@@ -190,7 +193,6 @@ struct EmptyStateView: View {
             Image(systemName: icon)
                 .font(.system(size: 22, weight: .regular))
                 .foregroundStyle(Theme.TextColor.tertiary)
-                .symbolRenderingMode(.hierarchical)
                 .accessibilityHidden(true)
             Text(title)
                 .font(Theme.Typography.bodyEmphasized)
@@ -208,7 +210,6 @@ struct EmptyStateView: View {
 
 struct ChoiceCard: View {
     let icon: String
-    let tint: Color
     let title: String
     let subtitle: String
     let isSelected: Bool
@@ -220,7 +221,7 @@ struct ChoiceCard: View {
     var body: some View {
         Button(action: action) {
             HStack(spacing: Theme.Spacing.m) {
-                SectionIcon(symbol: icon, tint: tint)
+                SectionIcon(symbol: icon, isActive: isSelected)
                 VStack(alignment: .leading, spacing: 2) {
                     HStack(spacing: Theme.Spacing.xs + 2) {
                         Text(title).font(Theme.Typography.bodyEmphasized)
@@ -234,77 +235,102 @@ struct ChoiceCard: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                Image(systemName: isSelected ? "checkmark.circle.fill" : "circle")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(isSelected ? Theme.Brand.accent : Theme.TextColor.tertiary)
-                    .symbolRenderingMode(.hierarchical)
-                    .accessibilityHidden(true)
+                ChoiceMark(isOn: isSelected)
             }
             .padding(Theme.Spacing.m)
             .frame(maxWidth: .infinity, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
+                RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
                     .fill(isSelected
-                          ? Theme.Brand.accent.opacity(0.09)
+                          ? Theme.Surface.on
                           : (hovering ? Theme.Surface.hover : Theme.Surface.card))
             )
             .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
-                    .strokeBorder(
-                        isSelected ? Theme.Brand.accent.opacity(0.45) : Theme.Surface.stroke,
-                        lineWidth: 1
-                    )
+                RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
+                    .strokeBorder(isSelected ? Theme.Brand.accent : Theme.Surface.stroke, lineWidth: 1)
             )
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.medium))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
         .onHover { hovering = $0 }
         .animation(Theme.Motion.hover, value: hovering)
+        .animation(Theme.Motion.state, value: isSelected)
         .accessibilityAddTraits(isSelected ? [.isSelected] : [])
     }
 }
 
-// MARK: - Quick chip toggle (menu bar panel)
+/// A ring that fills and draws its check when chosen.
+struct ChoiceMark: View {
+    let isOn: Bool
 
+    var body: some View {
+        ZStack {
+            Circle().strokeBorder(isOn ? Theme.Brand.accent : Theme.TextColor.tertiary, lineWidth: 1.5)
+            Circle().fill(Theme.Brand.accent).scaleEffect(isOn ? 1 : 0.2).opacity(isOn ? 1 : 0)
+            CheckShape()
+                .trim(from: 0, to: isOn ? 1 : 0)
+                .stroke(Theme.Brand.onAccent, style: StrokeStyle(lineWidth: 1.8, lineCap: .round, lineJoin: .round))
+                .frame(width: 8, height: 7)
+        }
+        .frame(width: 18, height: 18)
+        .motion(Theme.Motion.spring, value: isOn)
+        .accessibilityHidden(true)
+    }
+}
+
+/// The voice cursor's check, as a shape that can be drawn in.
+struct CheckShape: Shape {
+    func path(in rect: CGRect) -> Path {
+        var path = Path()
+        path.move(to: CGPoint(x: rect.minX, y: rect.minY + rect.height * 0.565))
+        path.addLine(to: CGPoint(x: rect.minX + rect.width * 0.333, y: rect.maxY))
+        path.addLine(to: CGPoint(x: rect.maxX, y: rect.minY))
+        return path
+    }
+}
+
+// MARK: - Quick toggle (menu bar panel)
+
+/// A cursor bar stands up when the feature is on and shrinks when it is off.
 struct QuickToggleChip: View {
     let icon: String
     let title: String
     let isOn: Bool
     let action: () -> Void
 
+    @Environment(\.isEnabled) private var isEnabled
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
-            HStack(spacing: 6) {
+            HStack(spacing: 7) {
                 Image(systemName: icon)
-                    .font(.system(size: 11, weight: .semibold))
-                    .symbolRenderingMode(.hierarchical)
+                    .font(.system(size: 11, weight: .medium))
+                    .frame(width: 14)
                 Text(title)
                     .font(Theme.Typography.captionEmphasized)
                     .lineLimit(1)
                 Spacer(minLength: 0)
-                Circle()
-                    .fill(isOn ? Theme.Brand.accent : Color.secondary.opacity(0.3))
-                    .frame(width: 6, height: 6)
+                Capsule(style: .circular)
+                    .fill(isOn ? Theme.Brand.accent : Theme.TextColor.tertiary)
+                    .frame(width: 3, height: 14)
+                    .scaleEffect(y: isOn ? 1 : 0.3)
+                    .motion(.spring(response: 0.4, dampingFraction: 0.55), value: isOn)
             }
-            .padding(.horizontal, 10)
-            .padding(.vertical, 8)
-            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(.horizontal, 11)
+            .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
             .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.small + 2, style: .continuous)
-                    .fill(isOn ? Theme.Brand.accent.opacity(0.13) : Theme.Surface.well.opacity(hovering ? 1.0 : 0.7))
+                RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
+                    .fill(isOn
+                          ? (hovering ? Theme.Surface.selection : Theme.Surface.on)
+                          : (hovering ? Theme.Surface.well : Theme.Surface.card))
             )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.small + 2, style: .continuous)
-                    .strokeBorder(isOn ? Theme.Brand.accent.opacity(0.35) : Theme.Surface.stroke, lineWidth: 1)
-            )
-            .foregroundStyle(isOn ? Color.primary : Theme.TextColor.secondary)
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.small + 2))
+            .foregroundStyle(isOn ? Theme.TextColor.primary : Theme.TextColor.secondary)
+            .opacity(isEnabled ? 1 : 0.5)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(PressableStyle(scale: 0.97))
         .onHover { hovering = $0 }
         .animation(Theme.Motion.hover, value: hovering)
+        .animation(Theme.Motion.state, value: isOn)
         .accessibilityLabel(title)
         .accessibilityValue(isOn ? "On" : "Off")
         .accessibilityAddTraits(.isToggle)

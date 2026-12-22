@@ -88,7 +88,7 @@ ENGINE_REGISTRY: dict[str, EngineInfo] = {
     "whisperkit": EngineInfo(
         id="whisperkit",
         name="WhisperKit",
-        description="On-device Whisper through a small server on this Mac, 99 languages",
+        description="On-device Whisper through a server on this Mac, 99 languages",
         factory=_create_whisperkit,
     ),
     "apple_speech": EngineInfo(

@@ -5,7 +5,6 @@ import AppKit
 
 struct AboutView: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.openWindow) private var openWindow
 
     static let bundledIcon: NSImage? = {
@@ -24,11 +23,11 @@ struct AboutView: View {
     var body: some View {
         ScrollView {
             VStack(spacing: Theme.Spacing.xl) {
-                hero
-                actionRow
-                creditsCard
-                authorCard
-                tutorialCard
+                hero.arrives(0, every: 0.06)
+                actionRow.arrives(1, every: 0.06)
+                creditsCard.arrives(2, every: 0.06)
+                authorCard.arrives(3, every: 0.06)
+                tutorialCard.arrives(4, every: 0.06)
             }
             .padding(.horizontal, Theme.Spacing.xxxl)
             .padding(.vertical, Theme.Spacing.xxxl)
@@ -52,27 +51,15 @@ struct AboutView: View {
                         .frame(width: 108, height: 108)
                         .shadow(color: .black.opacity(0.30), radius: 16, y: 7)
                 } else {
-                    ZStack {
-                        Circle()
-                            .fill(LinearGradient(
-                                colors: [Theme.Brand.accent.opacity(0.28), Theme.Brand.accent.opacity(0.04)],
-                                startPoint: .top,
-                                endPoint: .bottom
-                            ))
-                            .frame(width: 116, height: 116)
-                        Image(systemName: "waveform.badge.mic")
-                            .font(.system(size: 52, weight: .regular))
-                            .foregroundStyle(.primary)
-                            .symbolRenderingMode(.hierarchical)
-                            .modifier(BreatheIfMotionAllowed(reduceMotion: reduceMotion))
-                    }
+                    VoiceMark(height: 64)
+                        .frame(width: 108, height: 108)
                 }
             }
             .accessibilityHidden(true)
 
             VStack(spacing: Theme.Spacing.xs) {
                 Text("Local Whisper")
-                    .font(Theme.Typography.title)
+                    .font(Theme.Typography.plex(26, .light, .largeTitle))
                 Text(versionLine)
                     .font(Theme.Typography.mono)
                     .foregroundStyle(Theme.TextColor.secondary)
@@ -106,7 +93,7 @@ struct AboutView: View {
             } label: {
                 Label("GitHub", systemImage: "chevron.left.forwardslash.chevron.right")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.ink)
             .controlSize(.large)
 
             Button {
@@ -114,7 +101,7 @@ struct AboutView: View {
             } label: {
                 Label("Releases", systemImage: "tag")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.ink)
             .controlSize(.large)
 
             Button {
@@ -122,7 +109,7 @@ struct AboutView: View {
             } label: {
                 Label("Website", systemImage: "globe")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.ink)
             .controlSize(.large)
         }
     }
@@ -131,7 +118,10 @@ struct AboutView: View {
 
     private var creditsCard: some View {
         VStack(alignment: .leading, spacing: 0) {
-            sectionLabel("Built on", icon: "shippingbox.fill")
+            Text("Built on")
+                .font(Theme.Typography.headline)
+                .accessibilityAddTraits(.isHeader)
+                .padding(.bottom, Theme.Spacing.m)
             VStack(alignment: .leading, spacing: Theme.Spacing.m) {
                 creditCategory(title: "Speech", entries: [
                     ("Parakeet-TDT",     "NVIDIA NeMo",  "https://huggingface.co/nvidia/parakeet-tdt-0.6b-v3"),
@@ -150,11 +140,15 @@ struct AboutView: View {
                     .foregroundStyle(Theme.TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                     .textSelection(.enabled)
-                Divider().padding(.vertical, 2)
+                creditDivider
                 creditCategory(title: "Grammar", entries: [
                     ("Apple Foundation Models", "developer.apple.com", "https://developer.apple.com/documentation/foundationmodels"),
                     ("Ollama",    "ollama.com",   "https://ollama.com"),
                     ("LM Studio", "lmstudio.ai",  "https://lmstudio.ai"),
+                ])
+                creditDivider
+                creditCategory(title: "Type", entries: [
+                    ("IBM Plex Sans", "IBM, SIL Open Font License", "https://github.com/IBM/plex"),
                 ])
             }
         }
@@ -163,43 +157,18 @@ struct AboutView: View {
         .cardSurface()
     }
 
-    private func sectionLabel(_ text: String, icon: String) -> some View {
-        HStack(spacing: 6) {
-            Image(systemName: icon)
-                .foregroundStyle(Theme.TextColor.secondary)
-                .symbolRenderingMode(.hierarchical)
-            Text(text)
-                .font(Theme.Typography.captionEmphasized)
-                .foregroundStyle(Theme.TextColor.secondary)
-                .textCase(.uppercase)
-        }
-        .padding(.bottom, Theme.Spacing.m)
+    private var creditDivider: some View {
+        Rectangle().fill(Theme.Surface.divider).frame(height: 1).padding(.vertical, 2)
     }
 
     private func creditCategory(title: String, entries: [(String, String, String)]) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
+        VStack(alignment: .leading, spacing: 2) {
             Text(title)
                 .font(Theme.Typography.captionEmphasized)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Theme.TextColor.secondary)
             ForEach(entries, id: \.0) { (name, attribution, url) in
-                HStack(spacing: Theme.Spacing.s) {
-                    Text(name)
-                        .font(Theme.Typography.body)
-                    Text("·").foregroundStyle(Theme.TextColor.tertiary)
-                    Text(attribution)
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(Theme.TextColor.secondary)
-                    Spacer()
-                    Button {
-                        openExternal(url)
-                    } label: {
-                        Image(systemName: "arrow.up.forward.app")
-                            .foregroundStyle(Theme.TextColor.secondary)
-                    }
-                    .buttonStyle(.plain)
+                CreditRow(name: name, attribution: attribution) { openExternal(url) }
                     .help(url)
-                    .accessibilityLabel("Open \(name) website")
-                }
             }
         }
     }
@@ -208,10 +177,6 @@ struct AboutView: View {
 
     private var authorCard: some View {
         HStack(spacing: Theme.Spacing.l - 2) {
-            Image(systemName: "person.crop.circle")
-                .font(.system(size: 36))
-                .foregroundStyle(Theme.TextColor.secondary)
-                .symbolRenderingMode(.hierarchical)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Made by Soroush Yousefpour")
                     .font(Theme.Typography.bodyEmphasized)
@@ -223,7 +188,7 @@ struct AboutView: View {
             Button("gabrimatic.info") {
                 openExternal("https://gabrimatic.info")
             }
-            .buttonStyle(.link)
+            .buttonStyle(.inkLink)
         }
         .padding(Theme.Spacing.l)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -234,10 +199,7 @@ struct AboutView: View {
 
     private var tutorialCard: some View {
         HStack(spacing: Theme.Spacing.m) {
-            Image(systemName: "play.circle.fill")
-                .font(.title2)
-                .foregroundStyle(Theme.Brand.accent)
-                .symbolRenderingMode(.hierarchical)
+            SectionIcon(symbol: "play.fill", isActive: true, diameter: 32, fontSize: 12)
             VStack(alignment: .leading, spacing: 2) {
                 Text("Replay tutorial")
                     .font(Theme.Typography.bodyEmphasized)
@@ -249,7 +211,7 @@ struct AboutView: View {
             Button("Replay") {
                 openWindow(id: AppWindowID.onboarding)
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.ink)
         }
         .padding(Theme.Spacing.l - 2)
         .frame(maxWidth: .infinity, alignment: .leading)
@@ -262,13 +224,37 @@ struct AboutView: View {
     }
 }
 
-private struct BreatheIfMotionAllowed: ViewModifier {
-    let reduceMotion: Bool
-    func body(content: Content) -> some View {
-        if reduceMotion {
-            content
-        } else {
-            content.symbolEffect(.breathe)
+/// The whole row opens the project; its arrow leans out on hover.
+private struct CreditRow: View {
+    let name: String
+    let attribution: String
+    let open: () -> Void
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var hovering = false
+
+    var body: some View {
+        Button(action: open) {
+            HStack(spacing: Theme.Spacing.s) {
+                Text(name)
+                    .font(Theme.Typography.body)
+                Text(attribution)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                Spacer()
+                Image(systemName: "arrow.up.right")
+                    .font(.system(size: 10, weight: .medium))
+                    .foregroundStyle(hovering ? Theme.TextColor.primary : Theme.TextColor.tertiary)
+                    .offset(x: hovering && !reduceMotion ? 2 : 0, y: hovering && !reduceMotion ? -2 : 0)
+            }
+            .padding(.horizontal, Theme.Spacing.s)
+            .frame(height: 26)
+            .background(hovering ? Theme.Surface.hover : .clear, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
         }
+        .buttonStyle(.pressable)
+        .padding(.horizontal, -Theme.Spacing.s)
+        .onHover { hovering = $0 }
+        .animation(Theme.Motion.hover, value: hovering)
+        .accessibilityLabel("Open \(name) website")
     }
 }

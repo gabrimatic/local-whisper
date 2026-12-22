@@ -57,8 +57,8 @@ struct GrammarPanel: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s + 2) {
             HStack(spacing: Theme.Spacing.s) {
                 Image(systemName: "cpu")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.Brand.accent)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .frame(width: 16)
                 Text("Backend")
                     .font(Theme.Typography.sectionHeader)
@@ -68,7 +68,6 @@ struct GrammarPanel: View {
             VStack(spacing: Theme.Spacing.s) {
                 ChoiceCard(
                     icon: "sparkles",
-                    tint: Theme.Brand.sky,
                     title: "Apple Intelligence",
                     subtitle: "On-device Foundation Models. Requires macOS 26+ with Apple Intelligence enabled.",
                     isSelected: appState.config.grammar.backend == "apple_intelligence",
@@ -78,7 +77,6 @@ struct GrammarPanel: View {
                 }
                 ChoiceCard(
                     icon: "shippingbox.fill",
-                    tint: Theme.Brand.accent,
                     title: "Ollama",
                     subtitle: "An LLM served by the Ollama app, on this Mac or another computer you choose.",
                     isSelected: appState.config.grammar.backend == "ollama"
@@ -87,7 +85,6 @@ struct GrammarPanel: View {
                 }
                 ChoiceCard(
                     icon: "server.rack",
-                    tint: Theme.Brand.accent,
                     title: "LM Studio",
                     subtitle: "LM Studio's OpenAI-compatible server, on this Mac or another computer you choose.",
                     isSelected: appState.config.grammar.backend == "lm_studio"
@@ -200,7 +197,7 @@ struct OllamaSection: View {
                     lastAutoFetched = ""
                     Task { await autoFetchIfNeeded() }
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 260)
             }
 
@@ -215,7 +212,7 @@ struct OllamaSection: View {
                     appState.config.ollama.checkUrl = trimmed
                     appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "check_url", value: trimmed)
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 260)
             }
 
@@ -244,14 +241,14 @@ struct OllamaSection: View {
                             appState.config.ollama.model = value
                             appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "model", value: value)
                         }
-                        .textFieldStyle(.roundedBorder)
+                        .inkField()
                         .frame(width: 210)
                     }
                     Button(fetching ? "Fetching…" : "Refresh") {
                         lastAutoFetched = ""
                         Task { await fetchModels() }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .disabled(fetching)
                 }
@@ -274,7 +271,7 @@ struct OllamaSection: View {
                                 appState.config.ollama.numCtx = v
                                 appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "num_ctx", value: v)
                             }
-                            .textFieldStyle(.roundedBorder)
+                            .inkField()
                             .frame(width: 100)
                         }
 
@@ -286,7 +283,7 @@ struct OllamaSection: View {
                                 appState.config.ollama.keepAlive = v
                                 appState.ipcClient?.sendConfigUpdate(section: "ollama", key: "keep_alive", value: v)
                             }
-                            .textFieldStyle(.roundedBorder)
+                            .inkField()
                             .frame(width: 100)
                         }
 
@@ -371,7 +368,7 @@ struct OllamaSection: View {
     private var connectionRow: some View {
         HStack(spacing: Theme.Spacing.s) {
             if fetching {
-                ProgressView().controlSize(.small)
+                InkSpinner()
                 Text("Checking server…")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.TextColor.secondary)
@@ -478,7 +475,7 @@ struct LMStudioSection: View {
                     lastAutoFetched = ""
                     Task { await autoFetchIfNeeded() }
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 260)
             }
 
@@ -493,7 +490,7 @@ struct LMStudioSection: View {
                     appState.config.lmStudio.checkUrl = trimmed
                     appState.ipcClient?.sendConfigUpdate(section: "lm_studio", key: "check_url", value: trimmed)
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 260)
             }
 
@@ -522,14 +519,14 @@ struct LMStudioSection: View {
                             appState.config.lmStudio.model = value
                             appState.ipcClient?.sendConfigUpdate(section: "lm_studio", key: "model", value: value)
                         }
-                        .textFieldStyle(.roundedBorder)
+                        .inkField()
                         .frame(width: 210)
                     }
                     Button(fetching ? "Fetching…" : "Refresh") {
                         lastAutoFetched = ""
                         Task { await fetchModels() }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .disabled(fetching)
                 }
@@ -616,7 +613,7 @@ struct LMStudioSection: View {
     private var connectionRow: some View {
         HStack(spacing: Theme.Spacing.s) {
             if fetching {
-                ProgressView().controlSize(.small)
+                InkSpinner()
                 Text("Checking server…")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.TextColor.secondary)

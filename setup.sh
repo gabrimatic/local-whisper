@@ -440,11 +440,14 @@ if [[ -d "$SWIFT_UI_DIR" ]]; then
     <string>APPL</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
 </dict>
 </plist>
 PLIST
 
                 cp "$SCRIPT_DIR/src/whisper_voice/assets/LocalWhisper.icns" "$SWIFT_UI_DEST/Contents/Resources/AppIcon.icns"
+                cp -R "$SWIFT_UI_DIR/Resources/" "$APP_RES/"
                 log_ok "LocalWhisperUI built"
             else
                 log_warn "Build produced no binary. Service will run headless."

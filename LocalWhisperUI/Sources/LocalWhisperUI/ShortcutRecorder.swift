@@ -94,7 +94,6 @@ struct ShortcutRecorderField: View {
     }
     let description: String
     let icon: String
-    let tint: Color
     /// Current canonical value ("" = disabled).
     let value: String
     let defaultValue: String
@@ -111,7 +110,6 @@ struct ShortcutRecorderField: View {
         title: String,
         description: String,
         icon: String,
-        tint: Color,
         value: String,
         defaultValue: String,
         conflicts: @autoclosure @escaping () -> [String: String],
@@ -121,7 +119,6 @@ struct ShortcutRecorderField: View {
         self.title = title
         self.description = description
         self.icon = icon
-        self.tint = tint
         self.value = value
         self.defaultValue = defaultValue
         self.conflictsProvider = conflicts
@@ -131,6 +128,7 @@ struct ShortcutRecorderField: View {
 
     @Environment(AppState.self) private var appState
     @State private var isRecording = false
+    @State private var hovering = false
     @State private var errorText: String?
     @State private var monitor: Any?
     @State private var fieldID = UUID()
@@ -140,8 +138,7 @@ struct ShortcutRecorderField: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
             HStack(alignment: .center, spacing: Theme.Spacing.s) {
                 Image(systemName: icon)
-                    .foregroundStyle(tint)
-                    .symbolRenderingMode(.hierarchical)
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .frame(width: 18)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
@@ -175,10 +172,10 @@ struct ShortcutRecorderField: View {
                     }
                     .disabled(value.isEmpty)
                 } label: {
-                    Image(systemName: "ellipsis.circle")
+                    Image(systemName: "ellipsis")
                 }
                 .menuStyle(.button)
-                .buttonStyle(.borderless)
+                .buttonStyle(.inkQuiet)
                 .fixedSize()
                 .accessibilityLabel("\(title) shortcut options")
             }
@@ -192,42 +189,39 @@ struct ShortcutRecorderField: View {
     }
 
     private var recorderButton: some View {
-        Button {
+        let shape = RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
+        return Button {
             isRecording ? stopRecording() : startRecording()
         } label: {
-            HStack(spacing: 4) {
+            HStack(spacing: 5) {
                 if isRecording {
-                    Image(systemName: "record.circle")
-                        .foregroundStyle(Theme.Tone.danger.color)
-                    Text("Press shortcut…")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(Theme.TextColor.secondary)
+                    BlinkingCursor()
+                    Text("Press the keys")
+                        .font(Theme.Typography.captionEmphasized)
                 } else if value.isEmpty {
                     Text("Off")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(Theme.TextColor.secondary)
                 } else {
                     ForEach(Array(KeyboardGlyph.tokens(for: value).enumerated()), id: \.offset) { _, token in
-                        KeyCap(label: token)
+                        KeyCap(label: token, emphasis: true)
+                            .transition(.scale(scale: 0.6).combined(with: .opacity))
                     }
                 }
             }
             .padding(.horizontal, Theme.Spacing.s)
-            .padding(.vertical, 4)
-            .frame(minWidth: 110)
-            .background(
-                RoundedRectangle(cornerRadius: Theme.Radius.small)
-                    .fill(isRecording ? Theme.Surface.hover : Theme.Surface.well)
-            )
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.small)
-                    .strokeBorder(
-                        isRecording ? Theme.Tone.danger.color.opacity(0.6) : Theme.Surface.stroke,
-                        lineWidth: 1
-                    )
-            )
+            .frame(minWidth: 118, minHeight: 34)
+            .background(shape.fill(isRecording ? Theme.Surface.on : (hovering ? Theme.Surface.well : Theme.Surface.card)))
+            .overlay(shape.strokeBorder(
+                isRecording ? Theme.Brand.accent : (hovering ? Theme.Surface.controlStroke : Theme.Surface.stroke),
+                lineWidth: isRecording ? 1.5 : 1
+            ))
         }
-        .buttonStyle(.plain)
+        .buttonStyle(.pressable)
+        .onHover { hovering = $0 }
+        .animation(Theme.Motion.hover, value: hovering)
+        .motion(Theme.Motion.spring, value: isRecording)
+        .motion(Theme.Motion.spring, value: value)
         .help(isRecording
               ? "Press the new key combination, or Esc to cancel."
               : "Click, then press the new key combination.")
@@ -301,5 +295,19 @@ struct ShortcutRecorderField: View {
         errorText = nil
         stopRecording()
         onCommit(combo)
+    }
+}
+
+/// The text cursor, waiting for input.
+struct BlinkingCursor: View {
+    var body: some View {
+        TimelineView(.animation(minimumInterval: 1 / 20)) { context in
+            let t = context.date.timeIntervalSinceReferenceDate
+            Capsule(style: .circular)
+                .fill(Theme.Brand.accent)
+                .frame(width: 2.5, height: 15)
+                .opacity(0.55 + 0.45 * cos(t * 5.2))
+        }
+        .accessibilityHidden(true)
     }
 }

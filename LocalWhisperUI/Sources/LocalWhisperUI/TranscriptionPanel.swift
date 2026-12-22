@@ -61,8 +61,8 @@ struct ModelsSection: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s + 2) {
             HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.s) {
                 Image(systemName: "cpu")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.Brand.accent)
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .frame(width: 16)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 2) {
@@ -91,7 +91,7 @@ struct ModelsSection: View {
                 .cardSurface()
             } else {
                 VStack(spacing: Theme.Spacing.s) {
-                    ForEach(appState.engines) { engine in
+                    ForEach(Array(appState.engines.enumerated()), id: \.element.id) { index, engine in
                         EngineCard(
                             engine: engine,
                             download: appState.downloadStates[engine.id],
@@ -110,6 +110,7 @@ struct ModelsSection: View {
                             onToggleRemoteSetup: onToggleRemoteSetup,
                             onToggleModelLibrary: onToggleModelLibrary
                         )
+                        .arrives(index)
                     }
                 }
             }
@@ -256,6 +257,7 @@ private struct EngineCard: View {
     let onToggleModelLibrary: (() -> Void)?
 
     @Environment(AppState.self) private var appState
+    @State private var hovering = false
 
     private var activeDownload: DownloadProgress? {
         guard let download, download.isActive else { return nil }
@@ -273,7 +275,7 @@ private struct EngineCard: View {
             HStack(alignment: .center, spacing: Theme.Spacing.m) {
                 SectionIcon(
                     symbol: iconName,
-                    tint: engine.active ? Theme.Brand.accent : Theme.TextColor.secondary,
+                    isActive: engine.active && problem == nil,
                     diameter: 34,
                     fontSize: 15
                 )
@@ -288,7 +290,7 @@ private struct EngineCard: View {
                         Text(engine.description)
                             .font(Theme.Typography.caption)
                             .foregroundStyle(Theme.TextColor.secondary)
-                            .lineLimit(2)
+                            .lineLimit(3)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     metaLine
@@ -310,7 +312,12 @@ private struct EngineCard: View {
             .padding(Theme.Spacing.m)
 
             if let progress = activeDownload ?? finishedDownload {
-                DownloadProgressBar(progress: progress, subject: engine.name, showsBytes: engine.id != "apple_speech")
+                DownloadProgressBar(
+                    progress: progress,
+                    subject: engine.name,
+                    showsBytes: engine.id != "apple_speech",
+                    showsLine: false
+                )
                     .padding(.horizontal, Theme.Spacing.m)
                     .padding(.bottom, Theme.Spacing.m)
                     .padding(.top, -Theme.Spacing.xs)
@@ -340,18 +347,32 @@ private struct EngineCard: View {
                 .padding(.top, -Theme.Spacing.xs)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
-                .fill(engine.active ? Theme.Brand.accent.opacity(0.07) : Theme.Surface.card)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
-                .strokeBorder(
-                    engine.active ? Theme.Brand.accent.opacity(0.40) : Theme.Surface.stroke,
-                    lineWidth: 1
-                )
-        )
+        .background(cardShape.fill(engine.active ? Theme.Brand.accent.opacity(0.13) : Theme.Surface.card))
+        // The download runs along the card's own bottom edge.
+        .overlay(alignment: .bottom) {
+            if let progress = activeDownload {
+                InkLinearProgress(fraction: progress.knownFraction, height: 3)
+                    .transition(.opacity)
+                    .accessibilityElement()
+                    .accessibilityLabel("\(engine.name) download")
+                    .accessibilityValue(progress.knownFraction.map { "\(Int($0 * 100)) percent" } ?? "")
+            }
+        }
+        .clipShape(cardShape)
+        .overlay(cardShape.strokeBorder(
+            engine.active ? Theme.Brand.accent : (hovering ? Theme.Surface.controlStroke : Theme.Surface.stroke),
+            lineWidth: 1
+        ))
+        .onHover { hovering = $0 }
+        .animation(Theme.Motion.hover, value: hovering)
+        .motion(Theme.Motion.page, value: engine.active)
+        .motion(Theme.Motion.page, value: activeDownload == nil)
+        .motion(Theme.Motion.page, value: failure)
         .accessibilityElement(children: .contain)
+    }
+
+    private var cardShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous)
     }
 
     private var needsKey: Bool {
@@ -383,9 +404,9 @@ private struct EngineCard: View {
 
     /// One line: where the model runs, then the single most useful fact.
     private var metaLine: some View {
-        HStack(spacing: 4) {
+        HStack(alignment: .firstTextBaseline, spacing: 4) {
             Image(systemName: locationIcon)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 10, weight: .medium))
                 .accessibilityHidden(true)
             Text(locationText)
                 .font(Theme.Typography.captionEmphasized)
@@ -393,8 +414,8 @@ private struct EngineCard: View {
                 Text("· \(fact)")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.TextColor.secondary)
-                    .lineLimit(1)
-                    .truncationMode(.middle)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
             }
         }
         .foregroundStyle(engine.sendsAudioOffDevice ? Theme.Tone.warning.color : Theme.TextColor.secondary)
@@ -483,7 +504,7 @@ private struct EngineCard: View {
                         Image(systemName: "folder")
                             .font(.system(size: 11))
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.inkQuiet)
                     .help("Show in Finder")
                     .accessibilityLabel("Show \(engine.name) files in Finder")
                 }
@@ -556,21 +577,29 @@ private struct EngineCard: View {
     private var actionButtons: some View {
         if let d = activeDownload {
             if d.canCancel {
-                Button("Cancel") {
+                Button {
                     appState.cancelDownload(engine.id)
+                } label: {
+                    HStack(spacing: 6) {
+                        if let fraction = d.knownFraction {
+                            Text("\(Int(fraction * 100))%")
+                                .monospacedDigit()
+                                .foregroundStyle(Theme.TextColor.secondary)
+                        }
+                        Text("Cancel")
+                    }
                 }
-                .buttonStyle(.bordered)
+                .buttonStyle(.ink)
                 .controlSize(.small)
+                .accessibilityLabel("Cancel the \(engine.name) download")
                 .help("Stop this download and keep the current engine. It resumes from where it stopped next time.")
             } else {
-                ProgressView()
-                    .controlSize(.small)
+                InkSpinner()
                     .accessibilityLabel(d.phase == "verifying" ? "Checking the files" : "Loading the model")
             }
         } else if isSwitching || isRemoving {
             HStack(spacing: Theme.Spacing.xs + 2) {
-                ProgressView()
-                    .controlSize(.small)
+                InkSpinner()
                     .accessibilityHidden(true)
                 Text(busyLabel)
                     .font(Theme.Typography.caption)
@@ -582,25 +611,25 @@ private struct EngineCard: View {
                 setupButton
                 if problem != nil || (!engine.isReadyToUse && engine.serviceDownloads) {
                     Button(activeRetryLabel) { onRetryActive() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.inkPrimary)
                         .controlSize(.small)
                         .disabled(controlsDisabled)
                         .help(activeRetryLabel == "Try again"
                               ? "Asks the service to load \(engine.name) again."
                               : "Downloads the missing model files, then loads \(engine.name).")
                 }
-                Image(systemName: "checkmark.circle.fill")
-                    .font(.system(size: 18, weight: .semibold))
-                    .foregroundStyle(problem == nil ? Theme.Brand.accent : Theme.TextColor.secondary)
-                    .symbolRenderingMode(.hierarchical)
-                    .help("This engine is in use.")
-                    .accessibilityLabel("In use")
+                if problem == nil {
+                    ChoiceMark(isOn: true)
+                        .padding(.leading, Theme.Spacing.xs)
+                        .transition(.scale(scale: 0.3).combined(with: .opacity))
+                        .help("This engine is in use.")
+                }
             }
         } else if engine.isRemote {
             HStack(spacing: Theme.Spacing.xs) {
                 if engine.isConfiguredRemote {
                     Button(failure == nil ? "Use" : "Retry") { onSwitch(engine.id) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.ink)
                         .controlSize(.small)
                         .disabled(controlsDisabled)
                         .help("Checks the server, then switches dictation to it.")
@@ -611,7 +640,7 @@ private struct EngineCard: View {
             HStack(spacing: Theme.Spacing.xs) {
                 setupButton
                 Button(engine.hasUnusableModel ? "Use" : "Unavailable") {}
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .disabled(true)
                     .help(engine.message ?? "Not available on this Mac.")
@@ -620,7 +649,7 @@ private struct EngineCard: View {
             HStack(spacing: Theme.Spacing.xs) {
                 setupButton
                 Button(primaryLabel) { onSwitch(engine.id) }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .disabled(controlsDisabled)
                     .help(primaryHelp)
@@ -628,11 +657,10 @@ private struct EngineCard: View {
                     Button(role: .destructive) {
                         onRequestRemove(engine)
                     } label: {
-                        // Borderless buttons take the accent tint; removal reads as red.
                         Image(systemName: "trash")
-                            .foregroundStyle(Theme.Tone.danger.color)
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.inkQuiet)
+                    .controlSize(.small)
                     .disabled(controlsDisabled)
                     .help(engine.isAppleManaged ? "Stop reserving this language model." : "Remove this model's files from this Mac.")
                     .accessibilityLabel(engine.isAppleManaged ? "Release \(engine.name) language" : "Remove \(engine.name) model files")
@@ -648,18 +676,18 @@ private struct EngineCard: View {
         if engine.isRemote {
             if engine.isConfiguredRemote || remoteSetupOpen || engine.active {
                 Button(remoteSetupOpen ? "Hide settings" : "Edit") { onToggleRemoteSetup() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .help("Server address, API key and model.")
             } else {
                 Button("Set up") { onToggleRemoteSetup() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .help("Server address, API key and model.")
             }
         } else if engine.isModelLibrary, !engine.active, let onToggleModelLibrary {
             Button(modelLibraryOpen ? "Hide models" : "Choose model") { onToggleModelLibrary() }
-                .buttonStyle(.bordered)
+                .buttonStyle(.ink)
                 .controlSize(.small)
                 .help("Pick which model the library downloads and uses.")
         }

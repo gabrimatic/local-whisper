@@ -4,6 +4,8 @@ import SwiftUI
 
 struct OutputPanel: View {
     @Environment(AppState.self) private var appState
+    @State private var previewOpacity: Double?
+    @State private var isDraggingOpacity = false
 
     var body: some View {
         PanelScaffold(
@@ -35,6 +37,10 @@ struct OutputPanel: View {
             }
 
             if appState.config.ui.showOverlay {
+                PillPreview(
+                    opacity: previewOpacity ?? appState.config.ui.overlayOpacity,
+                    isLive: isDraggingOpacity
+                )
                 SettingRow(title: "Opacity") {
                     CommitSlider(
                         value: appState.config.ui.overlayOpacity,
@@ -43,6 +49,10 @@ struct OutputPanel: View {
                         onCommit: { v in
                             appState.config.ui.overlayOpacity = v
                             appState.ipcClient?.sendConfigUpdate(section: "ui", key: "overlay_opacity", value: v)
+                        },
+                        onPreview: { v, dragging in
+                            previewOpacity = v
+                            isDraggingOpacity = dragging
                         }
                     ) { v in
                         Text(String(format: "%.0f%%", v * 100)).monoStat(width: 44)
@@ -127,7 +137,7 @@ struct OutputPanel: View {
                     appState.config.backup.historyLimit = value
                     appState.ipcClient?.sendConfigUpdate(section: "backup", key: "history_limit", value: value)
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 64)
             }
         }

@@ -7,6 +7,8 @@ import SwiftUI
 @MainActor
 final class OverlayWindowController {
     private var panel: NSPanel?
+    private let presence = PillPresence()
+    private var closeTask: Task<Void, Never>?
     private let appState: AppState
     private var safetyHideTask: Task<Void, Never>?
     private var disconnectGraceTask: Task<Void, Never>?
@@ -79,7 +81,7 @@ final class OverlayWindowController {
         case .idle:
             return
         case .recording, .processing, .done, .error, .speaking:
-            if let panel, panel.isVisible {
+            if let panel, panel.isVisible, presence.isOpen {
                 panel.alphaValue = appState.config.ui.overlayOpacity
             } else {
                 showPanel()
@@ -88,11 +90,11 @@ final class OverlayWindowController {
     }
 
     private func createPanel() -> NSPanel {
-        // Sized to fit the pill plus shadow margin. The OverlayView is a
-        // 290-wide capsule, 46 tall, growing to about 66 for a three-line
-        // error; the rest is room for the drop shadow.
+        // Room for the widest pill (a three-line error) plus its shadow and
+        // the overshoot of its spring. The pill itself is as wide as its
+        // content.
         let panel = NSPanel(
-            contentRect: NSRect(x: 0, y: 0, width: 340, height: 110),
+            contentRect: NSRect(x: 0, y: 0, width: 460, height: 150),
             styleMask: [.borderless, .nonactivatingPanel],
             backing: .buffered,
             defer: true
@@ -109,9 +111,10 @@ final class OverlayWindowController {
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
         panel.animationBehavior = .none
+        panel.appearance = NSAppearance(named: .darkAqua)
 
         let hostingView = NSHostingView(
-            rootView: OverlayView(appState: appState)
+            rootView: OverlayView(appState: appState, presence: presence)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
                 .ignoresSafeArea()
         )
@@ -140,7 +143,8 @@ final class OverlayWindowController {
         }
 
         let x = visibleFrame.midX - panel.frame.width / 2
-        let y = visibleFrame.minY + visibleFrame.height * 0.22
+        // The pill's center sits 55 points above the 22% line.
+        let y = visibleFrame.minY + visibleFrame.height * 0.22 + 55 - panel.frame.height / 2
         panel.setFrameOrigin(NSPoint(x: x, y: y))
     }
 
@@ -199,7 +203,7 @@ final class OverlayWindowController {
         case .recording, .processing, .speaking:
             ensurePanelVisible()
         case .done, .error:
-            if panel?.isVisible != true {
+            if panel?.isVisible != true || !presence.isOpen {
                 showPanel()
             }
         case .idle:
@@ -212,7 +216,7 @@ final class OverlayWindowController {
             showPanel()
             return
         }
-        if !panel.isVisible || panel.alphaValue < 0.05 {
+        if !panel.isVisible || !presence.isOpen {
             showPanel()
             return
         }
@@ -278,39 +282,41 @@ final class OverlayWindowController {
             p = newPanel
         }
 
-        let target = appState.config.ui.overlayOpacity
+        // A show that arrives while the pill is closing wins.
+        closeTask?.cancel()
+        closeTask = nil
+
         if !p.isVisible {
-            // Reposition only on first show — once the pill is on screen,
-            // inter-phase transitions (recording → done) must not jump it.
+            // Reposition only on first show: once the pill is on screen,
+            // inter-phase transitions (recording to done) must not jump it.
             positionPanel(p)
-            p.alphaValue = 0
             p.orderFrontRegardless()
             lastVisibilityRepair = CACurrentMediaTime()
-            NSAnimationContext.runAnimationGroup { ctx in
-                ctx.duration = 0.18
-                ctx.timingFunction = CAMediaTimingFunction(name: .easeOut)
-                p.animator().alphaValue = target
+        }
+        // Already visible: just keep alpha aligned with the live opacity
+        // setting. Do NOT reposition or call orderFrontRegardless, that
+        // makes the pill flicker on every state_update.
+        p.alphaValue = appState.config.ui.overlayOpacity
+        if !presence.isMounted {
+            presence.isMounted = true
+            // The closed pill has to exist for a frame before it can open.
+            DispatchQueue.main.async { [presence] in
+                if presence.isMounted { presence.isOpen = true }
             }
         } else {
-            // Already visible: just keep alpha aligned with the live opacity
-            // setting. Do NOT reposition or call orderFrontRegardless — that
-            // makes the pill flicker on every state_update.
-            p.alphaValue = target
+            presence.isOpen = true
         }
     }
 
     private func hidePanel() {
-        guard let panel, panel.isVisible else { return }
-        NSAnimationContext.runAnimationGroup({ ctx in
-            ctx.duration = 0.16
-            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
-            panel.animator().alphaValue = 0
-        }, completionHandler: { [weak panel] in
-            Task { @MainActor in
-                // If a new show came in mid-fade, alpha is back up — leave the panel mounted.
-                guard let panel, panel.alphaValue < 0.05 else { return }
-                panel.orderOut(nil)
-            }
-        })
+        guard let panel, panel.isVisible, closeTask == nil else { return }
+        presence.isOpen = false
+        closeTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(OverlayTiming.closeTime))
+            guard let self, !Task.isCancelled else { return }
+            self.presence.isMounted = false
+            panel.orderOut(nil)
+            self.closeTask = nil
+        }
     }
 }

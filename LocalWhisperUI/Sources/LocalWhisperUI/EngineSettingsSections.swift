@@ -72,19 +72,15 @@ struct DownloadedModelsRow: View {
                                     .monospacedDigit()
                             }
                             if inUse(model) {
-                                Text("In use")
-                                    .font(Theme.Typography.captionEmphasized)
-                                    .foregroundStyle(Theme.Brand.accent)
+                                StatusPill(text: "In use", tone: .accent)
                             }
                             Spacer(minLength: Theme.Spacing.s)
                             if appState.isRemovingModel(engine: engineID, model: model.id) {
-                                ProgressView()
-                                    .controlSize(.small)
+                                InkSpinner()
                                     .accessibilityLabel("Removing \(model.name)")
                             } else {
                                 Button("Remove", role: .destructive) { removalTarget = model }
-                                    .buttonStyle(.borderless)
-                                    .foregroundStyle(inUse(model) ? Theme.TextColor.tertiary : Theme.Tone.danger.color)
+                                    .buttonStyle(.inkQuiet)
                                     .controlSize(.small)
                                     .disabled(inUse(model) || appState.connectionState != .connected)
                                     .help(inUse(model)
@@ -153,7 +149,7 @@ struct ParakeetSection: View {
                     appState.config.parakeet.model = trimmed
                     appState.commitModelField(section: "parakeet_v3", key: "model", value: trimmed)
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 280)
             }
 
@@ -220,7 +216,7 @@ struct ParakeetSection: View {
                                 Text("Greedy (fast)").tag("greedy")
                                 Text("Beam (slower, slight quality gain)").tag("beam")
                             }
-                            .pickerStyle(.menu)
+                            .inkMenuPicker()
                             .fixedSize()
                         }
 
@@ -383,7 +379,7 @@ struct Qwen3Section: View {
                     }
                     Text("Custom model or folder").tag("custom")
                 }
-                .pickerStyle(.menu)
+                .inkMenuPicker()
                 .fixedSize()
                 .disabled(appState.isEngineOperationInFlight)
             }
@@ -403,7 +399,7 @@ struct Qwen3Section: View {
                         appState.config.qwen3Asr.model = trimmed
                         appState.commitModelField(section: "qwen3_asr", key: "model", value: trimmed)
                     }
-                    .textFieldStyle(.roundedBorder)
+                    .inkField()
                     .frame(width: 280)
                 }
             }
@@ -679,7 +675,7 @@ struct LanguagePicker: View {
                 }
             }
         }
-        .pickerStyle(.menu)
+        .inkMenuPicker()
         .fixedSize()
     }
 }
@@ -725,7 +721,7 @@ struct MLXSection: View {
                     Divider()
                     Text("Custom model or folder").tag("custom")
                 }
-                .pickerStyle(.menu)
+                .inkMenuPicker()
                 .fixedSize()
                 // The service takes one model change at a time.
                 .disabled(isActive && appState.isEngineOperationInFlight)
@@ -752,7 +748,7 @@ struct MLXSection: View {
                         appState.config.mlx.model = trimmed
                         appState.commitModelField(section: "mlx", key: "model", value: trimmed)
                     }
-                    .textFieldStyle(.roundedBorder)
+                    .inkField()
                     .frame(width: 280)
                 }
             }
@@ -947,7 +943,7 @@ struct AppleSpeechSection: View {
                     ) { value in
                         setLocale(value)
                     }
-                    .textFieldStyle(.roundedBorder)
+                    .inkField()
                     .frame(width: 140)
                 } else {
                     Picker("Language", selection: Binding(
@@ -963,7 +959,7 @@ struct AppleSpeechSection: View {
                             }
                         }
                     }
-                    .pickerStyle(.menu)
+                    .inkMenuPicker()
                     .fixedSize()
                     .disabled(appState.isEngineOperationInFlight)
                 }
@@ -1055,7 +1051,7 @@ struct WhisperKitSection: View {
                     }
                     Text("Custom").tag("custom")
                 }
-                .pickerStyle(.menu)
+                .inkMenuPicker()
                 .fixedSize()
                 .disabled(appState.isEngineOperationInFlight)
             }
@@ -1067,7 +1063,7 @@ struct WhisperKitSection: View {
                     appState.config.whisper.model = trimmed
                     appState.commitModelField(section: "whisper", key: "model", value: trimmed)
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 280)
             }
 
@@ -1106,7 +1102,7 @@ struct WhisperKitSection: View {
                         }
                     }
                 }
-                .pickerStyle(.menu)
+                .inkMenuPicker()
                 .fixedSize()
             }
 
@@ -1212,7 +1208,7 @@ struct WhisperKitSection: View {
                                 Text("Dictation").tag("dictation")
                                 Text("Custom").tag("custom")
                             }
-                            .pickerStyle(.menu)
+                            .inkMenuPicker()
                             .fixedSize()
                         }
 
@@ -1226,7 +1222,7 @@ struct WhisperKitSection: View {
                                 }
                                 .font(Theme.Typography.body)
                                 .frame(height: 60)
-                                .overlay(RoundedRectangle(cornerRadius: 4).stroke(Theme.Surface.stroke))
+                                .inkEditor()
                             }
                         }
                     }
@@ -1262,7 +1258,7 @@ struct WhisperKitSection: View {
                             ) { value in
                                 commitAddress(value, key: "url")
                             }
-                            .textFieldStyle(.roundedBorder)
+                            .inkField()
                             .frame(width: 260)
                         }
 
@@ -1278,7 +1274,7 @@ struct WhisperKitSection: View {
                             ) { value in
                                 commitAddress(value, key: "check_url")
                             }
-                            .textFieldStyle(.roundedBorder)
+                            .inkField()
                             .frame(width: 260)
                         }
 

@@ -83,7 +83,7 @@ struct VocabularyPanel: View {
             WideRow {
                 HStack(spacing: Theme.Spacing.s) {
                     Image(systemName: "magnifyingglass").foregroundStyle(Theme.TextColor.secondary).accessibilityHidden(true)
-                    TextField("Search rules", text: $searchText)
+                    TextField("Search rules", text: $searchText, prompt: .fieldHint("Search rules"))
                         .textFieldStyle(.plain)
                         .autocorrectionDisabled()
                     if !searchText.isEmpty {
@@ -97,12 +97,8 @@ struct VocabularyPanel: View {
                         .accessibilityLabel("Clear search")
                     }
                 }
-                .padding(Theme.Spacing.s)
-                .background(Theme.Surface.well, in: RoundedRectangle(cornerRadius: Theme.Radius.small + 2))
-                .overlay(
-                    RoundedRectangle(cornerRadius: Theme.Radius.small + 2)
-                        .strokeBorder(Theme.Surface.stroke, lineWidth: 1)
-                )
+                .padding(.vertical, 3)
+                .inkField()
             }
 
             if filteredRules.isEmpty {
@@ -122,24 +118,30 @@ struct VocabularyPanel: View {
                 let rules = filteredRules
                 LazyVStack(spacing: 0) {
                     ForEach(Array(rules.enumerated()), id: \.element.key) { index, rule in
-                        RuleRow(
-                            spoken: rule.key,
-                            replacement: rule.value,
-                            onEdit: {
-                                // Load into the editor row for tweaking. Focusing
-                                // the field also scrolls the add card into view.
-                                newSpoken = rule.key
-                                newReplacement = rule.value
-                                editingOriginalKey = rule.key
-                                addFocus = .replacement
-                            },
-                            onRemove: { removeRule(rule.key) }
-                        )
-                        if index < rules.count - 1 {
-                            RowDivider()
+                        VStack(spacing: 0) {
+                            RuleRow(
+                                spoken: rule.key,
+                                replacement: rule.value,
+                                onEdit: {
+                                    // Load into the editor row for tweaking. Focusing
+                                    // the field also scrolls the add card into view.
+                                    newSpoken = rule.key
+                                    newReplacement = rule.value
+                                    editingOriginalKey = rule.key
+                                    addFocus = .replacement
+                                },
+                                onRemove: { removeRule(rule.key) }
+                            )
+                            if index < rules.count - 1 {
+                                RowDivider()
+                            }
                         }
+                        .transition(.opacity)
                     }
                 }
+                // Rows make room for a new rule and close up after a removed
+                // one. Searching changes the list at once.
+                .motion(Theme.Motion.page, value: appState.config.replacements.rules.count)
             }
         }
     }
@@ -159,8 +161,8 @@ struct VocabularyPanel: View {
         ) {
             WideRow {
                 HStack(spacing: Theme.Spacing.s) {
-                    TextField("Spoken form", text: $newSpoken)
-                        .textFieldStyle(.roundedBorder)
+                    TextField("Spoken form", text: $newSpoken, prompt: .fieldHint("Spoken form"))
+                        .inkField()
                         .focused($addFocus, equals: .spoken)
                         .autocorrectionDisabled()
                         .onSubmit {
@@ -170,12 +172,12 @@ struct VocabularyPanel: View {
                         .font(.caption2)
                         .foregroundStyle(Theme.TextColor.tertiary)
                         .accessibilityHidden(true)
-                    TextField("Replacement (empty = remove word)", text: $newReplacement)
-                        .textFieldStyle(.roundedBorder)
+                    TextField("Replacement (empty = remove word)", text: $newReplacement, prompt: .fieldHint("Replacement (empty = remove word)"))
+                        .inkField()
                         .focused($addFocus, equals: .replacement)
                         .onSubmit { commitNewRule() }
                     Button(isEditingExisting ? "Save" : "Add") { commitNewRule() }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.inkPrimary)
                         .keyboardShortcut(.defaultAction)
                         .disabled(!canSubmit)
                 }
@@ -193,8 +195,8 @@ struct VocabularyPanel: View {
         ) {
             WideRow {
                 HStack(spacing: Theme.Spacing.s) {
-                    TextField("Type a sample sentence…", text: $testInput)
-                        .textFieldStyle(.roundedBorder)
+                    TextField("Type a sample sentence…", text: $testInput, prompt: .fieldHint("Type a sample sentence…"))
+                        .inkField()
                         .autocorrectionDisabled()
                         .onSubmit { runTest() }
                     Button("Test") { runTest() }
@@ -392,41 +394,40 @@ private struct RuleRow: View {
         HStack(spacing: Theme.Spacing.m - 2) {
             Text(spoken)
                 .font(Theme.Typography.mono)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Theme.TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
                 .frame(minWidth: 80, alignment: .leading)
             Image(systemName: "arrow.right")
-                .font(.caption2)
-                .foregroundStyle(Theme.TextColor.tertiary)
+                .font(.system(size: 10, weight: .medium))
+                .foregroundStyle(hovering ? Theme.TextColor.primary : Theme.TextColor.tertiary)
+                .offset(x: hovering ? 2 : 0)
                 .accessibilityLabel("becomes")
             Text(replacement.isEmpty ? "removed" : replacement)
                 .font(Theme.Typography.body)
                 .italic(replacement.isEmpty)
-                .foregroundStyle(replacement.isEmpty ? Theme.TextColor.secondary : Color.primary)
+                .foregroundStyle(replacement.isEmpty ? Theme.TextColor.secondary : Theme.TextColor.primary)
                 .lineLimit(1)
                 .truncationMode(.tail)
             Spacer()
             HStack(spacing: Theme.Spacing.xs + 2) {
                 Button(action: onEdit) {
-                    Image(systemName: "pencil.circle.fill")
-                        .foregroundStyle(Theme.TextColor.secondary)
-                        .symbolRenderingMode(.hierarchical)
+                    Image(systemName: "pencil")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.inkQuiet)
+                .controlSize(.small)
                 .help("Edit rule for \"\(spoken)\".")
                 .accessibilityLabel("Edit replacement for \(spoken)")
                 Button(action: onRemove) {
-                    Image(systemName: "minus.circle.fill")
-                        .foregroundStyle(Theme.Tone.danger.color)
-                        .symbolRenderingMode(.hierarchical)
+                    Image(systemName: "trash")
                 }
-                .buttonStyle(.plain)
+                .buttonStyle(.inkQuiet)
+                .controlSize(.small)
                 .help("Remove rule for \"\(spoken)\".")
                 .accessibilityLabel("Remove replacement for \(spoken)")
             }
             // Always present (keyboard / VoiceOver reachable), emphasized on hover.
-            .opacity(hovering ? 1.0 : 0.45)
+            .opacity(hovering ? 1.0 : 0.6)
         }
         .padding(.horizontal, Theme.Spacing.l)
         .padding(.vertical, 8)

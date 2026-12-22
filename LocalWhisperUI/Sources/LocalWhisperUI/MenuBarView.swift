@@ -14,6 +14,7 @@ struct MenuBarPanel: View {
     @State private var copiedEntryID: String?
     /// A remote or large-download switch waiting on a yes inside the panel.
     @State private var pendingGate: EngineSwitchGate?
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private static let panelWidth: CGFloat = 336
     private static let recentCount = 5
@@ -46,6 +47,7 @@ struct MenuBarPanel: View {
                 }
                 .padding(.horizontal, Theme.Spacing.l)
                 .padding(.bottom, Theme.Spacing.m)
+                .transition(reduceMotion ? .opacity : .opacity.combined(with: .offset(y: -8)))
             }
 
             PanelDivider()
@@ -60,6 +62,7 @@ struct MenuBarPanel: View {
                 .padding(.vertical, Theme.Spacing.s + 2)
         }
         .frame(width: Self.panelWidth)
+        .background(PanelGround())
         .background(
             WindowAccessor { window in
                 if panelWindow !== window { panelWindow = window }
@@ -74,24 +77,20 @@ struct MenuBarPanel: View {
     // MARK: - Header
 
     private var header: some View {
-        HStack(spacing: Theme.Spacing.s + 1) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 7, style: .continuous)
-                    .fill(Theme.Brand.accent.opacity(0.14))
-                Image(systemName: "waveform")
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(Theme.Brand.accent)
-            }
-            .frame(width: 26, height: 26)
-            .accessibilityHidden(true)
+        HStack(alignment: .center, spacing: Theme.Spacing.s + 1) {
+            VoiceMark(height: 17)
 
             Text("Local Whisper")
-                .font(Font.system(.body, design: .rounded).weight(.semibold))
+                .font(Theme.Typography.headline)
                 .accessibilityAddTraits(.isHeader)
 
             Spacer(minLength: 0)
 
-            StatusPill(text: connectionPillText, tone: connectionPillTone)
+            Text(connectionPillText)
+                .font(Theme.Typography.captionEmphasized)
+                .foregroundStyle(connectionPillTone == .danger ? Theme.Tone.danger.color : Theme.TextColor.secondary)
+                .contentTransition(.opacity)
+                .animation(Theme.Motion.state, value: connectionPillText)
         }
     }
 
@@ -117,16 +116,8 @@ struct MenuBarPanel: View {
     private var connectionPillTone: Theme.Tone {
         switch appState.connectionState {
         case .connecting:   return .neutral
-        case .disconnected: return .warning
-        case .connected:
-            switch appState.phase {
-            case .idle:       return appState.activeEngineProblem == nil ? .success : .warning
-            case .recording:  return .danger
-            case .processing: return .info
-            case .done:       return .success
-            case .error:      return .warning
-            case .speaking:   return .accent
-            }
+        case .disconnected: return .danger
+        case .connected:    return appState.phase == .error ? .danger : .neutral
         }
     }
 
@@ -202,6 +193,7 @@ struct MenuBarPanel: View {
                         .truncationMode(.tail)
                 }
                 .menuStyle(.button)
+                .buttonStyle(.ink)
                 .controlSize(.small)
                 .fixedSize(horizontal: false, vertical: true)
                 .disabled(!appState.canStartEngineChange)
@@ -228,6 +220,7 @@ struct MenuBarPanel: View {
                         .truncationMode(.tail)
                 }
                 .menuStyle(.button)
+                .buttonStyle(.ink)
                 .controlSize(.small)
                 .fixedSize(horizontal: false, vertical: true)
                 .disabled(appState.connectionState != .connected)
@@ -373,9 +366,8 @@ struct MenuBarPanel: View {
     private var recentSection: some View {
         VStack(alignment: .leading, spacing: 2) {
             HStack {
-                Text("RECENT")
+                Text("Recent")
                     .font(Theme.Typography.captionEmphasized)
-                    .kerning(0.8)
                     .foregroundStyle(Theme.TextColor.secondary)
                     .accessibilityLabel("Recent transcriptions")
                     .accessibilityAddTraits(.isHeader)
@@ -423,10 +415,9 @@ struct MenuBarPanel: View {
             Button {
                 openSettings(section: nil)
             } label: {
-                Label("Settings…", systemImage: "gearshape.fill")
-                    .font(Theme.Typography.bodyEmphasized)
+                Text("Settings…")
             }
-            .buttonStyle(.bordered)
+            .buttonStyle(.ink)
             .controlSize(.small)
             .keyboardShortcut(",", modifiers: .command)
 
@@ -473,11 +464,13 @@ struct MenuBarPanel: View {
                     closePanel()
                 }
             } label: {
-                Image(systemName: "ellipsis.circle")
+                Image(systemName: "ellipsis")
                     .font(.system(size: 13, weight: .medium))
+                    .frame(width: 12, height: 14)
             }
             .menuStyle(.button)
-            .buttonStyle(.borderless)
+            .buttonStyle(.inkQuiet)
+            .controlSize(.small)
             .menuIndicator(.hidden)
             .fixedSize()
             .help("More actions")
@@ -562,15 +555,16 @@ private struct SwitchConfirmation: View {
                 Spacer(minLength: 0)
                 if let confirm = confirmLabel {
                     Button("Cancel") { onFinish(false) }
+                        .buttonStyle(.ink)
                         .controlSize(.small)
                         .keyboardShortcut(.cancelAction)
                     Button(confirm) { onFinish(true) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.inkPrimary)
                         .controlSize(.small)
                         .keyboardShortcut(.defaultAction)
                 } else {
                     Button("OK") { onFinish(false) }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.inkPrimary)
                         .controlSize(.small)
                         .keyboardShortcut(.defaultAction)
                 }
@@ -610,14 +604,14 @@ private struct SwitchConfirmation: View {
         switch gate {
         case .confirmRemote: return "globe"
         case .confirmDownload: return "arrow.down.circle"
-        default: return "exclamationmark.triangle.fill"
+        default: return "exclamationmark.triangle"
         }
     }
 
     private var tint: Color {
         switch gate {
-        case .confirmDownload: return Theme.Brand.sky
-        default: return Theme.Tone.warning.color
+        case .unavailable: return Theme.TextColor.primary
+        default: return Theme.Brand.accent
         }
     }
 }
@@ -629,53 +623,46 @@ private struct StatusHero: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     let onOpenSettings: (SettingsSection?) -> Void
 
-    @State private var rmsHistory: [Double] = Array(repeating: 0, count: 36)
-
     var body: some View {
         content
             .frame(maxWidth: .infinity, alignment: .leading)
-            .padding(Theme.Spacing.m)
-            .frame(minHeight: 58)
-            .background(Theme.Surface.well, in: RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous))
-            .overlay(
-                RoundedRectangle(cornerRadius: Theme.Radius.medium, style: .continuous)
-                    .strokeBorder(Theme.Surface.stroke, lineWidth: 1)
-            )
-            .animation(reduceMotion ? nil : Theme.Motion.state, value: appState.phase)
-            .onChange(of: appState.rmsLevel) { _, newValue in
-                recordRMS(newValue)
-            }
-            .onChange(of: appState.phase) { _, newPhase in
-                if newPhase == .recording { rmsHistory = Array(repeating: 0, count: 36) }
-            }
+            .padding(Theme.Spacing.l - 2)
+            .frame(minHeight: 90)
+            .background(Theme.Surface.card, in: RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+            .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.large, style: .continuous))
+            .motion(Theme.Motion.page, value: stage)
             // Contain, not combine: a combined element swallowed the Start
             // and Cancel buttons for VoiceOver.
             .accessibilityElement(children: .contain)
     }
 
+    /// What the hero is about. Recording, transcribing and the result are one
+    /// stage, so the voice morphs through them instead of being swapped.
+    private enum Stage { case offline, resting, live }
+
+    private var stage: Stage {
+        if appState.connectionState != .connected { return .offline }
+        return appState.phase == .idle ? .resting : .live
+    }
+
     @ViewBuilder
     private var content: some View {
-        if appState.connectionState != .connected {
-            disconnectedContent
-        } else {
-            switch appState.phase {
-            case .idle:       idleContent
-            case .recording:  recordingContent
-            case .processing: workingContent(icon: nil, label: appState.statusText.isEmpty ? "Transcribing…" : appState.statusText, sending: true)
-            case .speaking:   workingContent(icon: "speaker.wave.2.fill", label: appState.statusText.isEmpty ? "Speaking…" : appState.statusText, sending: false)
-            case .done:       doneContent
-            case .error:      errorContent
-            }
+        let swap: AnyTransition = reduceMotion
+            ? .opacity
+            : .asymmetric(insertion: .opacity.combined(with: .offset(y: 8)), removal: .opacity.combined(with: .offset(y: -8)))
+        switch stage {
+        case .offline: disconnectedContent.transition(swap)
+        case .resting: idleContent.transition(swap)
+        case .live:    LiveVoice().transition(swap)
         }
     }
 
     private var disconnectedContent: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             HStack(spacing: Theme.Spacing.m) {
-                Image(systemName: "bolt.slash.fill")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.Tone.warning.color)
-                    .symbolRenderingMode(.hierarchical)
+                Image(systemName: "bolt.slash")
+                    .font(.system(size: 16, weight: .medium))
+                    .foregroundStyle(Theme.TextColor.secondary)
                     .accessibilityHidden(true)
                 VStack(alignment: .leading, spacing: 1) {
                     Text(appState.connectionState == .connecting ? "Connecting to the service…" : "Service not running")
@@ -690,7 +677,7 @@ private struct StatusHero: View {
                     Button(appState.serviceStartState == .starting ? "Starting…" : "Start") {
                         appState.startService()
                     }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.inkPrimary)
                     .controlSize(.small)
                     .disabled(appState.serviceStartState == .starting)
                 }
@@ -698,7 +685,7 @@ private struct StatusHero: View {
             if case .failed(let reason) = appState.serviceStartState {
                 Text(reason)
                     .font(Theme.Typography.caption)
-                    .foregroundStyle(Theme.Tone.warning.color)
+                    .foregroundStyle(Theme.Tone.danger.color)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -736,41 +723,33 @@ private struct StatusHero: View {
     }
 
     private var readyContent: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.m) {
-            Image(systemName: "mic.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.Brand.accent)
-                .symbolRenderingMode(.hierarchical)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 3) {
-                Text(readyTitle)
-                    .font(Theme.Typography.bodyEmphasized)
-                    .lineLimit(2)
-                HStack(spacing: 4) {
-                    Text("Double-tap")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(Theme.TextColor.secondary)
-                    ForEach(Array(KeyboardGlyph.triggerTokens(for: appState.config.hotkey.key).enumerated()), id: \.offset) { _, token in
-                        KeyCap(label: token)
-                    }
-                    Text("to dictate")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(Theme.TextColor.secondary)
+        VStack(alignment: .leading, spacing: 7) {
+            Text(readyTitle)
+                .font(Theme.Typography.plex(17, .light, .title3))
+                .lineLimit(2)
+            HStack(spacing: 5) {
+                Text("Double-tap")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                ForEach(Array(KeyboardGlyph.triggerTokens(for: appState.config.hotkey.key).enumerated()), id: \.offset) { _, token in
+                    KeyCap(label: token)
                 }
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("Double-tap \(KeyboardGlyph.triggerName(for: appState.config.hotkey.key)) to dictate")
-                if let detail = appState.idleStatusDetail {
-                    Text(detail)
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(Theme.TextColor.secondary)
-                        .lineLimit(2)
-                        .fixedSize(horizontal: false, vertical: true)
-                }
-                if let host = appState.offDeviceHost {
-                    RemoteAudioMarker(text: "Recordings go to \(host)")
-                }
+                Text("to dictate")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
             }
-            Spacer(minLength: 0)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Double-tap \(KeyboardGlyph.triggerName(for: appState.config.hotkey.key)) to dictate")
+            if let detail = appState.idleStatusDetail {
+                Text(detail)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            if let host = appState.offDeviceHost {
+                RemoteAudioMarker(text: "Recordings go to \(host)")
+            }
         }
     }
 
@@ -786,15 +765,13 @@ private struct StatusHero: View {
     private func downloadContent(_ download: DownloadProgress) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs + 2) {
             HStack(spacing: Theme.Spacing.s) {
-                Image(systemName: "arrow.down.circle.fill")
-                    .foregroundStyle(Theme.Brand.sky)
-                    .accessibilityHidden(true)
                 Text(appState.targetName(download.target))
                     .font(Theme.Typography.bodyEmphasized)
                     .lineLimit(1)
                 Spacer(minLength: 0)
                 if download.canCancel {
                     Button("Cancel") { appState.cancelDownload(download.target) }
+                        .buttonStyle(.ink)
                         .controlSize(.small)
                         .help("Stop this download and keep the current engine.")
                 }
@@ -819,10 +796,9 @@ private struct StatusHero: View {
         let needsDownload = engine.map { !$0.downloaded && $0.serviceDownloads } ?? false
         let large = engine.flatMap { appState.downloadConsent(engineID: $0.id, name: $0.name, sizeBytes: $0.downloadSizeBytes) } != nil
         return HStack(alignment: .top, spacing: Theme.Spacing.m) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.Tone.warning.color)
-                .symbolRenderingMode(.hierarchical)
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.Tone.danger.color)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(engine?.name ?? "The speech engine") cannot transcribe")
@@ -837,17 +813,17 @@ private struct StatusHero: View {
                     if needsDownload && large {
                         // Big downloads confirm size and free space in Settings.
                         Button("Download…") { onOpenSettings(.transcription) }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.inkPrimary)
                             .controlSize(.small)
                     } else {
                         Button(needsDownload ? "Download" : "Try again") { appState.retryActiveEngine() }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(.inkPrimary)
                             .controlSize(.small)
                             .disabled(!appState.canStartEngineChange)
                     }
                     Button("Open Settings") { onOpenSettings(.transcription) }
-                        .buttonStyle(.link)
-                        .font(Theme.Typography.caption)
+                        .buttonStyle(.inkLink)
+                        .controlSize(.small)
                 }
             }
             Spacer(minLength: 0)
@@ -856,9 +832,7 @@ private struct StatusHero: View {
 
     private func busyContent(title: String) -> some View {
         HStack(alignment: .top, spacing: Theme.Spacing.m) {
-            ProgressView()
-                .controlSize(.small)
-                .accessibilityHidden(true)
+            InkSpinner()
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
                     .font(Theme.Typography.bodyEmphasized)
@@ -875,10 +849,9 @@ private struct StatusHero: View {
 
     private func problemContent(title: String, detail: String?, onDismiss: @escaping () -> Void, settings: SettingsSection?) -> some View {
         HStack(alignment: .top, spacing: Theme.Spacing.m) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.Tone.warning.color)
-                .symbolRenderingMode(.hierarchical)
+            Image(systemName: "exclamationmark.triangle")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.Tone.danger.color)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text(title)
@@ -894,8 +867,9 @@ private struct StatusHero: View {
                 }
                 if let settings {
                     Button("Open Settings") { onOpenSettings(settings) }
-                        .buttonStyle(.link)
-                        .font(Theme.Typography.caption)
+                        .buttonStyle(.inkLink)
+                        .controlSize(.small)
+                        .padding(.top, 3)
                 }
             }
             .accessibilityElement(children: .contain)
@@ -904,88 +878,69 @@ private struct StatusHero: View {
                 Image(systemName: "xmark")
                     .font(.system(size: 10, weight: .bold))
             }
-            .buttonStyle(.borderless)
+            .buttonStyle(.inkQuiet)
+            .controlSize(.small)
             .help("Dismiss")
             .accessibilityLabel("Dismiss")
         }
     }
 
-    // MARK: Active phases
+}
 
-    private var recordingContent: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-            HStack(spacing: Theme.Spacing.m) {
-                Image(systemName: "record.circle.fill")
-                    .font(.system(size: 15, weight: .semibold))
-                    .foregroundStyle(Theme.Tone.danger.color)
-                    .symbolRenderingMode(.hierarchical)
-                    .accessibilityHidden(true)
-                Text(formattedDuration)
-                    .font(Theme.Typography.monoLarge)
-                    .monospacedDigit()
-                    .numericTransition(reduceMotion)
-                    .accessibilityLabel("Recording, \(Int(appState.durationSeconds)) seconds")
-                WaveformBars(samples: rmsHistory)
-                    .frame(maxWidth: .infinity)
-                    .frame(height: 24)
-            }
-            if let host = appState.offDeviceHost {
-                RemoteAudioMarker(text: "Sent to \(host) when you stop")
-            }
-        }
-    }
+// MARK: - Live voice
 
-    private func workingContent(icon: String?, label: String, sending: Bool) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
-            HStack(spacing: Theme.Spacing.m) {
-                if let icon {
-                    Image(systemName: icon)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(Theme.Brand.accent)
-                        .symbolRenderingMode(.hierarchical)
-                        .accessibilityHidden(true)
-                } else {
-                    ProgressView()
-                        .controlSize(.small)
-                        .accessibilityHidden(true)
+/// The recording, the wait and the result, drawn by one voice: the wave runs
+/// above its words, then the cursor steps beside the result.
+private struct LiveVoice: View {
+    @Environment(AppState.self) private var appState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private static let metrics = VoiceMetrics(width: 272, wordsWidth: 236, height: 40)
+
+    private var phase: VoicePhase { VoicePhase(appState.phase) }
+    private var hasResult: Bool { phase == .done || phase == .failed }
+
+    var body: some View {
+        let layout = hasResult
+            ? AnyLayout(HStackLayout(alignment: .center, spacing: Theme.Spacing.m))
+            : AnyLayout(VStackLayout(alignment: .leading, spacing: 6))
+        layout {
+            VoiceView(phase: phase, rms: appState.rmsLevel, metrics: Self.metrics, opensFromCursor: true)
+                .frame(width: Self.metrics.extent(in: phase), alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                HStack(alignment: .firstTextBaseline) {
+                    Text(label)
+                        .font(hasResult ? Theme.Typography.headline : Theme.Typography.captionEmphasized)
+                        .foregroundStyle(hasResult ? Theme.TextColor.primary : Theme.TextColor.secondary)
+                        .lineLimit(hasResult ? 3 : 2)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .contentTransition(.opacity)
+                    Spacer(minLength: Theme.Spacing.s)
+                    if phase == .recording {
+                        Text(formattedDuration)
+                            .font(Theme.Typography.mono)
+                            .numericTransition(reduceMotion)
+                            .animation(.easeOut(duration: 0.2), value: formattedDuration)
+                            .accessibilityLabel("Recording, \(Int(appState.durationSeconds)) seconds")
+                    }
                 }
-                Text(label)
-                    .font(Theme.Typography.bodyEmphasized)
-                    .lineLimit(2)
-                Spacer(minLength: 0)
-            }
-            if sending, let host = appState.offDeviceHost {
-                RemoteAudioMarker(text: "Sending audio to \(host)")
+                if let host = appState.offDeviceHost, phase == .recording || phase == .transcribing {
+                    RemoteAudioMarker(text: phase == .recording ? "Sent to \(host) when you stop" : "Sending audio to \(host)")
+                }
             }
         }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .motion(Theme.Motion.page, value: appState.phase)
     }
 
-    private var doneContent: some View {
-        HStack(spacing: Theme.Spacing.m) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Theme.Tone.success.color)
-                .symbolRenderingMode(.hierarchical)
-                .accessibilityHidden(true)
-            Text(appState.doneStatusText.isEmpty ? "Copied!" : appState.doneStatusText)
-                .font(Theme.Typography.bodyEmphasized)
-                .lineLimit(2)
-            Spacer(minLength: 0)
-        }
-    }
-
-    private var errorContent: some View {
-        HStack(alignment: .top, spacing: Theme.Spacing.m) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(Theme.Tone.warning.color)
-                .symbolRenderingMode(.hierarchical)
-                .accessibilityHidden(true)
-            Text(errorLabel)
-                .font(Theme.Typography.bodyEmphasized)
-                .lineLimit(3)
-                .fixedSize(horizontal: false, vertical: true)
-            Spacer(minLength: 0)
+    private var label: String {
+        switch appState.phase {
+        case .idle:       return ""
+        case .recording:  return "Listening"
+        case .processing: return appState.statusText.isEmpty ? "Transcribing…" : appState.statusText
+        case .speaking:   return appState.statusText.isEmpty ? "Speaking…" : appState.statusText
+        case .done:       return appState.doneStatusText.isEmpty ? "Copied!" : appState.doneStatusText
+        case .error:      return errorLabel
         }
     }
 
@@ -1004,24 +959,6 @@ private struct StatusHero: View {
         if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
         return String(format: "%d:%02d", m, s)
     }
-
-    private func recordRMS(_ rms: Double) {
-        guard appState.phase == .recording else { return }
-        let normalized: Double
-        if rms <= 0.001 {
-            normalized = 0
-        } else {
-            normalized = max(0, min(1, log10(rms / 0.001) / 2.5))
-        }
-        var next = rmsHistory
-        next.append(normalized)
-        if next.count > 36 { next.removeFirst(next.count - 36) }
-        if reduceMotion {
-            rmsHistory = next
-        } else {
-            withAnimation(.smooth(duration: 0.15)) { rmsHistory = next }
-        }
-    }
 }
 
 // MARK: - Off-device marker
@@ -1033,35 +970,15 @@ struct RemoteAudioMarker: View {
     var body: some View {
         HStack(spacing: 4) {
             Image(systemName: "arrow.up.forward.circle")
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 10, weight: .medium))
                 .accessibilityHidden(true)
             Text(text)
                 .font(Theme.Typography.caption)
                 .lineLimit(1)
                 .truncationMode(.middle)
         }
-        .foregroundStyle(Theme.Tone.warning.color)
+        .foregroundStyle(Theme.TextColor.secondary)
         .accessibilityElement(children: .combine)
-    }
-}
-
-// MARK: - Waveform bars (menu panel hero)
-
-private struct WaveformBars: View {
-    let samples: [Double]
-
-    var body: some View {
-        GeometryReader { geo in
-            HStack(alignment: .center, spacing: 2) {
-                ForEach(Array(samples.enumerated()), id: \.offset) { index, value in
-                    Capsule()
-                        .fill(Theme.Brand.accent.opacity(0.35 + 0.65 * Double(index) / Double(max(1, samples.count - 1))))
-                        .frame(width: 2.5, height: max(2, geo.size.height * CGFloat(value)))
-                }
-            }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .trailing)
-        }
-        .accessibilityHidden(true)
     }
 }
 
@@ -1075,7 +992,7 @@ private struct PanelPickerRow<Control: View>: View {
     var body: some View {
         HStack(spacing: Theme.Spacing.s) {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(Theme.TextColor.secondary)
                 .frame(width: 16)
                 .accessibilityHidden(true)
@@ -1103,7 +1020,12 @@ private struct RecentRow: View {
     let onCopy: () -> Void
     var onReveal: (() -> Void)?
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
+
+    private var rowShape: RoundedRectangle {
+        RoundedRectangle(cornerRadius: 9, style: .continuous)
+    }
 
     var body: some View {
         HStack(spacing: 2) {
@@ -1119,35 +1041,30 @@ private struct RecentRow: View {
                         .frame(width: 58, alignment: .leading)
                     Text(truncated(entry.text, limit: 64))
                         .font(Theme.Typography.body)
-                        .foregroundStyle(.primary)
+                        .foregroundStyle(Theme.TextColor.primary)
                         .lineLimit(1)
                         .truncationMode(.tail)
                     Spacer(minLength: 0)
-                    if copied {
-                        Label("Copied", systemImage: "checkmark")
-                            .font(Theme.Typography.captionEmphasized)
-                            .foregroundStyle(Theme.Brand.accent)
-                            .labelStyle(.titleAndIcon)
-                            .transition(.opacity)
-                    } else if hovering {
+                    if hovering, !copied {
                         Image(systemName: "doc.on.doc")
                             .font(.system(size: 11, weight: .medium))
                             .foregroundStyle(Theme.TextColor.secondary)
                             .accessibilityHidden(true)
+                            .transition(.opacity)
                     }
                 }
+                .opacity(copied ? 0.3 : 1)
                 .padding(.horizontal, Theme.Spacing.s + 2)
-                .padding(.vertical, 5)
-                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.small))
+                .padding(.vertical, 6)
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PressableStyle(scale: 0.985))
             .help("Click to copy this transcription.")
             .accessibilityLabel("Copy transcription from \(timeAgo(entry.timestamp)): \(truncated(entry.text, limit: 64))")
 
             // A real button next to the row, so keyboard and VoiceOver reach it.
             if let onReveal {
                 Button(action: onReveal) {
-                    Image(systemName: "waveform.circle")
+                    Image(systemName: "waveform")
                         .font(.system(size: 12, weight: .medium))
                         .foregroundStyle(Theme.TextColor.secondary)
                         .frame(width: 22, height: 22)
@@ -1160,14 +1077,27 @@ private struct RecentRow: View {
                 .padding(.trailing, 4)
             }
         }
-        .background(
-            RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
-                .fill(hovering ? Theme.Surface.hover : Color.clear)
-        )
+        .background(rowShape.fill(hovering ? Theme.Surface.hover : Color.clear))
+        // The confirmation slides over the row's end and leaves again.
+        .overlay(alignment: .trailing) {
+            if copied {
+                HStack(spacing: 6) {
+                    CheckMarkDrawn()
+                    Text("Copied").font(Theme.Typography.captionEmphasized)
+                }
+                .foregroundStyle(Theme.Brand.onAccent)
+                .padding(.horizontal, 11)
+                .frame(maxHeight: .infinity)
+                .background(Theme.Brand.accent, in: rowShape)
+                .transition(reduceMotion ? .opacity : .move(edge: .trailing).combined(with: .opacity))
+                .accessibilityHidden(true)
+            }
+        }
+        .clipShape(rowShape)
         .padding(.horizontal, Theme.Spacing.s)
         .onHover { hovering = $0 }
         .animation(Theme.Motion.hover, value: hovering)
-        .animation(Theme.Motion.hover, value: copied)
+        .animation(.spring(response: 0.36, dampingFraction: 0.82), value: copied)
     }
 
     private static let dateFormatter: DateFormatter = {
@@ -1193,6 +1123,22 @@ private struct RecentRow: View {
     }
 }
 
+/// A check that draws itself when it appears.
+struct CheckMarkDrawn: View {
+    var lineWidth: CGFloat = 1.8
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var drawn = false
+
+    var body: some View {
+        CheckShape()
+            .trim(from: 0, to: drawn || reduceMotion ? 1 : 0)
+            .stroke(style: StrokeStyle(lineWidth: lineWidth, lineCap: .round, lineJoin: .round))
+            .frame(width: 9, height: 8)
+            .onAppear { withAnimation(.easeOut(duration: 0.28).delay(0.1)) { drawn = true } }
+            .accessibilityHidden(true)
+    }
+}
+
 // MARK: - Footer icon button
 
 private struct FooterIconButton: View {
@@ -1200,23 +1146,14 @@ private struct FooterIconButton: View {
     let help: String
     let action: () -> Void
 
-    @State private var hovering = false
-
     var body: some View {
         Button(action: action) {
             Image(systemName: icon)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundStyle(Theme.TextColor.secondary)
-                .frame(width: 26, height: 24)
-                .background(
-                    RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous)
-                        .fill(hovering ? Theme.Surface.hover : Color.clear)
-                )
-                .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.small))
+                .frame(width: 12, height: 14)
         }
-        .buttonStyle(.plain)
-        .onHover { hovering = $0 }
-        .animation(Theme.Motion.hover, value: hovering)
+        .buttonStyle(.inkQuiet)
+        .controlSize(.small)
         .help(help)
         .accessibilityLabel(help)
     }
@@ -1230,5 +1167,17 @@ private struct PanelDivider: View {
             .fill(Theme.Surface.divider)
             .frame(height: 1)
             .accessibilityHidden(true)
+    }
+}
+
+/// The panel's ground lets a little of the menu bar window through, so the
+/// two read as one surface.
+private struct PanelGround: View {
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    var body: some View {
+        Theme.Surface.window
+            .opacity(reduceTransparency ? 1 : 0.93)
+            .ignoresSafeArea()
     }
 }

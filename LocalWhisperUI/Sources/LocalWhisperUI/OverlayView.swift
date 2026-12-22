@@ -1,248 +1,167 @@
 import SwiftUI
 
+// MARK: - Pill presence
+//
+// The window controller opens and closes the pill; the view plays it. The
+// panel stays on screen until the closing animation has finished.
+
+@MainActor
+@Observable
+final class PillPresence {
+    /// The pill's content exists. Off while the panel is hidden, so a hidden
+    /// pill costs nothing.
+    var isMounted = false
+    var isOpen = false
+}
+
 // MARK: - Overlay pill view
 
 struct OverlayView: View {
     var appState: AppState
-
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
-    @Environment(\.colorScheme) private var colorScheme
-
-    @State private var rmsHistory: [Double] = Array(repeating: 0, count: WaveformConfig.barCount)
-    @State private var lastRMSSampleAt: CFTimeInterval = 0
-
-    private static let pillWidth: CGFloat = 290
-    private static let pillHeight: CGFloat = 46
-    private static let rmsMinInterval: CFTimeInterval = 1.0 / 30.0
+    var presence: PillPresence
 
     var body: some View {
         ZStack {
-            content
-                .transition(.opacity)
+            if presence.isMounted {
+                Pill(appState: appState, presence: presence)
+            }
         }
-        .padding(.horizontal, Theme.Spacing.m)
-        .padding(.vertical, Theme.Spacing.xs)
+        .themedRoot()
+        // The pill floats over other apps, so it is always the ink one.
+        .environment(\.colorScheme, .dark)
+    }
+}
+
+/// Opens out of the voice cursor, is as wide as what it says, and folds back
+/// into the cursor when the work is done.
+private struct Pill: View {
+    var appState: AppState
+    var presence: PillPresence
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    /// What the pill draws. Follows the app's phase one step behind on
+    /// opening, so the first frame is the lone cursor.
+    @State private var shown: VoicePhase = .idle
+    @State private var nudges = 0
+
+    private static let height: CGFloat = 48
+    private static let inset: CGFloat = 16
+    private static let maxLabelWidth: CGFloat = 264
+
+    var body: some View {
+        HStack(spacing: 12) {
+            VoiceView(phase: shown, rms: appState.rmsLevel, opensFromCursor: true)
+                .frame(width: VoiceMetrics.pill.extent(in: shown), alignment: .leading)
+            if shown != .idle {
+                label
+                    .transition(.asymmetric(
+                        insertion: .opacity.animation(.easeOut(duration: 0.22).delay(reduceMotion ? 0 : 0.1)),
+                        removal: .opacity.animation(.easeOut(duration: 0.12))
+                    ))
+            }
+        }
+        .padding(.leading, Self.inset)
+        .padding(.trailing, shown == .idle ? Self.inset : 18)
         // Grows to three lines for long errors instead of cutting them off.
-        .frame(width: Self.pillWidth)
-        .frame(minHeight: Self.pillHeight)
-        .fixedSize(horizontal: false, vertical: true)
-        .background(
-            OverlayShadow(colorScheme: colorScheme, reduceTransparency: reduceTransparency)
-        )
-        .modifier(OverlayBackground(reduceTransparency: reduceTransparency))
+        .padding(.vertical, 6)
+        .frame(minHeight: Self.height)
+        .fixedSize()
+        .background(PillGround(reduceTransparency: reduceTransparency))
         .overlay(
-            OverlayShape().strokeBorder(strokeColor, lineWidth: 0.8)
+            PillShape().strokeBorder(Color(nsColor: Palette.ice).opacity(edge), lineWidth: 1)
         )
+        .clipShape(PillShape())
+        .background(
+            PillShape().fill(.black.opacity(0.42)).blur(radius: 15).offset(y: 8).padding(2)
+        )
+        .modifier(ErrorNudge(count: nudges, isOn: !reduceMotion))
+        .scaleEffect(presence.isOpen || reduceMotion ? 1 : 0.55)
+        .opacity(presence.isOpen ? 1 : 0)
+        .animation(presenceAnimation, value: presence.isOpen)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(pillAccessibilityLabel)
         .accessibilityValue(pillAccessibilityValue)
-        .animation(reduceMotion ? .none : .easeInOut(duration: 0.16), value: appState.phase)
-        .onChange(of: appState.rmsLevel) { _, newValue in
-            handleRMSSample(newValue)
+        .onAppear { follow(appState.phase) }
+        .onChange(of: appState.phase) { _, phase in follow(phase) }
+    }
+
+    private var presenceAnimation: Animation {
+        if reduceMotion { return .easeOut(duration: 0.18) }
+        return presence.isOpen
+            ? .interpolatingSpring(stiffness: 300, damping: 27)
+            // Folds back to the cursor first, then leaves.
+            : .easeIn(duration: 0.18).delay(OverlayTiming.foldTime)
+    }
+
+    private func follow(_ phase: AppPhase) {
+        let next = VoicePhase(phase)
+        if next == .failed, shown != .failed { nudges += 1 }
+        withAnimation(reduceMotion ? Theme.Motion.calm : .interpolatingSpring(stiffness: 260, damping: 25)) {
+            shown = next
         }
-        .onChange(of: appState.phase) { _, newPhase in
-            switch newPhase {
-            case .recording, .idle, .done:
-                rmsHistory = Array(repeating: 0, count: WaveformConfig.barCount)
-            default:
-                break
+    }
+
+    /// The edge brightens with the voice.
+    private var edge: Double {
+        shown == .recording ? 0.22 + LevelTrail.normalize(appState.rmsLevel) * 0.5 : 0.25
+    }
+
+    // MARK: - Label
+
+    private var label: some View {
+        HStack(spacing: 10) {
+            LimitedWidth(maxWidth: Self.maxLabelWidth) {
+                Text(text)
+                    .font(Theme.Typography.headline)
+                    .monospacedDigit()
+                    // Three lines for errors: the microphone ones end with
+                    // the fix ("Check System Settings > Sound > Input...").
+                    .lineLimit(shown == .failed ? 3 : 1)
+                    .truncationMode(.tail)
+                    .numericTransition(reduceMotion || shown != .recording)
+                    .animation(shown == .recording ? .easeOut(duration: 0.2) : nil, value: text)
+            }
+            // A new state brings its own words; the timer keeps counting.
+            .id(shown == .recording ? "timer" : text)
+            if appState.offDeviceHost != nil, shown == .recording || shown == .transcribing {
+                // The active engine sends audio to another machine: a quiet
+                // glyph says so whenever audio is captured or sent.
+                Image(systemName: "arrow.up.forward.circle")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .accessibilityHidden(true)
             }
         }
     }
 
-    @ViewBuilder
-    private var content: some View {
+    private var text: String {
         switch appState.phase {
-        case .idle:
-            EmptyView()
-        case .recording:
-            recordingView
-        case .processing:
-            processingView
-        case .done:
-            doneView
-        case .error:
-            errorView
-        case .speaking:
-            speakingView
+        case .idle:       return ""
+        case .recording:  return formattedDuration
+        case .processing: return processingLabel
+        case .done:       return doneLabel
+        case .error:      return errorLabel
+        case .speaking:   return speakingLabel
         }
     }
 
-    private var strokeColor: Color {
-        if reduceTransparency { return Color.primary.opacity(0.18) }
-        return colorScheme == .dark
-            ? Color.white.opacity(0.18)
-            : Color.black.opacity(0.10)
-    }
-
-    // MARK: - Recording
-
-    private var recordingView: some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.m) {
-            Image(systemName: "record.circle.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(Color.red)
-                .symbolRenderingMode(.hierarchical)
-                .modifier(VariableColorIfMotionAllowed(reduceMotion: reduceMotion))
-                .accessibilityHidden(true)
-
-            Text(formattedDuration)
-                .font(Theme.Typography.monoLarge)
-                .foregroundStyle(.primary)
-                .monospacedDigit()
-                .lineLimit(1)
-                .fixedSize(horizontal: true, vertical: false)
-                .numericTransition(reduceMotion)
-                .accessibilityLabel("Recording duration")
-
-            WaveformView(samples: rmsHistory, isReducedMotion: reduceMotion)
-                .frame(width: offDeviceHost == nil ? WaveformConfig.totalWidth : WaveformConfig.totalWidth - 20, height: 22)
-                .accessibilityHidden(true)
-
-            remoteMarker
-        }
-    }
-
-    // MARK: - Off-device marker
-
-    /// The active engine sends audio to another machine: a quiet glyph says
-    /// so whenever audio is being captured or sent.
     private var offDeviceHost: String? { appState.offDeviceHost }
 
-    @ViewBuilder
-    private var remoteMarker: some View {
-        if offDeviceHost != nil {
-            Image(systemName: "arrow.up.forward.circle")
-                .font(.system(size: 12, weight: .semibold))
-                .foregroundStyle(Theme.Tone.warning.color)
-                .accessibilityHidden(true)
-        }
-    }
-
-    // MARK: - Processing
-
-    private var processingView: some View {
-        HStack(spacing: Theme.Spacing.s) {
-            ProgressView()
-                .controlSize(.small)
-            Text(processingLabel)
-                .font(Theme.Typography.bodyEmphasized)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-            remoteMarker
-        }
-    }
-
-    private var processingLabel: String {
-        let s = appState.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "Transcribing…" : s
-    }
-
-    // MARK: - Done
-
-    private var doneView: some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.s) {
-            Image(systemName: "checkmark.circle.fill")
-                .font(.system(size: 16, weight: .semibold))
-                .foregroundStyle(.green)
-                .symbolRenderingMode(.hierarchical)
-                .modifier(BounceIfMotionAllowed(value: appState.phase, reduceMotion: reduceMotion))
-                .accessibilityHidden(true)
-
-            Text(doneLabel)
-                .font(Theme.Typography.bodyEmphasized)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-        }
-    }
+    private var processingLabel: String { status(or: "Transcribing…") }
+    private var errorLabel: String { status(or: "Something went wrong.") }
+    private var speakingLabel: String { status(or: "Speaking…") }
 
     private var doneLabel: String {
         let s = appState.doneStatusText.trimmingCharacters(in: .whitespacesAndNewlines)
         return s.isEmpty ? "Copied!" : s
     }
 
-    // MARK: - Error
-
-    private var errorView: some View {
-        HStack(alignment: .center, spacing: Theme.Spacing.s) {
-            Image(systemName: "exclamationmark.triangle.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.orange)
-                .symbolRenderingMode(.hierarchical)
-                .modifier(BounceIfMotionAllowed(value: appState.phase, reduceMotion: reduceMotion))
-                .accessibilityHidden(true)
-
-            Text(errorLabel)
-                .font(Theme.Typography.bodyEmphasized)
-                .foregroundStyle(.primary)
-                // Three lines: the microphone errors end with the fix
-                // ("Check System Settings > Sound > Input..."), which two
-                // lines cut off.
-                .lineLimit(3)
-                .minimumScaleFactor(0.85)
-                .truncationMode(.tail)
-                .fixedSize(horizontal: false, vertical: true)
-        }
-    }
-
-    private var errorLabel: String {
+    private func status(or fallback: String) -> String {
         let s = appState.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "Something went wrong." : s
+        return s.isEmpty ? fallback : s
     }
-
-    // MARK: - Speaking
-
-    private var speakingView: some View {
-        HStack(spacing: Theme.Spacing.m) {
-            Image(systemName: "speaker.wave.2.fill")
-                .font(.system(size: 15, weight: .semibold))
-                .foregroundStyle(.primary)
-                .symbolRenderingMode(.hierarchical)
-                .modifier(VariableColorIfMotionAllowed(reduceMotion: reduceMotion))
-                .accessibilityHidden(true)
-            Text(speakingLabel)
-                .font(Theme.Typography.bodyEmphasized)
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .truncationMode(.tail)
-        }
-    }
-
-    private var speakingLabel: String {
-        let s = appState.statusText.trimmingCharacters(in: .whitespacesAndNewlines)
-        return s.isEmpty ? "Speaking…" : s
-    }
-
-    // MARK: - RMS history handling
-
-    private func handleRMSSample(_ rms: Double) {
-        guard appState.phase == .recording else { return }
-        let now = CACurrentMediaTime()
-        if now - lastRMSSampleAt < Self.rmsMinInterval { return }
-        lastRMSSampleAt = now
-        let normalized = normalize(rms)
-        var next = rmsHistory
-        next.append(normalized)
-        if next.count > WaveformConfig.barCount {
-            next.removeFirst(next.count - WaveformConfig.barCount)
-        }
-        if reduceMotion {
-            rmsHistory = next
-        } else {
-            withAnimation(.smooth(duration: 0.18)) {
-                rmsHistory = next
-            }
-        }
-    }
-
-    private func normalize(_ rms: Double) -> Double {
-        guard rms > 0.001 else { return 0 }
-        return max(0, min(1, log10(rms / 0.001) / 2.5))
-    }
-
-    // MARK: - Helpers
 
     private var formattedDuration: String {
         let total = Int(appState.durationSeconds)
@@ -277,119 +196,140 @@ struct OverlayView: View {
     private var pillAccessibilityValue: String {
         switch appState.phase {
         case .recording:
-            return "\(Int(appState.durationSeconds)) seconds, level \(Int(normalize(appState.rmsLevel) * 100)) percent"
+            return "\(Int(appState.durationSeconds)) seconds, level \(Int(LevelTrail.normalize(appState.rmsLevel) * 100)) percent"
         default:
             return ""
         }
     }
 }
 
-// MARK: - Waveform view
-
-private enum WaveformConfig {
-    static let barCount: Int = 28
-    static let barWidth: CGFloat = 3
-    static let barSpacing: CGFloat = 2
-    static var totalWidth: CGFloat {
-        CGFloat(barCount) * barWidth + CGFloat(barCount - 1) * barSpacing
+extension VoicePhase {
+    init(_ phase: AppPhase) {
+        switch phase {
+        case .idle:       self = .idle
+        case .recording:  self = .recording
+        case .processing: self = .transcribing
+        case .done:       self = .done
+        case .error:      self = .failed
+        case .speaking:   self = .speaking
+        }
     }
 }
 
-private struct WaveformView: View {
-    let samples: [Double]
-    let isReducedMotion: Bool
+enum OverlayTiming {
+    /// How long the pill folds before it leaves.
+    static let foldTime = 0.2
+    /// From the close request until the panel can go.
+    static let closeTime = 0.42
+}
 
-    var body: some View {
-        GeometryReader { geo in
-            HStack(alignment: .center, spacing: WaveformConfig.barSpacing) {
-                ForEach(Array(samples.enumerated()), id: \.offset) { index, value in
-                    Capsule()
-                        .fill(barColor(for: value, position: index))
-                        .frame(
-                            width: WaveformConfig.barWidth,
-                            height: max(2, geo.size.height * CGFloat(value))
-                        )
-                }
+// MARK: - Pieces
+
+/// One sideways shake that dies out quickly.
+private struct ErrorNudge: ViewModifier {
+    let count: Int
+    let isOn: Bool
+
+    func body(content: Content) -> some View {
+        content.keyframeAnimator(initialValue: CGFloat.zero, trigger: isOn ? count : 0) { view, x in
+            view.offset(x: x)
+        } keyframes: { _ in
+            KeyframeTrack {
+                CubicKeyframe(6, duration: 0.05)
+                CubicKeyframe(-4, duration: 0.09)
+                CubicKeyframe(2, duration: 0.09)
+                CubicKeyframe(0, duration: 0.10)
             }
-            .frame(width: geo.size.width, height: geo.size.height, alignment: .center)
-        }
-        .accessibilityHidden(true)
-    }
-
-    private func barColor(for value: Double, position: Int) -> Color {
-        // Brand mint, brightening toward the newest bars; warning tint only
-        // when the level approaches clipping.
-        let recencyBoost = Double(position) / Double(max(1, samples.count - 1))
-        let baseOpacity = 0.45 + recencyBoost * 0.55
-        if value < 0.2 { return .secondary.opacity(baseOpacity * 0.7) }
-        if value < 0.8 { return Theme.Brand.accent.opacity(baseOpacity) }
-        return Theme.Tone.warning.color.opacity(baseOpacity)
-    }
-}
-
-// MARK: - Accessibility-aware effect modifiers
-
-private struct VariableColorIfMotionAllowed: ViewModifier {
-    let reduceMotion: Bool
-    func body(content: Content) -> some View {
-        if reduceMotion {
-            content
-        } else {
-            content.symbolEffect(.variableColor.iterative.reversing)
         }
     }
 }
 
-private struct BounceIfMotionAllowed<V: Equatable>: ViewModifier {
-    let value: V
-    let reduceMotion: Bool
-    func body(content: Content) -> some View {
-        if reduceMotion {
-            content
-        } else {
-            content.symbolEffect(.bounce, value: value)
-        }
+/// Its content's own width up to a limit, then wraps.
+private struct LimitedWidth: Layout {
+    let maxWidth: CGFloat
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        guard let content = subviews.first else { return .zero }
+        let ideal = content.sizeThatFits(.unspecified)
+        return ideal.width <= maxWidth ? ideal : content.sizeThatFits(ProposedViewSize(width: maxWidth, height: nil))
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        subviews.first?.place(at: bounds.origin, proposal: ProposedViewSize(bounds.size))
     }
 }
 
-/// A capsule at one line, a rounded rectangle when an error needs two.
-private struct OverlayShape: InsettableShape {
+/// A capsule at one line, a rounded rectangle when an error needs more.
+private struct PillShape: InsettableShape {
     var inset: CGFloat = 0
 
     func path(in rect: CGRect) -> Path {
         let r = rect.insetBy(dx: inset, dy: inset)
-        return RoundedRectangle(cornerRadius: min(23, r.height / 2), style: .continuous).path(in: r)
+        // Continuous corners this round leave a kink where the ends meet.
+        return RoundedRectangle(cornerRadius: min(24, r.height / 2), style: .circular).path(in: r)
     }
 
-    func inset(by amount: CGFloat) -> OverlayShape {
-        OverlayShape(inset: inset + amount)
+    func inset(by amount: CGFloat) -> PillShape {
+        PillShape(inset: inset + amount)
     }
 }
 
-private struct OverlayBackground: ViewModifier {
-    let reduceTransparency: Bool
-    func body(content: Content) -> some View {
-        if reduceTransparency {
-            content.background(.ultraThickMaterial, in: OverlayShape())
-        } else {
-            content.glassEffect(.regular.interactive(false), in: OverlayShape())
+/// The pill as the opacity setting leaves it, over lines of text. The voice
+/// moves while the slider does.
+struct PillPreview: View {
+    let opacity: Double
+    let isLive: Bool
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private static let lines: [[CGFloat]] = [[64, 118, 42, 96, 70, 130], [104, 52, 138, 60, 88, 78], [46, 126, 80, 110, 58, 100]]
+
+    var body: some View {
+        ZStack {
+            VStack(alignment: .leading, spacing: 15) {
+                ForEach(Array(Self.lines.enumerated()), id: \.offset) { _, words in
+                    HStack(spacing: 8) {
+                        ForEach(Array(words.enumerated()), id: \.offset) { _, width in
+                            Capsule(style: .circular).fill(Theme.TextColor.secondary.opacity(0.42)).frame(width: width, height: 7)
+                        }
+                    }
+                }
+            }
+            .fixedSize()
+            HStack(spacing: 12) {
+                VoiceView(phase: .recording, samples: true)
+                    .environment(\.arrivesInstantly, !isLive)
+                    .frame(width: VoiceMetrics.pill.extent(in: .recording), alignment: .leading)
+                Text("0:04")
+                    .font(Theme.Typography.headline)
+                    .monospacedDigit()
+            }
+            .padding(.leading, 16)
+            .padding(.trailing, 18)
+            .frame(height: 48)
+            // The pill is dark in both appearances, here as on the desktop.
+            .environment(\.colorScheme, .dark)
+            .foregroundStyle(Color(nsColor: Palette.ice))
+            .background(PillGround(reduceTransparency: reduceTransparency))
+            .overlay(PillShape().strokeBorder(Color(nsColor: Palette.ice).opacity(0.25), lineWidth: 1))
+            .opacity(opacity)
         }
+        .frame(maxWidth: .infinity)
+        .frame(height: 104)
+        .clipped()
+        .accessibilityHidden(true)
     }
 }
 
-private struct OverlayShadow: View {
-    let colorScheme: ColorScheme
+private struct PillGround: View {
     let reduceTransparency: Bool
 
     var body: some View {
         if reduceTransparency {
-            Color.clear
+            PillShape().fill(Color(nsColor: Palette.ink))
         } else {
-            OverlayShape()
-                .fill(Color.black.opacity(colorScheme == .dark ? 0.28 : 0.08))
-                .blur(radius: colorScheme == .dark ? 14 : 10)
-                .offset(y: colorScheme == .dark ? 4 : 3)
-                .allowsHitTesting(false)
+            PillShape()
+                .fill(Color(nsColor: Palette.ink).opacity(0.80))
+                .glassEffect(.regular, in: PillShape())
         }
     }
 }

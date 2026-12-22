@@ -84,7 +84,6 @@ struct ShortcutsPanel: View {
                     title: "Proofread",
                     description: "Mechanical fixes: spelling, punctuation, capitalization.",
                     icon: "checkmark.seal.fill",
-                    tint: Theme.Tone.success.color,
                     value: appState.config.shortcuts.proofread,
                     defaultValue: "ctrl+shift+g",
                     conflicts: conflicts(excluding: "Proofread"),
@@ -100,7 +99,6 @@ struct ShortcutsPanel: View {
                     title: "Rewrite",
                     description: "Smooths sentences while preserving meaning.",
                     icon: "pencil.and.scribble",
-                    tint: Theme.Brand.accent,
                     value: appState.config.shortcuts.rewrite,
                     defaultValue: "ctrl+shift+r",
                     conflicts: conflicts(excluding: "Rewrite"),
@@ -116,7 +114,6 @@ struct ShortcutsPanel: View {
                     title: "Prompt engineer",
                     description: "Turns the selection into a structured prompt.",
                     icon: "sparkles",
-                    tint: Theme.Brand.sky,
                     value: appState.config.shortcuts.promptEngineer,
                     defaultValue: "ctrl+shift+p",
                     conflicts: conflicts(excluding: "Prompt engineer"),
@@ -164,7 +161,7 @@ struct ShortcutsPanel: View {
                     cheatRow(label: "Stop recording (alternative)", keys: ["␣"])
                     cheatRow(label: "Cancel recording",       keys: ["⎋"])
                     if appState.config.shortcuts.enabled {
-                        Divider()
+                        cheatDivider
                         if !appState.config.shortcuts.proofread.isEmpty {
                             cheatRow(label: "Proofread selection", keys: KeyboardGlyph.tokens(for: appState.config.shortcuts.proofread))
                         }
@@ -176,16 +173,20 @@ struct ShortcutsPanel: View {
                         }
                     }
                     if appState.config.tts.enabled && !appState.config.tts.speakShortcut.isEmpty {
-                        Divider()
+                        cheatDivider
                         cheatRow(label: "Read selection aloud",   keys: KeyboardGlyph.tokens(for: appState.config.tts.speakShortcut))
                         cheatRow(label: "Stop speaking",           keys: ["⎋"])
                     }
-                    Divider()
+                    cheatDivider
                     cheatRow(label: "Open Settings (menu open)", keys: ["⌘", ","])
                     cheatRow(label: "Quit (menu open)",          keys: ["⌘", "Q"])
                 }
             }
         }
+    }
+
+    private var cheatDivider: some View {
+        Rectangle().fill(Theme.Surface.divider).frame(height: 1)
     }
 
     private var triggerKeys: [String] {
@@ -196,7 +197,7 @@ struct ShortcutsPanel: View {
         HStack(spacing: Theme.Spacing.s) {
             Text(label)
                 .font(Theme.Typography.body)
-                .foregroundStyle(.primary)
+                .foregroundStyle(Theme.TextColor.primary)
                 .frame(maxWidth: .infinity, alignment: .leading)
             HStack(spacing: 4) {
                 ForEach(Array(keys.enumerated()), id: \.offset) { _, key in

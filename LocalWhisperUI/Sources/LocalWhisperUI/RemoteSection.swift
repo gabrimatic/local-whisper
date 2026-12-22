@@ -54,7 +54,6 @@ struct RemotePreset: Identifiable, Sendable {
 
 struct RemoteSection: View {
     @Environment(AppState.self) private var appState
-    @Environment(\.colorScheme) private var colorScheme
 
     @State private var keyInput: String = ""
     @State private var savingKey = false
@@ -110,7 +109,7 @@ struct RemoteSection: View {
                         Text(preset.name).tag(preset.id)
                     }
                 }
-                .pickerStyle(.menu)
+                .inkMenuPicker()
                 .fixedSize()
             }
 
@@ -132,7 +131,7 @@ struct RemoteSection: View {
                         applyAddress(trimmed)
                     }
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 280)
             }
 
@@ -155,7 +154,7 @@ struct RemoteSection: View {
                     ) { value in
                         setModel(value)
                     }
-                    .textFieldStyle(.roundedBorder)
+                    .inkField()
                     .frame(width: modelChoices.isEmpty ? 280 : 246)
 
                     if !modelChoices.isEmpty {
@@ -167,7 +166,7 @@ struct RemoteSection: View {
                             Image(systemName: "chevron.down.circle")
                         }
                         .menuStyle(.button)
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.inkQuiet)
                         .menuIndicator(.hidden)
                         .fixedSize()
                         .help("Choose from this server's models")
@@ -215,7 +214,7 @@ struct RemoteSection: View {
                         }
                     }
                 }
-                .pickerStyle(.menu)
+                .inkMenuPicker()
                 .fixedSize()
             }
 
@@ -226,20 +225,20 @@ struct RemoteSection: View {
                     } label: {
                         if checking {
                             HStack(spacing: Theme.Spacing.xs + 2) {
-                                ProgressView().controlSize(.small)
+                                InkSpinner()
                                 Text("Checking…")
                             }
                         } else {
                             Text("Check connection")
                         }
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .disabled(checking || remote.baseUrl.isEmpty || appState.connectionState != .connected)
 
                     if let result = appState.remoteTestResult, !checking {
                         Image(systemName: result.ok ? "checkmark.circle.fill" : "xmark.octagon.fill")
-                            .foregroundStyle((result.ok ? Theme.Tone.success : Theme.Tone.danger).color(for: colorScheme))
+                            .foregroundStyle((result.ok ? Theme.Tone.success : Theme.Tone.danger).color)
                             .accessibilityHidden(true)
                         Text(result.message)
                             .font(Theme.Typography.caption)
@@ -275,7 +274,7 @@ struct RemoteSection: View {
                                 appState.config.remote.prompt = value
                                 appState.ipcClient?.sendConfigUpdate(section: "remote", key: "prompt", value: value)
                             }
-                            .textFieldStyle(.roundedBorder)
+                            .inkField()
                             .frame(width: 280)
                         }
 
@@ -393,14 +392,14 @@ struct RemoteSection: View {
                     prompt: Text(hasKey ? "Replace saved key" : "Paste key").foregroundStyle(Theme.TextColor.tertiary)
                 )
                 .labelsHidden()
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: hasKey ? 168 : 214)
                 .onSubmit { saveKey() }
                 .disabled(remote.baseUrl.isEmpty)
                 .accessibilityLabel("API key")
 
                 Button(savingKey ? "Saving…" : "Save") { saveKey() }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .disabled(savingKey || keyInput.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
                               || remote.baseUrl.isEmpty || appState.connectionState != .connected)
@@ -411,7 +410,7 @@ struct RemoteSection: View {
                     } label: {
                         Image(systemName: "trash")
                     }
-                    .buttonStyle(.borderless)
+                    .buttonStyle(.inkQuiet)
                     .help("Remove the saved key from the Keychain")
                     .accessibilityLabel("Remove saved key")
                 }
@@ -419,7 +418,7 @@ struct RemoteSection: View {
             if let result = appState.remoteKeyResult, !result.message.isEmpty {
                 Text(result.message)
                     .font(Theme.Typography.caption)
-                    .foregroundStyle((result.ok ? Theme.Tone.success : Theme.Tone.danger).color)
+                    .foregroundStyle((result.ok ? Theme.Tone.success : Theme.Tone.danger).text)
                     .frame(maxWidth: 280, alignment: .trailing)
                     .multilineTextAlignment(.trailing)
                     .fixedSize(horizontal: false, vertical: true)

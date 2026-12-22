@@ -178,6 +178,8 @@ struct CommitSlider<Label: View>: View {
     let step: Double
     let value: Double
     let onCommit: (Double) -> Void
+    /// The value under the thumb, and whether it is being dragged.
+    let onPreview: (Double, Bool) -> Void
     @ViewBuilder let label: (Double) -> Label
 
     @Environment(\.settingRowTitle) private var rowTitle
@@ -190,8 +192,10 @@ struct CommitSlider<Label: View>: View {
         in range: ClosedRange<Double>,
         step: Double,
         onCommit: @escaping (Double) -> Void,
+        onPreview: @escaping (Double, Bool) -> Void = { _, _ in },
         @ViewBuilder label: @escaping (Double) -> Label
     ) {
+        self.onPreview = onPreview
         self.range = range
         self.step = step
         self.value = value
@@ -202,20 +206,16 @@ struct CommitSlider<Label: View>: View {
 
     var body: some View {
         HStack(spacing: Theme.Spacing.s) {
-            // Continuous track: a stepped Slider draws a tick for every step,
-            // which turned fine ranges into rows of dots. Values snap to the
-            // step on display and on commit instead.
-            Slider(value: $localValue, in: range) {
-                Text(rowTitle ?? "Value")
-            } onEditingChanged: { editing in
+            // The thumb follows the pointer; values snap to the step on
+            // display and on commit.
+            InkSlider(value: $localValue, range: range, step: step, title: rowTitle ?? "Value") { editing in
                 dragging = editing
+                onPreview(snapped(localValue), editing)
                 if !editing {
                     pendingCommit?.cancel()
                     commit()
                 }
             }
-            .labelsHidden()
-            .controlSize(.small)
             // Fixed track width: sliders next to short labels otherwise
             // stretch across the whole card and every row looks different.
             .frame(width: 210)
@@ -226,6 +226,7 @@ struct CommitSlider<Label: View>: View {
             if !dragging { localValue = newValue }
         }
         .onChange(of: localValue) { _, _ in
+            onPreview(snapped(localValue), dragging)
             guard !dragging else { return }
             pendingCommit?.cancel()
             pendingCommit = Task { @MainActor in
@@ -273,9 +274,14 @@ struct StepperRowControl: View {
             Text(display)
                 .monoStat(width: displayWidth)
                 .accessibilityHidden(true)
-            Stepper(rowTitle ?? "Value", value: Binding(get: { value }, set: { onChange($0) }), in: range, step: step)
-                .labelsHidden()
-                .accessibilityValue(display)
+            InkStepper(
+                title: rowTitle ?? "Value",
+                display: display,
+                value: value,
+                range: range,
+                step: step,
+                onChange: onChange
+            )
         }
     }
 }
@@ -290,9 +296,8 @@ struct InlineNotice: View {
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Spacing.s) {
             Image(systemName: icon)
-                .font(.system(size: 11, weight: .semibold))
+                .font(.system(size: 11, weight: .medium))
                 .foregroundStyle(tint)
-                .symbolRenderingMode(.hierarchical)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
             Text(text)
@@ -301,12 +306,14 @@ struct InlineNotice: View {
                 .fixedSize(horizontal: false, vertical: true)
             Spacer(minLength: 0)
         }
-        .padding(Theme.Spacing.s + 2)
-        .background(tint.opacity(0.07), in: RoundedRectangle(cornerRadius: Theme.Radius.small + 2))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.small + 2)
-                .strokeBorder(tint.opacity(0.16), lineWidth: 1)
-        )
+        .padding(.vertical, Theme.Spacing.s)
+        .padding(.leading, Theme.Spacing.m + 2)
+        .padding(.trailing, Theme.Spacing.m)
+        .background(tint.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Radius.small))
+        // The voice cursor, standing beside something worth reading.
+        .overlay(alignment: .leading) {
+            Capsule(style: .circular).fill(tint).frame(width: 3).padding(.vertical, 7).padding(.leading, 4)
+        }
         .accessibilityElement(children: .combine)
         .accessibilityLabel(accessibilityPrefix + text)
     }
@@ -331,7 +338,7 @@ struct InlineNotice: View {
 
     private var tint: Color {
         switch kind {
-        case .info:    return Theme.Brand.sky
+        case .info:    return Theme.Tone.info.color
         case .warning: return Theme.Tone.warning.color
         case .error:   return Theme.Tone.danger.color
         case .success: return Theme.Tone.success.color
@@ -345,13 +352,11 @@ struct StatusPill: View {
     let text: String
     let tone: Theme.Tone
 
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        HStack(spacing: 4) {
-            Circle()
+        HStack(spacing: 5) {
+            Capsule(style: .circular)
                 .fill(tone.color)
-                .frame(width: 6, height: 6)
+                .frame(width: 2.5, height: 9)
                 .accessibilityHidden(true)
             Text(text)
                 .font(Theme.Typography.captionEmphasized)
@@ -359,21 +364,16 @@ struct StatusPill: View {
         }
         .padding(.horizontal, Theme.Spacing.s)
         .padding(.vertical, 3)
-        .background(background, in: Capsule())
-        .overlay(Capsule().strokeBorder(tone.color.opacity(0.18), lineWidth: 1))
-        .foregroundStyle(foreground)
+        .background(background, in: Capsule(style: .circular))
+        .foregroundStyle(tone.text)
         .accessibilityElement(children: .combine)
     }
 
-    private var background: AnyShapeStyle {
-        let opacity: Double = colorScheme == .dark ? 0.16 : 0.10
-        return AnyShapeStyle(tone.color.opacity(opacity))
-    }
-
-    private var foreground: Color {
+    private var background: Color {
         switch tone {
-        case .neutral: return Theme.TextColor.secondary
-        default:       return tone.color
+        case .neutral, .warning: return Theme.Surface.well
+        case .danger: return tone.color.opacity(0.14)
+        case .success, .info, .accent: return Theme.Surface.on
         }
     }
 }
@@ -399,13 +399,15 @@ struct DownloadProgressBar: View {
     var subject: String = "Model"
     /// Apple SpeechTranscriber reports a 0 to 1000 scale, not bytes.
     var showsBytes: Bool = true
+    /// Off where the surface draws the line itself.
+    var showsLine: Bool = true
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack(spacing: Theme.Spacing.s) {
                 Text(phaseLabel)
                     .font(Theme.Typography.captionEmphasized)
-                    .foregroundStyle(tone.color)
+                    .foregroundStyle(tone.text)
                 Spacer(minLength: Theme.Spacing.s)
                 // In the narrow menu panel "1.61 GB of 4.08 GB · 39%" does
                 // not fit beside the phase; shrink it a little instead of
@@ -419,7 +421,7 @@ struct DownloadProgressBar: View {
                     .layoutPriority(1)
             }
 
-            if progress.isActive {
+            if progress.isActive, showsLine {
                 Group {
                     if isIndeterminate {
                         ProgressView()
@@ -427,8 +429,7 @@ struct DownloadProgressBar: View {
                         ProgressView(value: clampedValue, total: 1.0)
                     }
                 }
-                .progressViewStyle(.linear)
-                .tint(tone.color)
+                .progressViewStyle(.inkLine)
                 .accessibilityLabel("\(subject) \(phaseLabel.lowercased())")
                 .accessibilityValue(isIndeterminate ? "" : "\(Int(clampedValue * 100)) percent")
             }
@@ -455,9 +456,7 @@ struct DownloadProgressBar: View {
         min(max(progress.percent, 0.0), 1.0)
     }
 
-    private var isIndeterminate: Bool {
-        progress.phase != "downloading" || (progress.total <= 0 && progress.percent <= 0)
-    }
+    private var isIndeterminate: Bool { progress.knownFraction == nil }
 
     private var tone: Theme.Tone {
         switch progress.phase {
@@ -507,6 +506,14 @@ struct DownloadProgressBar: View {
     }
 }
 
+extension DownloadProgress {
+    /// How much is done, or nil while that is not known.
+    var knownFraction: Double? {
+        guard phase == "downloading", total > 0 || percent > 0 else { return nil }
+        return min(max(percent, 0), 1)
+    }
+}
+
 // MARK: - Failure row (reason, retry, dismiss)
 
 struct FailureNotice: View {
@@ -521,7 +528,7 @@ struct FailureNotice: View {
     var body: some View {
         HStack(alignment: .top, spacing: Theme.Spacing.s) {
             Image(systemName: "xmark.octagon.fill")
-                .font(.system(size: 12, weight: .semibold))
+                .font(.system(size: 12, weight: .medium))
                 .foregroundStyle(Theme.Tone.danger.color)
                 .padding(.top, 1)
                 .accessibilityHidden(true)
@@ -539,7 +546,7 @@ struct FailureNotice: View {
             Spacer(minLength: Theme.Spacing.s)
             if let retryLabel, let onRetry {
                 Button(retryLabel, action: onRetry)
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.ink)
                     .controlSize(.small)
                     .disabled(retryDisabled)
             }
@@ -548,17 +555,19 @@ struct FailureNotice: View {
                     Image(systemName: "xmark")
                         .font(.system(size: 10, weight: .bold))
                 }
-                .buttonStyle(.borderless)
+                .buttonStyle(.inkQuiet)
+                .controlSize(.small)
                 .help("Dismiss")
                 .accessibilityLabel("Dismiss")
             }
         }
-        .padding(Theme.Spacing.s + 2)
-        .background(Theme.Tone.danger.color.opacity(0.06), in: RoundedRectangle(cornerRadius: Theme.Radius.small + 2))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.small + 2)
-                .strokeBorder(Theme.Tone.danger.color.opacity(0.18), lineWidth: 1)
-        )
+        .padding(.vertical, Theme.Spacing.s + 2)
+        .padding(.leading, Theme.Spacing.m + 2)
+        .padding(.trailing, Theme.Spacing.s + 2)
+        .background(Theme.Tone.danger.color.opacity(0.10), in: RoundedRectangle(cornerRadius: Theme.Radius.small))
+        .overlay(alignment: .leading) {
+            Capsule(style: .circular).fill(Theme.Tone.danger.color).frame(width: 3).padding(.vertical, 7).padding(.leading, 4)
+        }
     }
 }
 

@@ -52,7 +52,7 @@ struct VoicePanel: View {
                     Text("Phonon").tag("phonon")
                     Text("Ming-3.0").tag("ming")
                 }
-                .pickerStyle(.menu)
+                .inkMenuPicker()
                 .fixedSize()
             }
 
@@ -66,7 +66,7 @@ struct VoicePanel: View {
                         DownloadProgressBar(progress: progress, subject: "\(appState.activeVoiceModelName) voice")
                         if progress.isActive && progress.canCancel {
                             Button("Cancel") { appState.cancelDownload(appState.activeVoiceTarget) }
-                                .buttonStyle(.bordered)
+                                .buttonStyle(.ink)
                                 .controlSize(.small)
                                 .help("Stop this download. Read aloud stays on and tries again next time.")
                         }
@@ -97,7 +97,6 @@ struct VoicePanel: View {
                         ? "Reads the current selection aloud; press again to stop."
                         : "Active once Read aloud is on. Recorded now so other shortcuts can't take it.",
                     icon: "speaker.wave.2.fill",
-                    tint: Theme.Brand.sky,
                     value: appState.config.tts.speakShortcut,
                     defaultValue: "alt+t",
                     conflicts: ttsConflicts,
@@ -126,7 +125,7 @@ struct VoicePanel: View {
                                 }
                             }
                         }
-                        .pickerStyle(.menu)
+                        .inkMenuPicker()
                         .fixedSize()
                     case "ming":
                         Picker("Voice", selection: Binding(
@@ -146,7 +145,7 @@ struct VoicePanel: View {
                                 Text("George").tag("UK_George")
                             }
                         }
-                        .pickerStyle(.menu)
+                        .inkMenuPicker()
                         .fixedSize()
                     default:
                         Picker("Voice", selection: Binding(
@@ -179,7 +178,7 @@ struct VoicePanel: View {
                                 Text("George").tag("bm_george")
                             }
                         }
-                        .pickerStyle(.menu)
+                        .inkMenuPicker()
                         .fixedSize()
                     }
                 }
@@ -240,7 +239,7 @@ struct VoicePanel: View {
             } else if voiceDownloaded {
                 HStack(spacing: 4) {
                     Image(systemName: "laptopcomputer")
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.system(size: 10, weight: .medium))
                         .accessibilityHidden(true)
                     Text(voiceFilesText)
                         .font(Theme.Typography.caption)
@@ -253,7 +252,7 @@ struct VoicePanel: View {
                         } label: {
                             Image(systemName: "folder").font(.system(size: 11))
                         }
-                        .buttonStyle(.borderless)
+                        .buttonStyle(.inkQuiet)
                         .help("Show in Finder")
                         .accessibilityLabel("Show \(appState.activeVoiceModelName) voice files in Finder")
                     }
@@ -327,7 +326,7 @@ struct VoicePanel: View {
                     appState.config.kokoroTts.model = trimmed
                     appState.commitModelField(section: "kokoro_tts", key: "model", value: trimmed)
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 280)
             }
 
@@ -426,22 +425,19 @@ struct DictationCommandsEditor: View {
                     GridRow {
                         Text(command.phrase)
                             .font(Theme.Typography.body)
-                            .foregroundStyle(command.isCustom ? Color.primary : Theme.TextColor.secondary)
+                            .foregroundStyle(command.isCustom ? Theme.TextColor.primary : Theme.TextColor.secondary)
                         KeyCap(label: visualize(command.replacement))
                         HStack(spacing: Theme.Spacing.xs) {
                             if command.isCustom {
-                                Text("custom")
-                                    .font(Theme.Typography.captionEmphasized)
-                                    .foregroundStyle(Theme.Brand.sky)
+                                StatusPill(text: "custom", tone: .accent)
                                 Button {
                                     appState.config.dictation.commands.removeValue(forKey: command.phrase)
                                     appState.ipcClient?.sendDictationCommandRemove(spoken: command.phrase)
                                 } label: {
-                                    Image(systemName: "minus.circle.fill")
-                                        .foregroundStyle(Theme.Tone.danger.color)
-                                        .symbolRenderingMode(.hierarchical)
+                                    Image(systemName: "trash")
                                 }
-                                .buttonStyle(.plain)
+                                .buttonStyle(.inkQuiet)
+                                .controlSize(.small)
                                 .help("Remove custom command \"\(command.phrase)\".")
                                 .accessibilityLabel("Remove command \(command.phrase)")
                             } else if command.replacement != scratchSentinel {
@@ -455,7 +451,6 @@ struct DictationCommandsEditor: View {
                                 } label: {
                                     Image(systemName: "pencil.circle")
                                         .foregroundStyle(Theme.TextColor.secondary)
-                                        .symbolRenderingMode(.hierarchical)
                                 }
                                 .buttonStyle(.plain)
                                 .help("Override the default \"\(command.phrase)\" command.")
@@ -465,13 +460,15 @@ struct DictationCommandsEditor: View {
                     }
                 }
             }
+            .motion(Theme.Motion.page, value: visibleCommands.count)
 
             if !appState.config.dictation.defaults.isEmpty {
                 Button(showAllDefaults ? "Show fewer" : "Show all \(appState.config.dictation.effectiveCommands.count) commands") {
                     showAllDefaults.toggle()
                 }
-                .buttonStyle(.link)
-                .font(Theme.Typography.caption)
+                .buttonStyle(.inkLink)
+                .controlSize(.small)
+                .padding(.vertical, 6)
             }
         }
     }
@@ -482,20 +479,20 @@ struct DictationCommandsEditor: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
             Divider()
             HStack(spacing: Theme.Spacing.s) {
-                TextField("Spoken phrase (e.g. next bullet)", text: $newPhrase)
-                    .textFieldStyle(.roundedBorder)
+                TextField("Spoken phrase (e.g. next bullet)", text: $newPhrase, prompt: .fieldHint("Spoken phrase (e.g. next bullet)"))
+                    .inkField()
                     .autocorrectionDisabled()
                 Image(systemName: "arrow.right")
                     .font(.caption2)
                     .foregroundStyle(Theme.TextColor.tertiary)
                     .accessibilityHidden(true)
-                TextField("Replacement", text: $newReplacement)
-                    .textFieldStyle(.roundedBorder)
+                TextField("Replacement", text: $newReplacement, prompt: .fieldHint("Replacement"))
+                    .inkField()
                     .focused($focusReplacement)
                     .autocorrectionDisabled()
                     .onSubmit { commitCommand() }
                 Button("Add") { commitCommand() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(.inkPrimary)
                     .disabled(newPhrase.trimmingCharacters(in: .whitespaces).isEmpty)
             }
             Text("Overrides a default when the phrase matches. Use \\n for a new line and \\t for a tab. Leave it empty to remove the phrase.")
@@ -510,8 +507,8 @@ struct DictationCommandsEditor: View {
         VStack(alignment: .leading, spacing: Theme.Spacing.xs) {
             Divider()
             HStack(spacing: Theme.Spacing.s) {
-                TextField("Try it: \"hello comma world period\"", text: $testInput)
-                    .textFieldStyle(.roundedBorder)
+                TextField("Try it: \"hello comma world period\"", text: $testInput, prompt: .fieldHint("Try it: \"hello comma world period\""))
+                    .inkField()
                     .autocorrectionDisabled()
                     .onSubmit { runTest() }
                 Button("Test") { runTest() }

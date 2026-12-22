@@ -3,10 +3,11 @@ import SwiftUI
 
 // MARK: - Snapshot launch flag
 //
-// `--snapshot <folder>` renders every Settings panel, the menu bar panel and
-// onboarding into PNG files and quits. The views are the real ones, bound to
-// the live service state, drawn off screen so they can be reviewed without
-// clicking through the app (or with the display locked). Combine with
+// `--snapshot <folder>` renders every Settings panel, the menu bar panel, the
+// recording pill, the menu bar icon and every welcome page into PNG files and
+// quits. The views are the real ones, bound to the live service state, drawn
+// off screen so they can be reviewed without clicking through the app (or with
+// the display locked). Combine with
 // `--appearance light|dark`.
 
 enum SnapshotRunner {
@@ -28,6 +29,9 @@ enum SnapshotRunner {
         try? await Task.sleep(for: .milliseconds(500))
 
         let suffix = (LaunchFlags.forcedAppearance?.name == .aqua) ? "light" : "dark"
+        let openPill = PillPresence()
+        openPill.isMounted = true
+        openPill.isOpen = true
         let panels: [(String, AnyView, CGSize)] = [
             ("settings-recording", AnyView(RecordingPanel()), CGSize(width: 760, height: 1100)),
             ("settings-transcription", AnyView(TranscriptionPanel()), CGSize(width: 760, height: 2300)),
@@ -41,21 +45,25 @@ enum SnapshotRunner {
             ("settings-about", AnyView(AboutView()), CGSize(width: 760, height: 1000)),
             ("settings-window", AnyView(SettingsView()), CGSize(width: 960, height: 680)),
             ("menu-panel", AnyView(MenuBarPanel().frame(width: 336)), CGSize(width: 336, height: 760)),
-            ("onboarding", AnyView(OnboardingView()), CGSize(width: 640, height: 660)),
-        ]
+            ("pill", AnyView(OverlayView(appState: state, presence: openPill)), CGSize(width: 460, height: 150)),
+            ("menu-bar-icon", AnyView(MenuBarLooks()), CGSize(width: 600, height: 140)),
+        ] + OnboardingView.Step.allCases.map { step in
+            ("onboarding-\(step)", AnyView(OnboardingView(startingAt: step)), CGSize(width: 640, height: 660))
+        }
         for (name, view, size) in panels {
             let content = view
                 .environment(state)
-                .tint(Theme.Brand.accent)
+                .themedRoot()
+                .environment(\.arrivesInstantly, name != "pill")
                 .frame(width: size.width, height: size.height)
                 .background(Theme.Surface.window)
-            write(content, size: size, to: folder.appendingPathComponent("\(name)-\(suffix).png"))
+            await write(content, size: size, to: folder.appendingPathComponent("\(name)-\(suffix).png"))
         }
         NSApp.terminate(nil)
     }
 
     @MainActor
-    private static func write<V: View>(_ view: V, size: CGSize, to url: URL) {
+    private static func write<V: View>(_ view: V, size: CGSize, to url: URL) async {
         let host = NSHostingView(rootView: view)
         host.appearance = LaunchFlags.forcedAppearance ?? NSApp.effectiveAppearance
         host.frame = CGRect(origin: .zero, size: size)
@@ -69,8 +77,9 @@ enum SnapshotRunner {
         window.backgroundColor = .windowBackgroundColor
         window.contentView = host
         host.layoutSubtreeIfNeeded()
-        // Let SwiftUI finish its first passes (lazy stacks, async tasks).
-        RunLoop.current.run(until: Date().addingTimeInterval(0.6))
+        // Let SwiftUI finish its first passes (lazy stacks, async tasks) and
+        // the entrances that follow them.
+        try? await Task.sleep(for: .milliseconds(900))
         host.layoutSubtreeIfNeeded()
         guard let rep = host.bitmapImageRepForCachingDisplay(in: host.bounds) else { return }
         host.cacheDisplay(in: host.bounds, to: rep)
@@ -78,5 +87,31 @@ enum SnapshotRunner {
             try? data.write(to: url)
         }
         window.contentView = nil
+    }
+}
+
+/// Every look of the menu bar icon, at its real size and enlarged.
+private struct MenuBarLooks: View {
+    private static let looks: [MenuBarMark.Look] = [
+        .idle, .recording, .transcribing, .done, .failed, .speaking, .working, .problem, .offline,
+    ]
+
+    @State private var marks = looks.map { _ in MenuBarMark() }
+
+    var body: some View {
+        HStack(spacing: 14) {
+            ForEach(Array(marks.enumerated()), id: \.offset) { _, mark in
+                VStack(spacing: 16) {
+                    Image(nsImage: mark.image).renderingMode(.template).resizable().frame(width: 46, height: 36)
+                    Image(nsImage: mark.image).renderingMode(.template)
+                }
+            }
+        }
+        .onAppear {
+            for (mark, look) in zip(marks, Self.looks) {
+                mark.rms = { 0.05 }
+                mark.show(look)
+            }
+        }
     }
 }

@@ -4,10 +4,9 @@ import AppKit
 // MARK: - Settings window shell
 //
 // Custom Window scene (not the SwiftUI Settings scene) so the app fully owns
-// chrome, sizing, and activation. Layout: a permanently graphite sidebar on
-// the left (brand identity, independent of system appearance) and an adaptive
-// content area on the right. The hosting NSWindow is resolved through
-// WindowAccessor — never NSApp.keyWindow guessing.
+// chrome, sizing, and activation. Layout: a sidebar and a content area on one
+// ground, in the system's appearance. The hosting NSWindow is resolved through
+// WindowAccessor, never NSApp.keyWindow guessing.
 
 struct SettingsView: View {
     @Environment(AppState.self) private var appState
@@ -80,16 +79,11 @@ struct SettingsView: View {
         ZStack {
             panelContent
                 .id(selection)
-                .transition(
-                    reduceMotion
-                        ? .opacity
-                        : .asymmetric(
-                            insertion: .opacity.combined(with: .offset(y: 6)),
-                            removal: .opacity
-                        )
-                )
+                // The new panel's rows slide in on their own (PanelScaffold);
+                // the old one only has to get out of the way.
+                .transition(.asymmetric(insertion: .identity, removal: .opacity))
         }
-        .animation(reduceMotion ? nil : Theme.Motion.panelSwitch, value: selection)
+        .animation(.easeOut(duration: 0.12), value: selection)
     }
 
     @ViewBuilder
@@ -114,29 +108,31 @@ struct SettingsView: View {
 private struct SettingsSidebar: View {
     @Binding var selection: SettingsSection
     @Environment(AppState.self) private var appState
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Namespace private var highlight
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
-                .padding(.top, 54)   // clears the traffic lights
-                .padding(.horizontal, Theme.Spacing.l)
-                .padding(.bottom, Theme.Spacing.xl)
+                .padding(.top, 52)   // clears the traffic lights
+                .padding(.horizontal, Theme.Spacing.xxl)
+                .padding(.bottom, Theme.Spacing.l)
 
             ScrollView {
                 VStack(alignment: .leading, spacing: Theme.Spacing.l) {
                     ForEach(SettingsSection.groups, id: \.title) { group in
-                        VStack(alignment: .leading, spacing: 3) {
+                        VStack(alignment: .leading, spacing: 2) {
                             Text(group.title)
-                                .font(Theme.Typography.captionEmphasized)
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(Theme.TextColor.tertiary)
                                 .accessibilityAddTraits(.isHeader)
-                                .kerning(0.8)
-                                .foregroundStyle(Theme.Surface.sidebarTextTertiary)
                                 .padding(.horizontal, Theme.Spacing.m)
-                                .padding(.bottom, 3)
+                                .padding(.bottom, 2)
                             ForEach(group.sections) { section in
                                 SidebarRow(
                                     section: section,
-                                    isSelected: selection == section
+                                    isSelected: selection == section,
+                                    highlight: highlight
                                 ) {
                                     selection = section
                                 }
@@ -145,85 +141,58 @@ private struct SettingsSidebar: View {
                     }
                 }
                 .padding(.horizontal, Theme.Spacing.m)
+                .motion(.spring(response: 0.38, dampingFraction: 0.78), value: selection, calm: nil)
             }
             .scrollIndicators(.never)
 
             Spacer(minLength: Theme.Spacing.s)
 
             footer
-                .padding(.horizontal, Theme.Spacing.l)
-                .padding(.bottom, Theme.Spacing.l)
+                .padding(.horizontal, Theme.Spacing.xxl)
+                .padding(.bottom, Theme.Spacing.xl)
         }
-        .frame(width: 224)
-        .background(
-            LinearGradient(
-                colors: [Theme.Surface.sidebarTop, Theme.Surface.sidebarBottom],
-                startPoint: .top,
-                endPoint: .bottom
-            )
-        )
+        .frame(width: 200)
+        .background(Theme.Surface.window)
         .overlay(alignment: .trailing) {
             Rectangle()
-                .fill(Theme.Surface.sidebarStroke)
+                .fill(Theme.Surface.divider)
                 .frame(width: 1)
         }
-        .environment(\.colorScheme, .dark)
     }
 
     private var header: some View {
-        HStack(spacing: Theme.Spacing.m - 2) {
-            ZStack {
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Theme.Brand.mintDark.opacity(0.14))
-                Image(systemName: "waveform")
-                    .font(.system(size: 16, weight: .semibold))
-                    .foregroundStyle(Theme.Brand.mintDark)
-                    .symbolRenderingMode(.hierarchical)
-            }
-            .frame(width: 34, height: 34)
-            .overlay(
-                RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(Theme.Brand.mintDark.opacity(0.25), lineWidth: 1)
-            )
-
-            VStack(alignment: .leading, spacing: 1) {
-                Text("Local Whisper")
-                    .font(Font.system(.body, design: .rounded).weight(.semibold))
-                    .foregroundStyle(Theme.Surface.sidebarTextPrimary)
-                Text("Settings")
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(Theme.Surface.sidebarTextSecondary)
-            }
-            .lineLimit(1)
+        HStack(spacing: Theme.Spacing.s + 1) {
+            VoiceMark(height: 18)
+            Text("Local Whisper")
+                .font(Theme.Typography.headline)
+                .lineLimit(1)
         }
     }
 
     private var footer: some View {
         HStack(spacing: Theme.Spacing.s) {
-            Circle()
+            Capsule(style: .circular)
                 .fill(connectionColor)
-                .frame(width: 7, height: 7)
+                .frame(width: 3, height: 12)
+                .scaleEffect(y: appState.connectionState == .connected ? 1 : 0.4)
+                .motion(Theme.Motion.spring, value: appState.connectionState)
             Text(connectionText)
                 .font(Theme.Typography.caption)
-                .foregroundStyle(Theme.Surface.sidebarTextSecondary)
+                .foregroundStyle(Theme.TextColor.secondary)
                 .lineLimit(1)
+                .contentTransition(.opacity)
+                .animation(Theme.Motion.state, value: connectionText)
             Spacer(minLength: 0)
         }
-        .padding(Theme.Spacing.s + 2)
-        .background(Color.white.opacity(0.04), in: RoundedRectangle(cornerRadius: Theme.Radius.small + 2))
-        .overlay(
-            RoundedRectangle(cornerRadius: Theme.Radius.small + 2)
-                .strokeBorder(Color.white.opacity(0.06), lineWidth: 1)
-        )
         .accessibilityElement(children: .combine)
         .accessibilityLabel("Service \(connectionText)")
     }
 
     private var connectionColor: Color {
         switch appState.connectionState {
-        case .connected:    return Theme.Brand.mintDark
-        case .connecting:   return Theme.Surface.sidebarTextSecondary
-        case .disconnected: return Color(hex: 0xFFB454)
+        case .connected:    return Theme.Brand.accent
+        case .connecting:   return Theme.TextColor.tertiary
+        case .disconnected: return Theme.Tone.danger.color
         }
     }
 
@@ -239,42 +208,34 @@ private struct SettingsSidebar: View {
 private struct SidebarRow: View {
     let section: SettingsSection
     let isSelected: Bool
+    let highlight: Namespace.ID
     let action: () -> Void
 
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var hovering = false
 
     var body: some View {
         Button(action: action) {
             HStack(spacing: Theme.Spacing.s + 1) {
                 Image(systemName: section.symbol)
-                    .font(.system(size: 12.5, weight: .semibold))
-                    .symbolRenderingMode(.hierarchical)
-                    .foregroundStyle(isSelected ? Theme.Brand.mintDark : Theme.Surface.sidebarTextSecondary)
-                    .frame(width: 19)
-
+                    .font(.system(size: 12, weight: .medium))
+                    .frame(width: 18)
                 Text(section.title)
-                    .font(Theme.Typography.bodyEmphasized)
-                    .foregroundStyle(isSelected ? Theme.Surface.sidebarTextPrimary : Theme.Surface.sidebarTextSecondary)
-
+                    .font(Theme.Typography.body)
                 Spacer(minLength: 0)
             }
-            .padding(.horizontal, Theme.Spacing.m - 2)
-            .padding(.vertical, 7)
-            .contentShape(RoundedRectangle(cornerRadius: Theme.Radius.small + 2))
+            .foregroundStyle(isSelected || hovering ? Theme.TextColor.primary : Theme.TextColor.secondary)
+            .offset(x: hovering && !isSelected && !reduceMotion ? 2 : 0)
+            .padding(.horizontal, Theme.Spacing.m)
+            .frame(height: 32)
             .background {
-                RoundedRectangle(cornerRadius: Theme.Radius.small + 2, style: .continuous)
-                    .fill(
-                        isSelected
-                            ? Theme.Brand.mintDark.opacity(0.14)
-                            : (hovering ? Color.white.opacity(0.05) : Color.clear)
-                    )
-            }
-            .overlay {
                 if isSelected {
-                    RoundedRectangle(cornerRadius: Theme.Radius.small + 2, style: .continuous)
-                        .strokeBorder(Theme.Brand.mintDark.opacity(0.22), lineWidth: 1)
+                    RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        .fill(Theme.Surface.selection)
+                        .matchedGeometryEffect(id: "selection", in: highlight)
                 }
             }
+            .contentShape(RoundedRectangle(cornerRadius: 8))
         }
         .buttonStyle(.plain)
         .onHover { hovering = $0 }
@@ -305,9 +266,9 @@ enum SettingsSection: String, CaseIterable, Identifiable, Hashable {
     }
 
     static let groups: [Group] = [
-        Group(title: "DICTATION", sections: [.recording, .transcription, .grammar, .vocabulary]),
-        Group(title: "TOOLS", sections: [.voice, .shortcuts, .output]),
-        Group(title: "APP", sections: [.activity, .advanced, .about]),
+        Group(title: "Dictation", sections: [.recording, .transcription, .grammar, .vocabulary]),
+        Group(title: "Tools", sections: [.voice, .shortcuts, .output]),
+        Group(title: "App", sections: [.activity, .advanced, .about]),
     ]
 
     var title: String {

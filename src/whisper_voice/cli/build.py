@@ -98,6 +98,8 @@ _LOCAL_WHISPER_UI_INFO_PLIST = """\
     <string>APPL</string>
     <key>CFBundleIconFile</key>
     <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
 </dict>
 </plist>
 """
@@ -148,6 +150,11 @@ def _build_local_whisper_ui(swift: str) -> bool:
     icon_path = _local_whisper_ui_dir().parent / "src" / "whisper_voice" / "assets" / "LocalWhisper.icns"
     if icon_path.exists():
         shutil.copy2(str(icon_path), str(resources_dir / "AppIcon.icns"))
+
+    # The type the app is set in and the layered icon that newer macOS versions use.
+    bundled_resources = ui_dir / "Resources"
+    if bundled_resources.exists():
+        shutil.copytree(bundled_resources, resources_dir, dirs_exist_ok=True)
 
     print(f"{C_GREEN}LocalWhisperUI built:{C_RESET} {macos_dir.parent.parent}")
     return True

@@ -57,6 +57,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var wakeObserver: NSObjectProtocol?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        PlexFont.register()
         // One menu bar app at a time. The service starts its own copy each
         // time it launches, so pressing Start (or opening the app by hand)
         // used to leave two icons fighting over the one service connection.
@@ -151,20 +152,16 @@ struct LocalWhisperUIApp: App {
         MenuBarExtra {
             MenuBarPanel()
                 .environment(appState)
-                .tint(Theme.Brand.accent)
+                .themedRoot()
         } label: {
-            MenuBarLabel(
-                iconName: appState.menuBarIconName,
-                phase: appState.phase,
-                accessibilityLabel: appState.menuBarAccessibilityLabel
-            )
+            MenuBarLabel(appState: appState)
         }
         .menuBarExtraStyle(.window)
 
         Window("Local Whisper Settings", id: AppWindowID.settings) {
             SettingsView()
                 .environment(appState)
-                .tint(Theme.Brand.accent)
+                .themedRoot()
         }
         .defaultSize(width: 960, height: 680)
         .windowResizability(.automatic)
@@ -175,7 +172,7 @@ struct LocalWhisperUIApp: App {
         Window("Welcome to Local Whisper", id: AppWindowID.onboarding) {
             OnboardingView()
                 .environment(appState)
-                .tint(Theme.Brand.accent)
+                .themedRoot()
         }
         .defaultSize(width: 640, height: 660)
         .windowResizability(.contentSize)
@@ -188,7 +185,7 @@ struct LocalWhisperUIApp: App {
         Window("Panel Preview", id: "panel-preview") {
             MenuBarPanel()
                 .environment(appState)
-                .tint(Theme.Brand.accent)
+                .themedRoot()
                 .frame(width: 336)
                 .background(WindowAccessor { $0.makeKeyAndOrderFront(nil) })
         }
@@ -198,35 +195,22 @@ struct LocalWhisperUIApp: App {
     }
 }
 
-private struct MenuBarBounce<V: Equatable>: ViewModifier {
-    let value: V
-    let reduceMotion: Bool
-    func body(content: Content) -> some View {
-        if reduceMotion {
-            content
-        } else {
-            content.symbolEffect(.bounce, value: value)
-        }
-    }
-}
-
 /// The status item label doubles as the launch hook for the debug
 /// panel-preview window: it is the one view guaranteed to appear at launch,
 /// and `defaultLaunchBehavior(.presented)` is only honored for the first
 /// Window scene.
 private struct MenuBarLabel: View {
-    let iconName: String
-    let phase: AppPhase
-    let accessibilityLabel: String
+    let appState: AppState
     @Environment(\.openWindow) private var openWindow
-    // Read here, inside a view: the App struct does not receive live
-    // accessibility settings.
-    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var mark = MenuBarMark()
 
     var body: some View {
-        Image(systemName: iconName)
-            .modifier(MenuBarBounce(value: phase, reduceMotion: reduceMotion))
-            .accessibilityLabel(accessibilityLabel)
+        Image(nsImage: mark.image)
+            .accessibilityLabel(appState.menuBarAccessibilityLabel)
+            .onChange(of: appState.menuBarLook, initial: true) { _, look in
+                mark.rms = { [appState] in appState.rmsLevel }
+                mark.show(look)
+            }
             .onAppear {
                 if LaunchFlags.panelPreview {
                     openWindow(id: "panel-preview")

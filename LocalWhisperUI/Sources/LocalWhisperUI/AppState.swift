@@ -641,17 +641,17 @@ final class AppState {
 
     // MARK: - Menu bar
 
-    var menuBarIconName: String {
-        if connectionState == .disconnected { return "waveform.slash" }
+    var menuBarLook: MenuBarMark.Look {
+        if connectionState == .disconnected { return .offline }
         switch phase {
         case .idle:
-            if isEngineOperationInFlight { return "arrow.down.circle" }
-            return activeEngineProblem == nil ? "waveform" : "exclamationmark.triangle"
-        case .recording: return "waveform.badge.mic"
-        case .processing: return "ellipsis"
-        case .done: return "checkmark.circle.fill"
-        case .error: return "exclamationmark.triangle.fill"
-        case .speaking: return "speaker.wave.2.fill"
+            if isEngineOperationInFlight { return .working }
+            return activeEngineProblem == nil ? .idle : .problem
+        case .recording: return .recording
+        case .processing: return .transcribing
+        case .done: return .done
+        case .error: return .failed
+        case .speaking: return .speaking
         }
     }
 

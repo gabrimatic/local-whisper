@@ -34,7 +34,7 @@ struct AdvancedPanel: View {
                     Button("Restart") {
                         appState.ipcClient?.sendAction("restart")
                     }
-                    .buttonStyle(.bordered)
+                    .buttonStyle(.ink)
                     .disabled(appState.connectionState != .connected)
                     .help("Relaunch the background recording / transcription service. Reloads models cleanly.")
                 }
@@ -109,7 +109,7 @@ struct AdvancedPanel: View {
                     appState.config.backup.directory = trimmed
                     appState.ipcClient?.sendConfigUpdate(section: "backup", key: "directory", value: trimmed)
                 }
-                .textFieldStyle(.roundedBorder)
+                .inkField()
                 .frame(width: 260)
             }
 
