@@ -3,33 +3,15 @@ title: "Troubleshooting"
 description: "Fix common setup, permission, download, engine, remote server, overlay, and grammar backend issues."
 ---
 
-## This process is not trusted
+## macOS does not ask for a permission, or allowing it changes nothing
 
-Grant Accessibility permission to the Local Whisper service runtime, not only to your terminal app. System Settings opens automatically on first run.
+Click the Local Whisper icon in the menu bar. If a permission is missing, it says which one and has an **Allow** button. The button always brings up the macOS prompt, also after an earlier No and when the switch in System Settings is on but no longer counts. Dictation starts working the moment you allow it.
 
-If it does not open:
+`lw doctor` shows both permissions as the running engine sees them.
 
-```bash
-open x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility
-```
+## Privacy & Security lists "Python", "python3.12", "local-whisper", or "wh"
 
-Source installs appear as `local-whisper`; Homebrew installs can appear as `Python`. Enable that entry, then restart:
-
-```bash
-wh restart
-```
-
-## macOS keeps asking for permissions with new "python3.x" entries
-
-macOS identifies the service by the code hash of the binary it runs. Older installs launched the service through a Python interpreter symlinked into Homebrew, so every Homebrew Python upgrade made macOS treat Local Whisper as a brand-new app: a fresh permission prompt appeared, and the old `python3.x` rows in Privacy & Security went stale.
-
-Current installs run the service through a frozen interpreter copy named `local-whisper`, whose identity survives Python upgrades. To migrate an older install:
-
-```bash
-./setup.sh
-```
-
-Grant Accessibility and Microphone to `local-whisper` one final time, then remove the stale `python3.x` rows in System Settings -> Privacy & Security -> Accessibility (select a row, press the minus button). `wh doctor` reports whether the service runtime identity is stable.
+Those entries come from versions before 1.16, which ran the service as a separate Python process. Local Whisper no longer uses them. Select a row and press the minus button to remove it, unless another Python program of yours needs it.
 
 ## Double-tap does not start recording
 
@@ -57,9 +39,9 @@ ollama serve
 curl http://localhost:11434/
 ```
 
-Then choose Ollama from Settings, the menu bar, or `wh backend ollama`.
+Then choose Ollama from Settings, the menu bar, or `lw backend ollama`.
 
-For an Ollama or LM Studio server on another machine, use `http://` only for a private-network address and `https://` for an internet host. Redirects are refused. `wh doctor` checks both servers at their configured addresses.
+For an Ollama or LM Studio server on another machine, use `http://` only for a private-network address and `https://` for an internet host. Redirects are refused. `lw doctor` checks both servers at their configured addresses.
 
 If you turn grammar on before the server is running, grammar stays on and connects once the server answers. Until then you get the raw transcription.
 
@@ -82,7 +64,7 @@ Loading a model is not enough. The local server must be running.
 
 Fresh setup downloads and warms the active engine. Later runs load cached models from disk.
 
-Qwen3-ASR downloads the selected 1.7B or 0.6B model when you switch to it. The 1.7B default requires more memory and has higher latency; choose 0.6B in Settings or `wh config` on a tighter-memory Mac. macOS manages Apple SpeechTranscriber assets per locale, and Local Whisper shows Apple's real supported, downloading, or installed state. WhisperKit and Model library models download through the same downloader as Parakeet and Qwen3-ASR. Kokoro downloads only after text-to-speech is enabled. A model counts as downloaded only when all its required files are on disk; a partial download shows as partial and continues from the last byte.
+Qwen3-ASR downloads the selected 1.7B or 0.6B model when you switch to it. The 1.7B default requires more memory and has higher latency; choose 0.6B in Settings or `lw config` on a tighter-memory Mac. macOS manages Apple SpeechTranscriber assets per locale, and Local Whisper shows Apple's real supported, downloading, or installed state. WhisperKit and Model library models download through the same downloader as Parakeet and Qwen3-ASR. Kokoro downloads only after text-to-speech is enabled. A model counts as downloaded only when all its required files are on disk; a partial download shows as partial and continues from the last byte.
 
 If Qwen starts inserting Vocabulary terms that were not spoken, shorten the
 word list or turn off **Use Vocabulary as context** in Qwen3-ASR Settings.
@@ -91,9 +73,9 @@ caps the prompt at 4,096 characters, logs how many eligible rules were included
 when the list is truncated, and still applies enabled replacement rules after
 transcription.
 
-If idle model unload is enabled, Local Whisper may release the active model from RAM while the background service stays ready. The next transcription reloads the model on demand. `wh setup`, `wh update`, and `wh restart` treat the service as ready once the command socket is accepting commands, even if the model is currently unloaded.
+If idle model unload is enabled, Local Whisper may release the active model from RAM while the background service stays ready. The next transcription reloads the model on demand. `lw setup`, `lw update`, and `lw restart` treat the service as ready once the command socket is accepting commands, even if the model is currently unloaded.
 
-Setup and `wh update` download the active model with no time limit and show progress. If you stop one, the next run continues where it stopped.
+Setup and `lw update` download the active model with no time limit and show progress. If you stop one, the next run continues where it stopped.
 
 ## Model download fails or stops
 
@@ -101,14 +83,14 @@ Downloads explain what went wrong:
 
 | Message says | Do this |
 | --- | --- |
-| Check your internet connection | Reconnect, then press Download again or run `wh models download <name>`. The download continues from the last byte. |
+| Check your internet connection | Reconnect, then press Download again or run `lw models download <name>`. The download continues from the last byte. |
 | Not enough free space | Free the amount shown. Local Whisper keeps 1 GB free beyond the model. |
 | Not found on Hugging Face | Check the model setting. It must be a Hugging Face repo id (`owner/name`) or a folder path. |
 | Needs an approved Hugging Face account | Choose another model, or set `HF_TOKEN` for an account with access. |
 | The disk filled up | Free space and try again. |
 | Arrived damaged twice in a row | Try again later. |
 
-`wh models` shows every model with its state, size, and location. To use a Hugging Face mirror, set `HF_ENDPOINT`.
+`lw models` shows every model with its state, size, and location. To use a Hugging Face mirror, set `HF_ENDPOINT`.
 
 ## Engine does not start
 
@@ -117,26 +99,26 @@ If the model is missing, fails to load, or the remote server is unreachable, the
 Check the details:
 
 ```bash
-wh doctor
-wh log
+lw doctor
+lw log
 ```
 
-`wh doctor --fix` downloads a missing model. When WhisperKit is the selected engine it also installs `whisperkit-cli`. If a downloaded model no longer loads, press Retry on its card in Settings or run `wh models download <name>`: both check the files on disk against the model's file list and fetch the ones that are missing or damaged. A model setting that points at a folder needs `config.json` and the weights in that folder; Local Whisper never downloads into or deletes your own folder.
+`lw doctor --fix` downloads a missing model. When WhisperKit is the selected engine it also installs `whisperkit-cli`. If a downloaded model no longer loads, press Retry on its card in Settings or run `lw models download <name>`: both check the files on disk against the model's file list and fetch the ones that are missing or damaged. A model setting that points at a folder needs `config.json` and the weights in that folder; Local Whisper never downloads into or deletes your own folder.
 
 ## Remote server errors
 
 Start with a connection check:
 
 ```bash
-wh remote
-wh remote test
+lw remote
+lw remote test
 ```
 
 | Error | Fix |
 | --- | --- |
-| Needs an API key, or rejected the API key | Save the key again with `wh remote key`. Keys are stored per server address. |
+| Needs an API key, or rejected the API key | Save the key again with `lw remote key`. Keys are stored per server address. |
 | Denied access | The key may lack permission for this model. |
-| No transcription endpoint or no model named ... | Check the address (it usually ends in `/v1`) and the exact model name. `wh remote test` lists the models the server offers. |
+| No transcription endpoint or no model named ... | Check the address (it usually ends in `/v1`) and the exact model name. `lw remote test` lists the models the server offers. |
 | Says the recording is too large | Lower `remote.max_upload_mb` or `remote.max_chunk_seconds`. |
 | Rate limiting or out of quota | Wait, or check the account with the provider. Local Whisper already retries with backoff. |
 | Could not be found, or nothing is listening | Check the host and port, and that the server is running. |
@@ -153,7 +135,7 @@ If auto-paste cannot paste, the overlay shows "Paste failed. Text copied." and t
 
 ## Empty transcription
 
-Check microphone permission, input-device selection, and speech level. If macOS routes input to a virtual device such as BlackHole, select a real microphone in System Settings -> Sound -> Input. If macOS did not show a prompt during setup, use Settings -> Advanced -> Permissions to request Microphone and Accessibility again. If the first recording after sleep, wake, or long idle is empty, try once more. Local Whisper backs off, refreshes the CoreAudio device list, and resets stale macOS input streams when it sees all-zero audio or a PortAudio input error.
+Check microphone permission, input-device selection, and speech level. If macOS routes input to a virtual device such as BlackHole, select a real microphone in System Settings -> Sound -> Input. If macOS did not show a prompt, use the Allow button in the menu or Settings -> Advanced -> Permissions. If the first recording after sleep, wake, or long idle is empty, try once more. Local Whisper backs off, refreshes the CoreAudio device list, and resets stale macOS input streams when it sees all-zero audio or a PortAudio input error.
 
 ## Overlay is not visible
 

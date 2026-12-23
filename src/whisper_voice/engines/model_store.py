@@ -659,7 +659,7 @@ def download_model(
     if cancel.is_set():
         raise DownloadCanceled()
 
-    # One writer per repo across processes: the app and `wh` appending to the
+    # One writer per repo across processes: the app and `lw` appending to the
     # same partial file would corrupt it.
     lock_handle = _acquire_repo_lock(repo, cancel)
     try:

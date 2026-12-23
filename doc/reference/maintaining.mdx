@@ -14,7 +14,7 @@ git clone https://github.com/gabrimatic/local-whisper.git
 cd local-whisper
 uv sync --locked --python 3.12   # Python 3.11 or 3.12, locked dependencies in .venv
 source .venv/bin/activate
-wh build   # builds the Swift UI app
+lw build   # builds the Swift UI app
 ```
 
 ## Dependency lock
@@ -30,20 +30,20 @@ uv lock --upgrade-package <name> # move one package to its newest allowed versio
 
 ## Homebrew formula
 
-The Homebrew formula installs exactly the runtime set in the release's `uv.lock`, evaluated for its Python 3.12 on Apple Silicon. After tagging a release, update the formula in [homebrew-local-whisper](https://github.com/gabrimatic/homebrew-local-whisper): point `url` and `sha256` at the new tag tarball, drop any `revision` line, set the `native-ui` resource to the release's menu-app zip, and run `uv run scripts/formula_resources.py --write` there to rewrite the Python resources from the lock. The tap's CI fails if the resources drift from the lock.
+The Homebrew formula installs exactly the runtime set in the release's `uv.lock`, evaluated for its Python 3.12 on Apple Silicon. `scripts/release.sh` updates the formula in [homebrew-local-whisper](https://github.com/gabrimatic/homebrew-local-whisper) in one commit: the tag tarball, the app zip (`native-ui`), and the Python resources from the lock. The tap's CI fails if the resources drift from the lock.
 
 Start the service:
 
 ```bash
-wh start
-wh log     # tail live output in another terminal
+lw start
+lw log     # tail live output in another terminal
 ```
 
-Requirements: Accessibility permission for the `wh` process (System Settings opens on first run) and Microphone access.
+The app asks for Microphone and Accessibility under its own name. macOS ties both to the app's signature: a build signed ad hoc, which is the default, counts as a new app every time and asks again. Set `LOCAL_WHISPER_SIGN_IDENTITY` to a code signing certificate in your keychain (a self-signed one is enough) to keep the permissions between builds.
 
 ## Architecture
 
-Python runs as a headless LaunchAgent service. Swift owns the macOS UI: menu bar, overlay, settings, and onboarding. They communicate over a Unix socket with newline-delimited JSON.
+Local Whisper.app (Swift) owns the macOS UI, the permissions, and the login item. It runs the Python engine as its child, inside `Local Whisper Engine`, a launcher that loads the Python library into an executable of the app. They communicate over a Unix socket with newline-delimited JSON.
 
 ```
 src/whisper_voice/
@@ -51,7 +51,7 @@ src/whisper_voice/
 ├── app_ipc.py             # IPCMixin: Swift socket push/pull, resync_audio routing
 ├── app_recording.py       # RecordingMixin: hotkey state machine
 ├── app_pipeline.py        # PipelineMixin: transcribe + grammar + replacements
-├── app_commands.py        # CommandsMixin: wh whisper/listen/transcribe
+├── app_commands.py        # CommandsMixin: lw whisper/listen/transcribe
 ├── app_switching.py       # SwitchingMixin: engine/backend switch with rollback
 ├── app_audio_health.py    # AudioHealthMixin: monitor heartbeat + post-wake resync
 ├── app_recovery.py        # RecoveryMixin: replay interrupted runs on startup
@@ -66,13 +66,13 @@ src/whisper_voice/
 ├── watchdog.py            # run_with_timeout per-stage wrapper
 ├── long_session.py        # Chunked long-session pipeline + JSONL persistence
 ├── dictation_commands.py  # "new line" / "period" / "scratch that" replacer
-├── history_export.py      # wh export: Markdown / TXT / JSON renderers
-├── stats.py               # wh stats: usage aggregation (raw-text trigger counts)
+├── history_export.py      # lw export: Markdown / TXT / JSON renderers
+├── stats.py               # lw stats: usage aggregation (raw-text trigger counts)
 ├── utils.py               # Helpers, logging, notifications
 ├── shortcuts.py           # Text transformation shortcuts
 ├── key_interceptor.py     # CGEvent tap
 ├── tts_processor.py       # TTS shortcut handler (⌥T)
-├── cli/                   # wh CLI package
+├── cli/                   # lw CLI package
 │   ├── main.py            # Dispatcher and top-level commands
 │   ├── lifecycle.py       # status (+uptime/RSS/pending)/start/stop
 │   ├── build.py           # build/restart
@@ -81,8 +81,8 @@ src/whisper_voice/
 │   ├── client.py          # command socket client
 │   ├── doctor.py          # doctor / doctor --fix / doctor --report / update
 │   ├── doctor_report.py   # redacted markdown report renderer
-│   ├── models.py          # wh models: list, download, remove
-│   ├── remote.py          # wh remote: server, key, test, use
+│   ├── models.py          # lw models: list, download, remove
+│   ├── remote.py          # lw remote: server, key, test, use
 │   ├── history.py         # cmd_export / cmd_stats
 │   └── constants.py       # shared constants
 ├── config/                # Config package (loader, schema, mutations)
@@ -192,7 +192,7 @@ cd src/flutter/local_whisper && flutter analyze && flutter test
 
 Manual verification:
 
-1. Run `wh` and select a grammar backend from Settings
+1. Run `lw` and select a grammar backend from Settings
 2. Double-tap Right Option to record
 3. Speak a sentence with filler words ("um", "like", etc.)
 4. Single-tap to stop

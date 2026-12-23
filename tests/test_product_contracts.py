@@ -117,7 +117,7 @@ def test_qwen3_product_surfaces_offer_both_supported_mlx_models():
 
     assert "Higher quality" in swift_settings
     assert "Lower memory" in swift_settings
-    assert "wh engine qwen3_asr [1.7b|0.6b]" in cli_help
+    assert "lw engine qwen3_asr [1.7b|0.6b]" in cli_help
 
 
 def test_qwen3_docs_state_runtime_boundary_and_variant_tradeoff():
@@ -165,7 +165,7 @@ def test_qwen3_vocabulary_context_is_visible_and_capability_gated():
 
 
 def test_recommended_install_path_uses_homebrew_and_guided_setup():
-    """Recommended install copy should lead with one command and finish with wh setup."""
+    """Recommended install copy should lead with one command and finish with lw setup."""
     readme = _read("README.md")
     install_doc = _read("doc/reference/installation.mdx")
     installer = _read("install.sh")
@@ -176,7 +176,7 @@ def test_recommended_install_path_uses_homebrew_and_guided_setup():
     assert "raw.githubusercontent.com/gabrimatic/local-whisper/main/install.sh" not in readme
     assert "raw.githubusercontent.com/gabrimatic/local-whisper/main/install.sh" not in install_doc
     assert "brew install gabrimatic/local-whisper/local-whisper" in install_doc
-    assert "wh setup" in install_doc
+    assert "lw setup" in install_doc
     assert "brew install gabrimatic/local-whisper/local-whisper" in installer
     assert 'elif cmd in ("setup", "install")' in cli
     combined = "\n".join([readme, install_doc, installer])
@@ -190,10 +190,10 @@ def test_service_controls_are_clear_near_setup_docs():
     install_doc = _read("doc/reference/installation.mdx")
 
     for content in [readme, quickstart, install_doc]:
-        assert "wh status    # Check whether Local Whisper is running" in content
-        assert "wh start     # Start it again" in content
-        assert "wh stop      # Stop it" in content
-        assert "wh restart   # Stop and start cleanly" in content
+        assert "lw status    # Check whether Local Whisper is running" in content
+        assert "lw start     # Start it again" in content
+        assert "lw stop      # Stop it" in content
+        assert "lw restart   # Stop and start cleanly" in content
         assert "Only one service can run at a time" in content
 
 

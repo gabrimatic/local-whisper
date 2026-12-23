@@ -111,7 +111,7 @@ def compute_usage_stats(top_n: int = 10) -> UsageStats:
 
 
 def format_stats_text(stats: UsageStats) -> str:
-    """Render stats as a human-readable block for ``wh stats``."""
+    """Render stats as a human-readable block for ``lw stats``."""
     if stats.total_sessions == 0:
         return "No transcriptions yet."
     lines = []

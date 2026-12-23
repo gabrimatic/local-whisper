@@ -341,7 +341,7 @@ def _backup_broken_config(error: Exception) -> None:
     import shutil
     import time as _time
     try:
-        # Every `wh` command and every service reload lands here while the
+        # Every `lw` command and every service reload lands here while the
         # file stays broken. One copy of each broken version is enough.
         broken = _schema.CONFIG_FILE.read_bytes()
         backup = next(
@@ -561,8 +561,8 @@ def get_config() -> Config:
 def reload_config() -> Config:
     """Re-read config.toml and swap the global singleton.
 
-    Used by the running service when an external writer (`wh replace`,
-    `wh config`) changed the file: callers that read get_config() at use
+    Used by the running service when an external writer (`lw replace`,
+    `lw config`) changed the file: callers that read get_config() at use
     time pick the new values up immediately; long-lived holders must
     re-fetch and re-apply their own side effects.
     """

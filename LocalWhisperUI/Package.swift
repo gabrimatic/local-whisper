@@ -13,6 +13,7 @@ let package = Package(
         .executable(name: "LocalWhisperUI", targets: ["LocalWhisperUI"]),
         .library(name: "AppleSpeechCore", targets: ["AppleSpeechCore"]),
         .executable(name: "LocalWhisperSpeech", targets: ["LocalWhisperSpeech"]),
+        .executable(name: "LocalWhisperEngine", targets: ["LocalWhisperEngine"]),
     ],
     targets: [
         .executableTarget(
@@ -28,6 +29,10 @@ let package = Package(
             name: "LocalWhisperSpeech",
             dependencies: ["AppleSpeechCore"],
             path: "Sources/LocalWhisperSpeech"
+        ),
+        .executableTarget(
+            name: "LocalWhisperEngine",
+            path: "Sources/LocalWhisperEngine"
         ),
         .testTarget(
             name: "AppleSpeechCoreTests",

@@ -73,23 +73,23 @@ say "${CYAN}2/3 Installing Local Whisper${NC}"
 run brew install gabrimatic/local-whisper/local-whisper
 
 if [[ "$DRY_RUN" == "true" ]]; then
-  WH_BIN="wh"
+  LW_BIN="lw"
 else
-  WH_BIN="$(brew --prefix)/bin/wh"
-  if [[ ! -x "$WH_BIN" ]]; then
-    WH_BIN="$(command -v wh || true)"
+  LW_BIN="$(brew --prefix)/bin/lw"
+  if [[ ! -x "$LW_BIN" ]]; then
+    LW_BIN="$(command -v lw || true)"
   fi
 
-  if [[ -z "$WH_BIN" || ! -x "$WH_BIN" ]]; then
-    fail "Local Whisper installed, but the wh command was not found. Open a new terminal and run: wh setup"
+  if [[ -z "$LW_BIN" || ! -x "$LW_BIN" ]]; then
+    fail "Local Whisper installed, but the lw command was not found. Open a new terminal and run: lw setup"
   fi
 fi
 say "${GREEN}Local Whisper installed${NC}"
 
 say ""
 say "${CYAN}3/3 Running first-time setup${NC}"
-say "${DIM}macOS may ask for Microphone and Accessibility access. Grant both so the hotkey can record from any app.${NC}"
-run "$WH_BIN" setup
+say "${DIM}Local Whisper opens and asks for Microphone and Accessibility. Allow both so the key works in any app.${NC}"
+run "$LW_BIN" setup
 
 say ""
 say "${GREEN}${BOLD}Done.${NC}"

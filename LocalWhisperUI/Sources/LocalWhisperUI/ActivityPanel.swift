@@ -544,7 +544,7 @@ struct ActivitySnapshot: Sendable {
         return (raw, fixed)
     }
 
-    /// Same rule as `wh stats`: letters and apostrophes make a word, so
+    /// Same rule as `lw stats`: letters and apostrophes make a word, so
     /// "don't" is one word and both places show the same totals. It works on
     /// code points, as the service does, so text with joiners or combining
     /// marks (Persian, Arabic) also counts the same in both places.

@@ -129,7 +129,7 @@ def test_missing_helper_is_actionable(tmp_path, config):
     engine = AppleSpeechEngine(helper_path=tmp_path / "missing")
 
     assert engine.start() is False
-    assert "wh build" in engine.last_error
+    assert "lw build" in engine.last_error
 
 
 def test_engine_supports_long_audio(helper, config):

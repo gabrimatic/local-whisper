@@ -31,7 +31,7 @@ enabled = true
 ```bash
 ollama pull gemma3:4b-it-qat
 ollama serve
-wh backend ollama
+lw backend ollama
 ```
 
 ```toml
@@ -48,7 +48,7 @@ Download and load a model in LM Studio, then start the local server from the Dev
 
 ```bash
 curl http://localhost:1234/v1/models
-wh backend lm_studio
+lw backend lm_studio
 ```
 
 ```toml
@@ -70,7 +70,7 @@ Ollama and LM Studio run on this Mac by default. Change `url` and `check_url` to
 
 Grammar requests never follow redirects. LM Studio's placeholder key is not sent to an internet host. With an address on another machine, transcript text goes to that machine.
 
-`wh doctor` checks both servers at their configured addresses.
+`lw doctor` checks both servers at their configured addresses.
 
 ## Failures
 

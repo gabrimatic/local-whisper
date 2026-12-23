@@ -237,7 +237,7 @@ max_upload_mb = 24
 # at a pause. 0 disables the time limit (the size limit still applies).
 max_chunk_seconds = 600
 
-# The API key is not stored in this file. Save it with `wh remote key` or in
+# The API key is not stored in this file. Save it with `lw remote key` or in
 # Settings; it is kept in the macOS Keychain.
 
 [grammar]
@@ -396,11 +396,11 @@ model = "mlx-community/Kokoro-82M-bf16"
 # Voice preset. The prefix encodes language and gender (af = American female,
 # am = American male, bf = British female, bm = British male). The most
 # natural voices: af_heart (default), af_bella, af_nicole, bf_emma.
-# List every voice on this Mac with: wh whisper --voices
+# List every voice on this Mac with: lw whisper --voices
 voice = "af_heart"
 
 # Speaking rate: 1.0 is the voice's natural pace, 0.5 is half speed, 2.0 is
-# double. Allowed range 0.5 to 2.0. wh whisper --speed overrides it per call.
+# double. Allowed range 0.5 to 2.0. lw whisper --speed overrides it per call.
 speed = 1.0
 
 [phonon_tts]
@@ -408,7 +408,7 @@ speed = 1.0
 model = "gradium/phonon-31m-en"
 
 # One of the English voices, for example Easton, Zoey, Harper, Miles or Freya.
-# List them with: wh whisper --voices (while Phonon is the voice model)
+# List them with: lw whisper --voices (while Phonon is the voice model)
 voice = "Easton"
 
 [ming_tts]

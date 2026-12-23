@@ -67,8 +67,8 @@ def _ensure_engine_ready_for_cli(engine_id: str, model_id: str | None = None) ->
             engine.close()
         if not result.ok:
             # Probe messages that already name the command to run (a missing
-            # key says "wh remote key") need no second hint glued on.
-            hint = "" if "wh remote" in result.message else " Set it up with: wh remote"
+            # key says "lw remote key") need no second hint glued on.
+            hint = "" if "lw remote" in result.message else " Set it up with: lw remote"
             raise RuntimeError(f"{result.message}{hint}")
         return
 
@@ -148,7 +148,7 @@ def cmd_backend(args: list):
         cmd_restart()
         _wait_after_start()
     else:
-        print(f"{C_DIM}Service not running - start with: wh start{C_RESET}")
+        print(f"{C_DIM}Service not running - start with: lw start{C_RESET}")
 
 
 def cmd_engine(args: list):
@@ -182,7 +182,7 @@ def cmd_engine(args: list):
     if len(args) > 1:
         if len(args) != 2 or new_engine not in ("qwen3_asr", "mlx"):
             print(
-                f"{C_RED}Usage: wh engine qwen3_asr [1.7b|0.6b]  or  wh engine mlx [model]{C_RESET}",
+                f"{C_RED}Usage: lw engine qwen3_asr [1.7b|0.6b]  or  lw engine mlx [model]{C_RESET}",
                 file=sys.stderr,
             )
             sys.exit(1)
@@ -276,13 +276,13 @@ def cmd_engine(args: list):
                     _wait_for_service_ready(timeout=60.0)
             sys.exit(1)
     else:
-        print(f"{C_DIM}Service not running - start with: wh start{C_RESET}")
+        print(f"{C_DIM}Service not running - start with: lw start{C_RESET}")
 
 
 def _notify_service_reload() -> None:
     """Hot-reload the running service after a CLI config write.
 
-    Without this, `wh replace add` printed success while the running
+    Without this, `lw replace add` printed success while the running
     service kept using its cached rules until the next restart.
     """
     from .client import send_service_request
@@ -294,7 +294,7 @@ def _notify_service_reload() -> None:
     if result and result.get("success"):
         print(f"{C_DIM}Applied to the running service.{C_RESET}")
     else:
-        print(f"{C_YELLOW}Could not hot-reload the running service — run: wh restart{C_RESET}")
+        print(f"{C_YELLOW}Could not hot-reload the running service — run: lw restart{C_RESET}")
 
 
 def cmd_replace(args: list):
@@ -317,7 +317,7 @@ def cmd_replace(args: list):
             return False, {}
 
     if not args:
-        # wh replace — show current rules
+        # lw replace — show current rules
         enabled, rules = _read_replacements()
         status = f"{C_GREEN}enabled{C_RESET}" if enabled else f"{C_DIM}disabled{C_RESET}"
         print(f"  {C_DIM}status:{C_RESET} {status}")
@@ -329,18 +329,18 @@ def cmd_replace(args: list):
                 print(f'    {C_CYAN}"{spoken}"{C_RESET}{" " * (max_key - len(spoken))}  →  {replacement}')
         else:
             print(f"  {C_DIM}No replacement rules defined.{C_RESET}")
-            print(f"  {C_DIM}Add one: wh replace add \"spoken form\" \"replacement\"{C_RESET}")
+            print(f"  {C_DIM}Add one: lw replace add \"spoken form\" \"replacement\"{C_RESET}")
         return
 
     subcmd = args[0]
 
     if subcmd == "add":
         if len(args) != 3:
-            print(f"{C_RED}Usage: wh replace add \"spoken form\" \"replacement\"{C_RESET}", file=sys.stderr)
+            print(f"{C_RED}Usage: lw replace add \"spoken form\" \"replacement\"{C_RESET}", file=sys.stderr)
             sys.exit(1)
         spoken, replacement = args[1], args[2]
         if not spoken.strip():
-            print(f"{C_RED}The spoken form is empty. Usage: wh replace add \"spoken form\" \"replacement\"{C_RESET}", file=sys.stderr)
+            print(f"{C_RED}The spoken form is empty. Usage: lw replace add \"spoken form\" \"replacement\"{C_RESET}", file=sys.stderr)
             sys.exit(1)
         try:
             from whisper_voice.config import add_replacement
@@ -356,7 +356,7 @@ def cmd_replace(args: list):
 
     elif subcmd == "remove":
         if len(args) != 2:
-            print(f"{C_RED}Usage: wh replace remove \"spoken form\"{C_RESET}", file=sys.stderr)
+            print(f"{C_RED}Usage: lw replace remove \"spoken form\"{C_RESET}", file=sys.stderr)
             sys.exit(1)
         spoken = args[1]
         try:
@@ -394,7 +394,7 @@ def cmd_replace(args: list):
     elif subcmd == "import":
         if len(args) != 2:
             print(
-                f"{C_RED}Usage: wh replace import <file>{C_RESET}\n"
+                f"{C_RED}Usage: lw replace import <file>{C_RESET}\n"
                 f"{C_DIM}CSV (spoken,replacement), TSV, or \"a\"=\"b\" lines.{C_RESET}",
                 file=sys.stderr,
             )
@@ -404,24 +404,24 @@ def cmd_replace(args: list):
 
     elif subcmd == "export":
         if len(args) != 2:
-            print(f"{C_RED}Usage: wh replace export <file.csv>{C_RESET}", file=sys.stderr)
+            print(f"{C_RED}Usage: lw replace export <file.csv>{C_RESET}", file=sys.stderr)
             sys.exit(1)
         _export_replacements(args[1], _read_replacements()[1])
 
     elif subcmd == "test":
         if len(args) < 2:
-            print(f"{C_RED}Usage: wh replace test \"sample sentence\"{C_RESET}", file=sys.stderr)
+            print(f"{C_RED}Usage: lw replace test \"sample sentence\"{C_RESET}", file=sys.stderr)
             sys.exit(1)
         _test_replacements(" ".join(args[1:]), _read_replacements())
 
     else:
         print(f"{C_RED}Unknown subcommand: {subcmd}{C_RESET}", file=sys.stderr)
-        print(f"{C_DIM}Usage: wh replace [add|remove|on|off|import <file>|export <file>|test \"text\"]{C_RESET}", file=sys.stderr)
+        print(f"{C_DIM}Usage: lw replace [add|remove|on|off|import <file>|export <file>|test \"text\"]{C_RESET}", file=sys.stderr)
         sys.exit(1)
 
 
 def _export_replacements(path_str: str, rules: dict) -> None:
-    """Write the rules as quoted CSV, round-trippable by `wh replace import`."""
+    """Write the rules as quoted CSV, round-trippable by `lw replace import`."""
     import csv
     from pathlib import Path
 
@@ -456,7 +456,7 @@ def _test_replacements(text: str, state: tuple) -> None:
     else:
         print(f"  {C_DIM}rules matched:{C_RESET} none")
     if not enabled:
-        print(f"  {C_YELLOW}Note: replacements are currently disabled (wh replace on){C_RESET}")
+        print(f"  {C_YELLOW}Note: replacements are currently disabled (lw replace on){C_RESET}")
 
 
 def _import_replacements(path_str: str) -> None:

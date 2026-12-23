@@ -3,6 +3,7 @@
 
 import SwiftUI
 import AppKit
+import ServiceManagement
 
 // MARK: - Shared app state (singleton for delegate bridge)
 
@@ -29,6 +30,7 @@ enum LaunchFlags {
     static let openSettings = CommandLine.arguments.contains("--settings")
     static let showOnboarding = CommandLine.arguments.contains("--onboarding")
     static let panelPreview = CommandLine.arguments.contains("--panel-preview")
+    static let removeLoginItem = CommandLine.arguments.contains("--remove-login-item")
 
     static var isDebugLaunch: Bool {
         openSettings || showOnboarding || panelPreview
@@ -58,13 +60,17 @@ enum LaunchFlags {
 final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
     private var overlayController: OverlayWindowController?
     private var wakeObserver: NSObjectProtocol?
+    private var terminationSignal: DispatchSourceSignal?
 
     func applicationWillFinishLaunching(_ notification: Notification) {
+        if LaunchFlags.removeLoginItem {
+            // lw uninstall: only the app can take itself out of the login items.
+            try? SMAppService.mainApp.unregister()
+            exit(EXIT_SUCCESS)
+        }
         PlexFont.register()
-        // One menu bar app at a time. The service starts its own copy each
-        // time it launches, so pressing Start (or opening the app by hand)
-        // used to leave two icons fighting over the one service connection.
-        // The copy that was here first keeps running; this one leaves.
+        // One menu bar app at a time: two would each run an engine. The copy
+        // that was here first keeps running; this one leaves.
         // Debug and screenshot launches run beside the real app on purpose.
         if LaunchFlags.isDebugLaunch { return }
         if SingleInstance.olderInstanceIsRunning() {
@@ -88,6 +94,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             self.overlayController = OverlayWindowController(appState: state)
 
             self.installSleepWakeObservers(for: state)
+            // Debug and screenshot launches run beside the real app and only
+            // look at the engine it already runs.
+            if !LaunchFlags.isDebugLaunch { self.takeOver(state) }
 
             if let folder = SnapshotRunner.outputFolder {
                 await SnapshotRunner.run(state: state, into: folder)
@@ -95,6 +104,48 @@ final class AppDelegate: NSObject, NSApplicationDelegate, @unchecked Sendable {
             // First-run onboarding is opened by MenuBarLabel.onAppear — the
             // only launch-time hook with openWindow access.
         }
+    }
+
+    /// What makes this the running Local Whisper: the engine, the permissions
+    /// and the login item.
+    @MainActor
+    private func takeOver(_ state: AppState) {
+        // `lw stop` and macOS end the app with SIGTERM. Leave the ordinary way,
+        // so the engine finishes what it is doing.
+        signal(SIGTERM, SIG_IGN)
+        let source = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
+        source.setEventHandler {
+            // From the run loop, not from this main queue block: quitting
+            // waits for the engine, whose end is reported on the main queue.
+            NSApp.perform(#selector(NSApplication.terminate(_:)), with: nil, afterDelay: 0)
+        }
+        source.resume()
+        terminationSignal = source
+
+        EngineHost.shared.onStarting = { state.engineIsStarting() }
+        EngineHost.shared.onFailure = { state.engineFailed($0) }
+        state.watchPermissions()
+        state.startService()
+
+        let folder = Bundle.main.bundleURL.deletingLastPathComponent().lastPathComponent
+        if folder == "Applications" { LoginItem.registerOnce() }
+        // A first run asks on the welcome window's permissions page instead.
+        if OnboardingFlag.hasCompleted { state.askForMissingPermissions() }
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        MainActor.assumeIsolated {
+            guard EngineHost.shared.isRunning else { return .terminateNow }
+            EngineHost.shared.shutDown { NSApp.reply(toApplicationShouldTerminate: true) }
+            return .terminateLater
+        }
+    }
+
+    /// Opened again from Applications or Spotlight: a menu bar app has no
+    /// window of its own to bring forward, so show Settings.
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        MainActor.assumeIsolated { sharedAppState.openRequests += 1 }
+        return true
     }
 
     @MainActor
@@ -213,6 +264,10 @@ private struct MenuBarLabel: View {
             .onChange(of: appState.menuBarLook, initial: true) { _, look in
                 mark.rms = { [appState] in appState.rmsLevel }
                 mark.show(look)
+            }
+            .onChange(of: appState.openRequests) { _, _ in
+                openWindow(id: AppWindowID.settings)
+                NSApp.activate()
             }
             .onAppear {
                 if LaunchFlags.panelPreview {

@@ -101,13 +101,14 @@ struct MenuBarPanel: View {
         switch appState.connectionState {
         case .connected:    return phasePillText
         case .connecting:   return "Connecting"
-        case .disconnected: return "Offline"
+        case .disconnected: return appState.serviceStartState == .starting ? "Starting" : "Offline"
         }
     }
 
     private var phasePillText: String {
         switch appState.phase {
-        case .idle:       return appState.activeEngineProblem == nil ? "Ready" : "Needs attention"
+        case .idle:
+            return appState.activeEngineProblem == nil && appState.missingPermission == nil ? "Ready" : "Needs attention"
         case .recording:  return "Recording"
         case .processing: return "Working"
         case .done:       return "Done"
@@ -119,7 +120,7 @@ struct MenuBarPanel: View {
     private var connectionPillTone: Theme.Tone {
         switch appState.connectionState {
         case .connecting:   return .neutral
-        case .disconnected: return .danger
+        case .disconnected: return appState.serviceStartState == .starting ? .neutral : .danger
         case .connected:    return appState.phase == .error ? .danger : .neutral
         }
     }
@@ -479,14 +480,9 @@ struct MenuBarPanel: View {
             .help("More actions")
             .accessibilityLabel("More actions")
 
-            FooterIconButton(icon: "power", help: "Quit Local Whisper and its background service") {
-                appState.ipcClient?.sendAction("quit")
-                // Give the async socket write a beat to flush: terminating
-                // immediately raced it and could leave the service running
-                // headless with no menu bar icon.
-                DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                    NSApplication.shared.terminate(nil)
-                }
+            FooterIconButton(icon: "power", help: "Quit Local Whisper") {
+                // The app stops its engine on the way out.
+                NSApplication.shared.terminate(nil)
             }
             .keyboardShortcut("q", modifiers: .command)
         }
@@ -661,28 +657,30 @@ private struct StatusHero: View {
     }
 
     private var disconnectedContent: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.s) {
+        let isStarting = appState.connectionState == .connecting || appState.serviceStartState == .starting
+        return VStack(alignment: .leading, spacing: Theme.Spacing.s) {
             HStack(spacing: Theme.Spacing.m) {
-                Image(systemName: "bolt.slash")
-                    .font(.system(size: 16, weight: .medium))
-                    .foregroundStyle(Theme.TextColor.secondary)
-                    .accessibilityHidden(true)
+                if isStarting {
+                    InkSpinner()
+                } else {
+                    Image(systemName: "bolt.slash")
+                        .font(.system(size: 16, weight: .medium))
+                        .foregroundStyle(Theme.TextColor.secondary)
+                        .accessibilityHidden(true)
+                }
                 VStack(alignment: .leading, spacing: 1) {
-                    Text(appState.connectionState == .connecting ? "Connecting to the service…" : "Service not running")
+                    Text(isStarting ? "Starting…" : "Local Whisper is not listening")
                         .font(Theme.Typography.bodyEmphasized)
-                    Text("Dictation is unavailable until the background service is up.")
+                    Text(isStarting ? "You can dictate in a moment." : "The voice engine is stopped.")
                         .font(Theme.Typography.caption)
                         .foregroundStyle(Theme.TextColor.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
-                if appState.connectionState == .disconnected {
-                    Button(appState.serviceStartState == .starting ? "Starting…" : "Start") {
-                        appState.startService()
-                    }
-                    .buttonStyle(.inkPrimary)
-                    .controlSize(.small)
-                    .disabled(appState.serviceStartState == .starting)
+                if !isStarting {
+                    Button("Start") { appState.startService() }
+                        .buttonStyle(.inkPrimary)
+                        .controlSize(.small)
                 }
             }
             if case .failed(let reason) = appState.serviceStartState {
@@ -698,7 +696,9 @@ private struct StatusHero: View {
 
     @ViewBuilder
     private var idleContent: some View {
-        if let download = appState.prominentDownload {
+        if let permission = appState.missingPermission {
+            permissionContent(permission)
+        } else if let download = appState.prominentDownload {
             downloadContent(download)
         } else if let switching = appState.switchingEngineID {
             busyContent(title: "Switching to \(appState.targetName(switching))…")
@@ -722,6 +722,31 @@ private struct StatusHero: View {
             )
         } else {
             readyContent
+        }
+    }
+
+    /// macOS has not allowed something dictation cannot do without. The button
+    /// always brings up the macOS prompt.
+    private func permissionContent(_ permission: Permission) -> some View {
+        HStack(alignment: .top, spacing: Theme.Spacing.m) {
+            Image(systemName: permission == .microphone ? "mic.slash" : "keyboard")
+                .font(.system(size: 14, weight: .medium))
+                .foregroundStyle(Theme.Tone.danger.color)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text("Allow \(permission.title)")
+                    .font(Theme.Typography.bodyEmphasized)
+                Text(appState.awaitingPermissionKind == permission.rawValue
+                    ? "Turn on Local Whisper in the window macOS opened."
+                    : permission.need)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(Theme.TextColor.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+                Button("Allow…") { appState.requestPermission(permission.rawValue) }
+                    .buttonStyle(.inkPrimary)
+                    .controlSize(.small)
+            }
+            Spacer(minLength: 0)
         }
     }
 

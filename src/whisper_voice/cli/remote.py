@@ -1,13 +1,13 @@
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
-"""`wh remote`: set up a transcription model hosted on another machine or service."""
+"""`lw remote`: set up a transcription model hosted on another machine or service."""
 
 import sys
 
 from .constants import C_BOLD, C_CYAN, C_DIM, C_GREEN, C_RED, C_RESET, C_YELLOW
 
 # Ready-made addresses for common services. Model names are suggestions; any
-# model the server offers can be set with `wh remote model`.
+# model the server offers can be set with `lw remote model`.
 PRESETS: dict[str, dict[str, str]] = {
     "openai": {
         "name": "OpenAI",
@@ -26,16 +26,16 @@ PRESETS: dict[str, dict[str, str]] = {
     },
 }
 
-_USAGE = f"""  {C_BOLD}wh remote{C_RESET}                       Show the remote server settings
-  {C_BOLD}wh remote set <url> <model>{C_RESET}     Set the server address and model
-  {C_BOLD}wh remote preset <name>{C_RESET}         Use a ready-made address ({", ".join(PRESETS)})
-  {C_BOLD}wh remote url <url>{C_RESET}             Change only the address
-  {C_BOLD}wh remote model <name>{C_RESET}          Change only the model
-  {C_BOLD}wh remote language <code|auto>{C_RESET}  Set the spoken language
-  {C_BOLD}wh remote key{C_RESET}                   Save the API key in the Keychain (asks, hidden)
-  {C_BOLD}wh remote key --clear{C_RESET}           Remove the saved key
-  {C_BOLD}wh remote test{C_RESET}                  Check the connection and list models
-  {C_BOLD}wh remote use{C_RESET}                   Switch dictation to the remote server"""
+_USAGE = f"""  {C_BOLD}lw remote{C_RESET}                       Show the remote server settings
+  {C_BOLD}lw remote set <url> <model>{C_RESET}     Set the server address and model
+  {C_BOLD}lw remote preset <name>{C_RESET}         Use a ready-made address ({", ".join(PRESETS)})
+  {C_BOLD}lw remote url <url>{C_RESET}             Change only the address
+  {C_BOLD}lw remote model <name>{C_RESET}          Change only the model
+  {C_BOLD}lw remote language <code|auto>{C_RESET}  Set the spoken language
+  {C_BOLD}lw remote key{C_RESET}                   Save the API key in the Keychain (asks, hidden)
+  {C_BOLD}lw remote key --clear{C_RESET}           Remove the saved key
+  {C_BOLD}lw remote test{C_RESET}                  Check the connection and list models
+  {C_BOLD}lw remote use{C_RESET}                   Switch dictation to the remote server"""
 
 
 def _fail(message: str) -> None:
@@ -91,7 +91,7 @@ def _show() -> None:
             print(f"  API key:   {C_DIM}none{C_RESET}")
     print(f"  Model:     {C_CYAN}{cfg.model or '(not set)'}{C_RESET}")
     print(f"  Language:  {cfg.language}")
-    state = f"{C_GREEN}in use{C_RESET}" if active else f"{C_DIM}not in use (wh remote use){C_RESET}"
+    state = f"{C_GREEN}in use{C_RESET}" if active else f"{C_DIM}not in use (lw remote use){C_RESET}"
     print(f"  Dictation: {state}")
     if endpoint is not None and endpoint.is_off_device:
         print()
@@ -142,7 +142,7 @@ def _set_key(args: list) -> None:
     if args:
         # A key on the command line lands in shell history and the process
         # list. Refuse it outright.
-        _fail("Do not pass the key as an argument. Run `wh remote key` and paste it when asked.")
+        _fail("Do not pass the key as an argument. Run `lw remote key` and paste it when asked.")
 
     if sys.stdin.isatty():
         import getpass
@@ -197,34 +197,34 @@ def cmd_remote(args: list) -> None:
         print()
     elif sub == "set":
         if len(rest) != 2:
-            _fail("Usage: wh remote set <url> <model>")
+            _fail("Usage: lw remote set <url> <model>")
         _set_url(rest[0])
         _set_model(rest[1])
         _notify()
     elif sub == "preset":
         if len(rest) != 1 or rest[0].lower() not in PRESETS:
-            _fail(f"Usage: wh remote preset <{'|'.join(PRESETS)}>")
+            _fail(f"Usage: lw remote preset <{'|'.join(PRESETS)}>")
         preset = PRESETS[rest[0].lower()]
         _set_url(preset["base_url"])
         _update("provider", rest[0].lower())
         _set_model(preset["model"])
         _notify()
-        print(f"{C_DIM}Next: wh remote key, then wh remote test{C_RESET}")
+        print(f"{C_DIM}Next: lw remote key, then lw remote test{C_RESET}")
     elif sub == "url":
         if len(rest) != 1:
-            _fail("Usage: wh remote url <url>")
+            _fail("Usage: lw remote url <url>")
         if _active_engine() == "remote" and not rest[0].strip():
             _fail("Switch to another engine before clearing the server address.")
         _set_url(rest[0])
         _notify()
     elif sub == "model":
         if len(rest) != 1:
-            _fail("Usage: wh remote model <name>")
+            _fail("Usage: lw remote model <name>")
         _set_model(rest[0])
         _notify()
     elif sub == "language":
         if len(rest) != 1:
-            _fail("Usage: wh remote language <code|auto>")
+            _fail("Usage: lw remote language <code|auto>")
         value = rest[0].strip().lower() or "auto"
         if len(value) > 12 or not all(ch.isalnum() or ch in "-_" for ch in value):
             _fail("Use a language code such as en, de or fa, or auto.")
@@ -242,6 +242,6 @@ def cmd_remote(args: list) -> None:
 
         cmd_engine(["remote"])
     else:
-        print(f"{C_RED}Unknown: wh remote {sub}{C_RESET}", file=sys.stderr)
+        print(f"{C_RED}Unknown: lw remote {sub}{C_RESET}", file=sys.stderr)
         print(_USAGE, file=sys.stderr)
         sys.exit(1)

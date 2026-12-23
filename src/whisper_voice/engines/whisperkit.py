@@ -136,7 +136,7 @@ class WhisperKitEngine(TranscriptionEngine):
                 start_new_session=True,
             )
         except FileNotFoundError:
-            return self._fail("The WhisperKit CLI could not be started. Run: wh doctor --fix")
+            return self._fail("The WhisperKit CLI could not be started. Run: lw doctor --fix")
         except OSError as exc:
             return self._fail(f"The WhisperKit server could not be started: {exc}")
 

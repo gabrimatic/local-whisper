@@ -22,7 +22,7 @@ Privacy is a core constraint. By default, everything stays on your Mac or on ser
 | History, config, backups | Local filesystem under `~/.whisper/` |
 | Remote server API keys | macOS login Keychain |
 
-Setup, model downloads, `wh update`, and `wh doctor --fix` can use the network to install packages, fetch models, or update the checkout. Models download from Hugging Face, or from the mirror in `HF_ENDPOINT`; `HF_TOKEN` is sent only to that endpoint. When a model is already on disk, starting the service does not contact Hugging Face.
+Setup, model downloads, `lw update`, and `lw doctor --fix` can use the network to install packages, fetch models, or update the checkout. Models download from Hugging Face, or from the mirror in `HF_ENDPOINT`; `HF_TOKEN` is sent only to that endpoint. When a model is already on disk, starting the service does not contact Hugging Face.
 
 Qwen3-ASR uses community-maintained MLX conversions and a community-maintained runtime rather than Qwen's official PyTorch stack. After the selected 1.7B or 0.6B snapshot is downloaded, inference remains in process on the Mac.
 
@@ -41,7 +41,7 @@ The remote engine is the only path that can send audio off the Mac.
 
 * It is never the default and never an automatic fallback.
 * Switching to a server that is not on this Mac in the macOS app asks you to confirm and names the host. Changing the address or service while the engine is in use asks again.
-* Every engine card, the menu bar, and `wh models` label where a model runs: This Mac, Local network, or Internet.
+* Every engine card, the menu bar, and `lw models` label where a model runs: This Mac, Local network, or Internet.
 * `https://` is required for internet hosts. `http://` is accepted only for this Mac and private-network addresses.
 * Addresses with a user name or password are refused. Redirects are refused. Certificate checks cannot be turned off.
 * The API key is stored in the login Keychain (service `com.local-whisper.remote`), one entry per server. It is never written to `config.toml`, never logged, and never passed on a command line. A key saved for one server is not sent to another.
@@ -76,7 +76,7 @@ The iPhone and Android apps follow the same rule. Model packs and history stay i
 4. The result is copied to the clipboard for double-tap dictation, or pasted at the cursor for hold-to-record and auto-paste dictation.
 5. Audio is retained under `~/.whisper/` for backup according to history settings.
 
-`wh doctor --report` leaves out config contents and redacts every log line that can contain transcript text.
+`lw doctor --report` leaves out config contents and redacts every log line that can contain transcript text.
 
 ## Vulnerability reporting
 

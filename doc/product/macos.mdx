@@ -3,12 +3,12 @@ title: "macOS app"
 description: "Use the global dictation service, menu bar app, overlay, settings, shortcuts, and history on macOS."
 ---
 
-The macOS runtime has two parts:
+Local Whisper is one app in Applications with two parts:
 
-* Python owns capture, transcription, grammar cleanup, replacements, clipboard and paste output, history, sockets, LaunchAgent lifecycle, and CLI commands.
-* Swift owns the visible menu bar app, overlay, settings, onboarding, and IPC rendering.
+* Python owns capture, transcription, grammar cleanup, replacements, clipboard and paste output, history, sockets, and CLI commands.
+* Swift owns the visible menu bar app, overlay, settings, onboarding, macOS permissions, the login item, and the engine, which it starts, watches, and stops.
 
-One copy of the menu bar app runs at a time; a second launch quits and leaves the first one running. Restarting the service from the app keeps the Settings window open, and the app reconnects by itself.
+One copy of the app runs at a time. Opening it again, from Applications or Spotlight, shows Settings. Restarting the service from the app keeps the Settings window open, and the app reconnects by itself.
 
 ## Hotkeys
 
@@ -38,13 +38,13 @@ The menu bar icon is the status light:
 | Exclamation mark alone | Something went wrong with this recording |
 | Bars rising and falling in a row | A model is downloading or the engine is switching |
 | Dots and a faded cursor | The background service is not running |
-| Dots and an exclamation mark | The speech engine has a problem |
+| Dots and an exclamation mark | A permission is missing, or the speech engine has a problem |
 
 Clicking it opens a status panel:
 
 | Area | Purpose |
 | --- | --- |
-| Status | The connection beside the name, then the current state: waveform and timer while recording, transcription progress, download progress with Cancel, "Switching to ...", an engine problem, or Ready. A Start button appears when the service is down |
+| Status | The connection beside the name, then the current state: waveform and timer while recording, transcription progress, download progress with Cancel, "Switching to ...", a missing permission with an Allow button, an engine problem, or Ready. A Start button appears when the engine is stopped |
 | Quick toggles | Paste at cursor, replacements, read aloud, and sounds |
 | Engine / Grammar | Switch the transcription engine and grammar backend in place |
 | Recent | Latest transcriptions; click to copy, hover to reveal the audio in Finder |
@@ -68,7 +68,7 @@ The More menu carries copy-last, the transcripts, audio, and log folders, update
 | Shortcuts | Proofread, rewrite, prompt-engineer bindings, and cheatsheet |
 | Output | Overlay, sounds, notifications, paste-at-cursor, and history limit |
 | Activity | Sessions, words, 30-day chart, top words, and top replacement triggers |
-| Advanced | Live service status, permission state per row with request buttons, storage paths, speech model storage, model idle unload, service log, Run wh doctor, and service restart |
+| Advanced | Live service status, permission state per row with request buttons, storage paths, speech model storage, model idle unload, service log, Run lw doctor, and service restart |
 | About | Version, credits, and replay tutorial |
 
 Settings save to `~/.whisper/config.toml` and apply immediately: the trigger key, transform shortcuts, and the TTS shortcut all rebind live. Engine and grammar backend switches happen in place with rollback.
@@ -129,7 +129,7 @@ The Kokoro voice shows its download size before you turn text-to-speech on, then
 
 ## Advanced panel
 
-Each permission row shows whether macOS allowed it, with Request access or Check again. The Speech models row shows where downloaded models live, how much space they use, and how much is free. Run wh doctor opens Terminal and runs the health check.
+Each permission row shows whether macOS allowed it, with Request access or Check again. The Speech models row shows where downloaded models live, how much space they use, and how much is free. Run lw doctor opens Terminal and runs the health check.
 
 Notifications ask for macOS permission only when you turn Show notifications on.
 

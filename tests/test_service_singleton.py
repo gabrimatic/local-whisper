@@ -30,7 +30,8 @@ def test_service_lock_is_not_home_scoped():
 def test_stop_cleans_legacy_processes_without_current_lock(monkeypatch, capsys):
     stopped = []
 
-    monkeypatch.setattr(lifecycle, "_is_running", lambda: (False, None))
+    # Never the real app of the Mac the tests run on.
+    monkeypatch.setattr(lifecycle, "quit_app", lambda: False)
     monkeypatch.setattr(lifecycle, "_find_pids", lambda: [111, 222])
     monkeypatch.setattr(lifecycle, "_terminate_pids", lambda pids: stopped.append(pids))
     monkeypatch.setattr(lifecycle, "_cleanup_lock", lambda: None)
@@ -38,7 +39,7 @@ def test_stop_cleans_legacy_processes_without_current_lock(monkeypatch, capsys):
     lifecycle.cmd_stop()
 
     assert stopped == [[111, 222]]
-    assert "Stopping legacy service processes" in capsys.readouterr().out
+    assert "Stopped" in capsys.readouterr().out
 
 
 def test_homebrew_service_process_path_is_detected():
@@ -49,3 +50,9 @@ def test_homebrew_service_process_path_is_detected():
     )
 
     assert lifecycle._is_service_command(command)
+    assert lifecycle._is_service_command(
+        "/Applications/Local Whisper.app/Contents/MacOS/Local Whisper Engine "
+        "/opt/homebrew/opt/python@3.12/Python /opt/homebrew/opt/local-whisper/libexec/bin/python "
+        "/opt/homebrew/opt/local-whisper/libexec/bin/lw _run"
+    )
+    assert not lifecycle._is_service_command("/opt/homebrew/opt/local-whisper/bin/lw status")

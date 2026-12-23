@@ -8,10 +8,6 @@ import time
 from pynput import keyboard
 
 from .utils import (
-    C_BOLD,
-    C_CYAN,
-    C_RESET,
-    C_YELLOW,
     DURATION_UPDATE_INTERVAL,
     log,
     play_sound,
@@ -20,24 +16,6 @@ from .utils import (
 
 class RecordingMixin:
     """Handles the keyboard listener, hotkey state machine, and recording lifecycle."""
-
-    # ------------------------------------------------------------------
-    # Accessibility guide
-    # ------------------------------------------------------------------
-
-    def _show_accessibility_guide(self):
-        """Print guide for enabling Accessibility permissions."""
-        print()
-        print(f"  {C_BOLD}{C_YELLOW}Accessibility Permission Required{C_RESET}")
-        print()
-        print("  Whisper needs Accessibility access to detect hotkeys.")
-        print()
-        print(f"  {C_BOLD}How to fix:{C_RESET}")
-        print(f"  1. Open {C_CYAN}System Settings{C_RESET} -> {C_CYAN}Privacy & Security{C_RESET} -> {C_CYAN}Accessibility{C_RESET}")
-        print(f"  2. Click the {C_CYAN}+{C_RESET} button")
-        print(f"  3. Add {C_CYAN}Terminal{C_RESET} (or your terminal app: iTerm, VS Code, etc.)")
-        print("  4. Restart this app")
-        print()
 
     # ------------------------------------------------------------------
     # Keyboard listener
@@ -56,7 +34,6 @@ class RecordingMixin:
             self._keyboard_listener.start()
         except Exception as e:
             log(f"Keyboard error: {e}", "ERR")
-            self._show_accessibility_guide()
 
     def _schedule_listener_watchdog(self):
         """(Re)arm the periodic keyboard-listener aliveness check."""
@@ -205,7 +182,7 @@ class RecordingMixin:
         with self._state_lock:
             if not self.recorder.recording:
                 return
-            # Recording while busy means `wh listen` owns the microphone; an
+            # Recording while busy means `lw listen` owns the microphone; an
             # Esc typed in any app must not throw away its audio.
             if self._busy:
                 return
@@ -320,7 +297,7 @@ class RecordingMixin:
 
             # Detect all-zeros audio (mic permission issue)
             if np.max(np.abs(audio)) == 0:
-                error = "Mic permission?"
+                error = "The microphone sent only silence. Check it in System Settings > Sound > Input."
                 formatter = getattr(self.recorder, "no_signal_error_message", None)
                 if callable(formatter):
                     error = formatter()

@@ -2,13 +2,12 @@
 # Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
 """Main dispatcher and top-level commands."""
 
+import contextlib
 import os
 import re
 import shutil
-import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 from .build import cmd_build, cmd_restart
@@ -22,7 +21,6 @@ from .constants import (
     C_RESET,
     C_YELLOW,
     INSTALL_BREW,
-    LAUNCHAGENT_PLIST,
     LOG_FILE,
     get_install_method,
 )
@@ -30,7 +28,6 @@ from .doctor import _update_models, _wait_after_start, cmd_doctor, cmd_update
 from .editor import cmd_config
 from .history import cmd_export, cmd_stats
 from .lifecycle import (
-    _cleanup_lock,
     _get_config_path,
     _is_running,
     _read_config_backend_status,
@@ -48,41 +45,41 @@ def _print_help():
     """Print grouped help listing."""
     groups = [
         ("Service", [
-            ("wh status",          "Running? PID, engine, backend, config path"),
-            ("wh start",           "Launch the service"),
-            ("wh stop",            "Stop the service"),
-            ("wh restart",         "Restart (rebuilds UI if sources changed)"),
-            ("wh log",             "Tail service log"),
+            ("lw status",          "Running? PID, engine, backend, config path"),
+            ("lw start",           "Open Local Whisper"),
+            ("lw stop",            "Quit Local Whisper"),
+            ("lw restart",         "Quit and open it again"),
+            ("lw log",             "Tail service log"),
         ]),
         ("Voice", [
-            ("wh whisper \"text\" [--voice N] [--speed X]", "Speak text aloud via Kokoro TTS (accepts stdin)"),
-            ("wh whisper \"text\" --output FILE|-", "Write the speech as a WAV file (24 kHz mono 16-bit), - for stdout"),
-            ("wh whisper --voices", "List the Kokoro voices on this Mac"),
-            ("wh listen [secs] [--raw]", "Record from mic, output transcription (0 = until Ctrl+C)"),
-            ("wh transcribe <file> [--raw]", "Transcribe an audio file"),
+            ("lw whisper \"text\" [--voice N] [--speed X]", "Speak text aloud via Kokoro TTS (accepts stdin)"),
+            ("lw whisper \"text\" --output FILE|-", "Write the speech as a WAV file (24 kHz mono 16-bit), - for stdout"),
+            ("lw whisper --voices", "List the Kokoro voices on this Mac"),
+            ("lw listen [secs] [--raw]", "Record from mic, output transcription (0 = until Ctrl+C)"),
+            ("lw transcribe <file> [--raw]", "Transcribe an audio file"),
         ]),
         ("Settings", [
-            ("wh engine [name]",   "Show or switch transcription engine"),
-            ("wh engine qwen3_asr [1.7b|0.6b]", "Switch Qwen3-ASR and choose model size"),
-            ("wh engine mlx [model]", "Switch to a model from the library (see wh models)"),
-            ("wh models [download|remove NAME]", "Show where each model lives, download or remove one"),
-            ("wh remote [set|preset|key|test|use]", "Use a model hosted on a server or cloud service"),
-            ("wh backend [name]",  "Show or switch grammar backend"),
-            ("wh replace [add|remove|on|off|import FILE]", "Manage replacement rules"),
-            ("wh config [show|edit|path]", "Interactive config editor, open in $EDITOR, or print path"),
+            ("lw engine [name]",   "Show or switch transcription engine"),
+            ("lw engine qwen3_asr [1.7b|0.6b]", "Switch Qwen3-ASR and choose model size"),
+            ("lw engine mlx [model]", "Switch to a model from the library (see lw models)"),
+            ("lw models [download|remove NAME]", "Show where each model lives, download or remove one"),
+            ("lw remote [set|preset|key|test|use]", "Use a model hosted on a server or cloud service"),
+            ("lw backend [name]",  "Show or switch grammar backend"),
+            ("lw replace [add|remove|on|off|import FILE]", "Manage replacement rules"),
+            ("lw config [show|edit|path]", "Interactive config editor, open in $EDITOR, or print path"),
         ]),
         ("History", [
-            ("wh stats",           "Show usage statistics"),
-            ("wh export [opts]",   "Export transcription history (md/txt/json)"),
+            ("lw stats",           "Show usage statistics"),
+            ("lw export [opts]",   "Export transcription history (md/txt/json)"),
         ]),
         ("Maintenance", [
-            ("wh setup",           "Finish first-time setup (models, permissions, service)"),
-            ("wh install",         "Alias for wh setup"),
-            ("wh version",         "Show version and install method"),
-            ("wh update",          "Update code, deps, models, and restart"),
-            ("wh doctor [--fix|--report [PATH]]", "Check system health, auto-repair, or write report"),
-            ("wh build",           "Rebuild Swift UI"),
-            ("wh uninstall",       "Completely remove Local Whisper"),
+            ("lw setup",           "Finish first-time setup (model, app)"),
+            ("lw install",         "Alias for lw setup"),
+            ("lw version",         "Show version and install method"),
+            ("lw update",          "Update code, deps, models, and restart"),
+            ("lw doctor [--fix|--report [PATH]]", "Check system health, auto-repair, or write report"),
+            ("lw build",           "Rebuild the app (source installs)"),
+            ("lw uninstall",       "Completely remove Local Whisper"),
         ]),
     ]
     width = max(len(c) for _, cmds in groups for c, _ in cmds)
@@ -107,7 +104,7 @@ def cmd_log():
     """Tail the service log."""
     if not LOG_FILE.exists():
         print(f"{C_YELLOW}Log not found: {LOG_FILE}{C_RESET}")
-        print(f"{C_DIM}Start the service first: wh start{C_RESET}")
+        print(f"{C_DIM}Start the service first: lw start{C_RESET}")
         return
     print(f"{C_DIM}Tailing {LOG_FILE} (Ctrl+C to stop){C_RESET}")
     print()
@@ -118,7 +115,7 @@ def cmd_log():
 
 
 def cmd_install():
-    """Run the full setup script (deps, venv, models, service, permissions)."""
+    """Run the full setup (dependencies, models, app)."""
     if get_install_method() == INSTALL_BREW:
         _run_homebrew_setup()
         return
@@ -130,7 +127,7 @@ def cmd_install():
         print(f"{C_RED}This install does not include setup.sh.{C_RESET}")
         print(f"{C_DIM}Install with Homebrew for the guided setup path:{C_RESET}")
         print(f"{C_BOLD}  brew install gabrimatic/local-whisper/local-whisper{C_RESET}")
-        print(f"{C_BOLD}  wh setup{C_RESET}")
+        print(f"{C_BOLD}  lw setup{C_RESET}")
         sys.exit(1)
 
     os.execvp("bash", ["bash", str(setup_script)])
@@ -143,34 +140,27 @@ def _run_homebrew_setup():
     print(f"  {C_BOLD}│{C_RESET}  {C_CYAN}Local Whisper{C_RESET} · First-time setup     {C_BOLD}│{C_RESET}")
     print(f"  {C_BOLD}╰────────────────────────────────────────╯{C_RESET}")
     print()
-    print(f"  {C_DIM}This downloads the default local model, checks permissions,")
-    print(f"  and starts Local Whisper in the background.{C_RESET}")
+    print(f"  {C_DIM}This downloads the default speech model and opens Local Whisper.{C_RESET}")
     print()
 
-    print(f"  {C_BOLD}1/4  Preparing config{C_RESET}")
+    print(f"  {C_BOLD}1/3  Preparing config{C_RESET}")
     _ensure_config()
 
     print()
-    print(f"  {C_BOLD}2/4  Getting the local speech model ready{C_RESET}")
+    print(f"  {C_BOLD}2/3  Getting the speech model ready{C_RESET}")
     _update_models()
 
     print()
-    print(f"  {C_BOLD}3/4  Checking macOS permissions{C_RESET}")
-    permissions_ok = _request_permissions()
-
-    print()
-    print(f"  {C_BOLD}4/4  Starting Local Whisper{C_RESET}")
+    print(f"  {C_BOLD}3/3  Opening Local Whisper{C_RESET}")
     cmd_start()
 
     print()
-    if permissions_ok:
-        print(f"  {C_GREEN}{C_BOLD}Setup complete.{C_RESET}")
-    else:
-        print(f"  {C_YELLOW}{C_BOLD}Setup complete, permissions still need attention.{C_RESET}")
-        print(f"  {C_DIM}Grant the missing permission in System Settings, then run: wh restart{C_RESET}")
+    print(f"  {C_GREEN}{C_BOLD}Setup complete.{C_RESET}")
+    print("  Local Whisper is in your menu bar and in Applications, and opens at login.")
+    print("  Its welcome window asks for Microphone and Accessibility. Allow both.")
     print()
-    print(f"  Try it: {C_BOLD}double-tap Right Option, speak, tap again to stop.{C_RESET}")
-    print(f"  Check health anytime: {C_BOLD}wh doctor{C_RESET}")
+    print(f"  Then try it: {C_BOLD}double-tap Right Option, speak, tap again to stop.{C_RESET}")
+    print(f"  Check health anytime: {C_BOLD}lw doctor{C_RESET}")
     print()
 
 
@@ -187,68 +177,6 @@ def _ensure_config():
     print(f"  {C_GREEN}✓{C_RESET}  Config created at ~/.whisper/config.toml")
 
 
-def _request_permissions() -> bool:
-    try:
-        from whisper_voice.utils import (
-            check_accessibility_trusted,
-            check_microphone_permission,
-            request_accessibility_permission,
-        )
-    except Exception as exc:
-        print(f"  {C_YELLOW}⚠{C_RESET}  Could not load permission checks: {exc}")
-        return False
-
-    ax_ok = check_accessibility_trusted()
-    if not ax_ok:
-        request_accessibility_permission()
-
-    mic_ok, _ = check_microphone_permission()
-
-    if ax_ok:
-        print(f"  {C_GREEN}✓{C_RESET}  Accessibility")
-    else:
-        print(f"  {C_YELLOW}⚠{C_RESET}  Accessibility is not granted yet")
-
-    if mic_ok:
-        print(f"  {C_GREEN}✓{C_RESET}  Microphone")
-    else:
-        print(f"  {C_YELLOW}⚠{C_RESET}  Microphone is not granted yet")
-
-    if ax_ok and mic_ok:
-        return True
-
-    print()
-    print(f"  {C_DIM}macOS may list Local Whisper as \"Python\" because the background")
-    print(f"  service runs through the packaged Python runtime.{C_RESET}")
-    if not ax_ok:
-        print(f"  {C_DIM}Accessibility: System Settings -> Privacy & Security -> Accessibility{C_RESET}")
-    if not mic_ok:
-        print(f"  {C_DIM}Microphone: System Settings -> Privacy & Security -> Microphone{C_RESET}")
-
-    if not sys.stdin.isatty():
-        return False
-
-    for _ in range(3):
-        print()
-        try:
-            input("  Press Enter after granting permissions, or Ctrl+C to continue later... ")
-        except KeyboardInterrupt:
-            print()
-            return False
-
-        ax_ok = check_accessibility_trusted()
-        mic_ok, _ = check_microphone_permission()
-        if ax_ok and mic_ok:
-            print(f"  {C_GREEN}✓{C_RESET}  All permissions granted")
-            return True
-        if not ax_ok:
-            print(f"  {C_YELLOW}⚠{C_RESET}  Accessibility still needs to be enabled")
-        if not mic_ok:
-            print(f"  {C_YELLOW}⚠{C_RESET}  Microphone still needs to be enabled")
-
-    return ax_ok and mic_ok
-
-
 def _confirm_uninstall() -> bool:
     """Say what will be deleted and ask first. Anything but yes keeps it all."""
     whisper_dir = Path.home() / ".whisper"
@@ -257,9 +185,9 @@ def _confirm_uninstall() -> bool:
         entries = len(list(history.glob("*.txt"))) if history.is_dir() else 0
         print(f"  This deletes {C_BOLD}~/.whisper{C_RESET}: settings, downloaded models,")
         print(f"  logs, and your transcription history ({entries} saved), with its recordings.")
-        print(f"  {C_DIM}To keep the history, copy it first: wh export{C_RESET}")
+        print(f"  {C_DIM}To keep the history, copy it first: lw export{C_RESET}")
     else:
-        print("  This removes the background service and the wh alias.")
+        print("  This removes the app, its permissions and its login item.")
     try:
         answer = input("  Uninstall Local Whisper? [y/N] ")
     except (EOFError, KeyboardInterrupt):
@@ -272,79 +200,40 @@ def _confirm_uninstall() -> bool:
     return True
 
 
+def _remove_app():
+    """Quit the app and take it out of Applications, Login Items and Privacy."""
+    from whisper_voice.ui_bundle import BUNDLE_ID, EXECUTABLE, installed_app, remove_old_login_entries
+
+    cmd_stop()
+    remove_old_login_entries()
+    app = installed_app()
+    if (app / EXECUTABLE).exists():
+        # Only the app itself can take itself out of the login items.
+        with contextlib.suppress(OSError, subprocess.SubprocessError):
+            subprocess.run([str(app / EXECUTABLE), "--remove-login-item"], capture_output=True, timeout=10)
+        shutil.rmtree(app, ignore_errors=True)
+    subprocess.run(["/usr/bin/tccutil", "reset", "All", BUNDLE_ID], capture_output=True)
+    print(f"  {C_GREEN}✓{C_RESET}  App, login item and permissions removed")
+
+
 def cmd_uninstall():
-    """Completely remove Local Whisper: stop service, LaunchAgent, config, logs, zshrc alias."""
+    """Completely remove Local Whisper: app, permissions, config, logs, models."""
     if not _confirm_uninstall():
         return
     is_brew = get_install_method() == INSTALL_BREW
-
-    if is_brew:
-        print(f"  {C_BOLD}Uninstalling Local Whisper (Homebrew)...{C_RESET}")
-        print()
-        subprocess.run(["brew", "services", "stop", "local-whisper"], capture_output=True)
-        print(f"  {C_GREEN}✓{C_RESET}  Service stopped")
-
-        whisper_dir = Path.home() / ".whisper"
-        if whisper_dir.exists():
-            shutil.rmtree(whisper_dir)
-            print(f"  {C_GREEN}✓{C_RESET}  Removed ~/.whisper (config, models, logs)")
-
-        print()
-        print(f"  Now run: {C_BOLD}brew uninstall local-whisper{C_RESET}")
-        print(f"  {C_DIM}Optionally: brew untap gabrimatic/local-whisper{C_RESET}")
-        return
-
-    print(f"  {C_BOLD}Uninstalling Local Whisper...{C_RESET}")
+    print(f"  {C_BOLD}Uninstalling Local Whisper{' (Homebrew)' if is_brew else ''}...{C_RESET}")
     print()
 
-    # Stop running service. Wait briefly for graceful exit before escalating.
-    running, pid = _is_running()
-    if running and pid:
-        try:
-            os.kill(pid, signal.SIGTERM)
-        except ProcessLookupError:
-            pass
-        for _ in range(20):
-            time.sleep(0.1)
-            try:
-                os.kill(pid, 0)
-            except ProcessLookupError:
-                break
-        else:
-            try:
-                os.kill(pid, signal.SIGKILL)
-            except ProcessLookupError:
-                pass
-    _cleanup_lock()
+    _remove_app()
     subprocess.run(["pkill", "-9", "-f", "whisperkit-cli serve"], capture_output=True)
-    print(f"  {C_GREEN}✓{C_RESET}  Service stopped")
 
-    # Remove LaunchAgent (current + legacy)
-    for plist in [
-        LAUNCHAGENT_PLIST,
-        Path.home() / "Library" / "LaunchAgents" / "info.gabrimatic.local-whisper.plist",
-    ]:
-        if plist.exists():
-            subprocess.run(["launchctl", "unload", str(plist)], capture_output=True)
-            plist.unlink()
-    print(f"  {C_GREEN}✓{C_RESET}  LaunchAgent removed")
-
-    # Remove old .app Login Item
-    subprocess.run(
-        ["osascript", "-e",
-         'tell application "System Events" to delete (login items whose name is "Local Whisper")'],
-        capture_output=True,
-    )
-    print(f"  {C_GREEN}✓{C_RESET}  Login Item removed")
-
-    # Remove ~/.whisper (config, logs, backups, and models)
     whisper_dir = Path.home() / ".whisper"
     if whisper_dir.exists():
         shutil.rmtree(whisper_dir)
-        print(f"  {C_GREEN}✓{C_RESET}  Removed ~/.whisper (including cached models)")
+        print(f"  {C_GREEN}✓{C_RESET}  Removed ~/.whisper (config, models, logs)")
 
-    # Remove wh alias from shell configs
-    alias_pattern = re.compile(r"^\s*#\s*Local Whisper CLI\s*$|^\s*alias wh=.*local-whisper.*$")
+    # Aliases that setup.sh added to shell configs
+    alias_pattern = re.compile(r"^\s*#\s*Local Whisper CLI\s*$|^\s*alias (?:wh|lw)=.*local-whisper.*$")
     for rc in [Path.home() / ".zshrc", Path.home() / ".bashrc"]:
         if not rc.exists():
             continue
@@ -352,13 +241,16 @@ def cmd_uninstall():
         cleaned = [line for line in lines if not alias_pattern.match(line)]
         if len(cleaned) != len(lines):
             rc.write_text("".join(cleaned))
-            print(f"  {C_GREEN}✓{C_RESET}  Removed wh alias from {rc.name}")
+            print(f"  {C_GREEN}✓{C_RESET}  Removed the lw alias from {rc.name}")
 
     print()
+    if is_brew:
+        print(f"  Now run: {C_BOLD}brew uninstall local-whisper{C_RESET}")
+        print(f"  {C_DIM}Optionally: brew untap gabrimatic/local-whisper{C_RESET}")
+        return
     print(f"  {C_BOLD}Done.{C_RESET} Local Whisper fully removed.")
     # Surface the source-install venv path explicitly so users know what to clean up.
-    project_root = Path(__file__).resolve().parents[3]
-    venv_dir = project_root / ".venv"
+    venv_dir = Path(__file__).resolve().parents[3] / ".venv"
     if venv_dir.exists():
         print(f"  {C_DIM}Source-install venv preserved at {venv_dir}.{C_RESET}")
         print(f"  {C_DIM}To remove it: rm -rf {venv_dir}{C_RESET}")
@@ -393,8 +285,10 @@ def cmd_default():
 
 
 def cli_main():
-    """Entry point for the wh CLI."""
+    """Entry point for the lw command (and wh, its name before 1.16)."""
     args = sys.argv[1:]
+    if Path(sys.argv[0]).name == "wh" and args[:1] != ["_run"] and sys.stderr.isatty():
+        print(f"{C_DIM}wh is called lw now. Both work.{C_RESET}", file=sys.stderr)
 
     if not args:
         cmd_default()
@@ -460,5 +354,5 @@ def cli_main():
         _print_help()
     else:
         print(f"{C_RED}Unknown command: {cmd}{C_RESET}", file=sys.stderr)
-        print(f"{C_DIM}Run 'wh' for usage.{C_RESET}", file=sys.stderr)
+        print(f"{C_DIM}Run 'lw' for usage.{C_RESET}", file=sys.stderr)
         sys.exit(1)

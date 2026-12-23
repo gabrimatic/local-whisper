@@ -41,7 +41,22 @@ from .shortcuts import (
 )
 from .transcriber import Transcriber
 from .tts_processor import TTSProcessor
-from .ui_bundle import preferred_ui_binary
+from .ui_bundle import (
+    APP_ENV,
+    RESTART_CODE,
+    app_pids,
+    bundled_app,
+    install_app,
+    installed_app,
+    is_current,
+    is_service_command,
+    open_app,
+    quit_app,
+    record_runtime,
+    remove_old_login_entries,
+    reopen_when_quit,
+    running_under_app,
+)
 from .utils import (
     C_BOLD,
     C_CYAN,
@@ -120,7 +135,6 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         self._rebind_lock = threading.Lock()
         self._key_interceptor: KeyInterceptor | None = None
         self._tts_processor: TTSProcessor | None = None
-        self._swift_process = None
 
         self._stop_event = threading.Event()
         self._cleaned_up = False
@@ -246,11 +260,9 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         key_name = self.config.hotkey.key.upper().replace("_", " ")
         log(f"Double-tap {key_name} to copy, hold to paste", "OK")
 
-        # Check Accessibility permission
+        # The app asks for it and starts the engine again once it is granted.
         if not check_accessibility_trusted():
-            request_accessibility_permission()
-            log("Accessibility permission required - System Settings opened", "WARN")
-            log("Enable this process in Accessibility, then run: wh restart", "WARN")
+            log("Accessibility is not allowed yet: the trigger key does not work until it is", "WARN")
 
         # Start idle unload timer
         self._schedule_idle_unload()
@@ -506,29 +518,8 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         log("Models reloaded", "OK")
         return True
 
-    # ------------------------------------------------------------------
-    # Swift UI subprocess
-    # ------------------------------------------------------------------
-
-    def _spawn_swift_ui(self):
-        """Launch the Swift UI binary as a subprocess."""
-        swift_binary = preferred_ui_binary()
-        if not swift_binary.exists():
-            log("Swift UI binary not found. Running headless.")
-            return
-        try:
-            self._swift_process = subprocess.Popen(
-                [str(swift_binary)],
-                stdout=subprocess.DEVNULL,
-                stderr=subprocess.DEVNULL,
-            )
-            log(f"Swift UI started (pid {self._swift_process.pid})")
-        except Exception as e:
-            log(f"Failed to spawn Swift UI: {e}")
-
     def run(self):
-        """Spawn Swift UI and block until stop."""
-        self._spawn_swift_ui()
+        """Block until stop."""
         self._stop_event.wait()
 
     # ------------------------------------------------------------------
@@ -595,13 +586,14 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
     # ------------------------------------------------------------------
 
     def _restart_service(self):
-        """Restart the service process via exec."""
-        log("Restart requested from Swift UI.")
-        # Keep the menu bar app: it reconnects to the new service by itself,
-        # so a restart no longer closes the Settings window it was asked from.
-        self._cleanup(keep_ui=True)
+        """Start this service again with fresh code and models."""
+        log("Restart requested.")
+        self._cleanup()
         sys.stdout.flush()
         sys.stderr.flush()
+        if running_under_app():
+            # The app starts the engine again when it sees this code.
+            os._exit(RESTART_CODE)
         os.execv(sys.executable, [sys.executable] + sys.argv)
 
     # ------------------------------------------------------------------
@@ -612,7 +604,7 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         """Quit the application with cleanup."""
         self._cleanup()
 
-    def _cleanup(self, keep_ui: bool = False):
+    def _cleanup(self):
         """Clean up all resources before exit."""
         with self._state_lock:
             if self._cleaned_up:
@@ -697,14 +689,6 @@ class App(IPCMixin, RecordingMixin, PipelineMixin, CommandsMixin, SwitchingMixin
         except Exception:
             pass
 
-        # Kill Swift UI process if running
-        if self._swift_process is not None and not keep_ui:
-            try:
-                self._swift_process.terminate()
-                log("Swift UI process terminated", "OK")
-            except Exception:
-                pass
-
         log("Goodbye!", "OK")
 
         # Unblock run()
@@ -781,7 +765,7 @@ def _service_process_pids() -> list[int]:
         command = parts[2]
         if pid == current_pid or process_uid != uid:
             continue
-        if "local-whisper" in command and (" wh _run" in command or "/wh _run" in command):
+        if is_service_command(command):
             pids.append(pid)
     return pids
 
@@ -822,9 +806,76 @@ def _terminate_duplicate_services():
 # Entry point
 # ---------------------------------------------------------------------------
 
+def _hand_over_to_app() -> bool:
+    """Started without the app, by a login entry of an earlier version.
+
+    macOS would list this process as Python and tie the permissions to that
+    one Python version. Open the app instead; it runs the engine itself.
+    False when this install has no app.
+    """
+    app = install_app()
+    if app is None:
+        return False
+    if app_pids(include_old=False):
+        # The app is up already; only the old entry was left.
+        remove_old_login_entries()
+        return True
+    log("Opening Local Whisper, which runs the engine from now on")
+    record_runtime()
+    _terminate_duplicate_services()
+    quit_app()
+    open_app(app)
+    return True
+
+
+def _update_running_app() -> bool:
+    """After an update the app in Applications is still the previous one.
+
+    Replaces it and lets the new one take over. True when this engine has
+    to make way for that.
+    """
+    running = Path(os.environ[APP_ENV]).resolve()
+    bundled = bundled_app()
+    if not bundled.exists():
+        return False
+    if running != bundled.resolve() and (running != installed_app().resolve() or is_current(running, bundled)):
+        return False
+    app = install_app()
+    if app is None or not is_current(app, bundled):
+        return False
+    log("Updating Local Whisper in Applications")
+    record_runtime()
+    reopen_when_quit(app, os.getppid())
+    return True
+
+
+def _leave_with_app():
+    """Do not outlive the app: open it again if it crashed, then stop."""
+    app_pid = os.getppid()
+
+    def watch():
+        while os.getppid() == app_pid:
+            time.sleep(2)
+        log("The app is gone", "WARN")
+        if not app_pids():
+            open_app(Path(os.environ[APP_ENV]))
+        os.kill(os.getpid(), signal.SIGTERM)
+
+    threading.Thread(target=watch, daemon=True).start()
+
+
 def service_main():
-    """Entry point for the service (launched via LaunchAgent or wh start)."""
+    """Entry point for the engine, started by the app."""
     _setup_service_logging()
+    from_app = running_under_app()
+    if from_app:
+        try:
+            if _update_running_app():
+                return
+        except Exception as e:
+            log(f"The app could not be updated: {e}", "WARN")
+    elif not os.environ.get("LOCAL_WHISPER_HEADLESS") and _hand_over_to_app():
+        return
     log(
         "Runtime identity: "
         f"executable={sys.executable} "
@@ -841,6 +892,11 @@ def service_main():
 
     # Single-instance lock shared by source, pip, and Homebrew installs.
     lock_file = _acquire_service_lock()
+    if lock_file is None and from_app:
+        # A service of an earlier version is still up. The app's own engine
+        # is the one that holds the permissions, so it takes over.
+        _terminate_duplicate_services()
+        lock_file = _acquire_service_lock()
     if lock_file is None:
         print("Local Whisper is already running.", file=sys.stderr)
         sys.exit(0)
@@ -849,30 +905,17 @@ def service_main():
 
     config = get_config()
 
-    # Check Accessibility permission first
-    if not check_accessibility_trusted():
-        request_accessibility_permission()
-        log("Accessibility permission required - System Settings opened", "WARN")
-        log("Grant access to this process, then run: wh restart", "WARN")
-
-    # Check microphone permission with retries to handle the race where
-    # setup.sh just granted it and macOS TCC hasn't propagated yet
-    mic_ok, mic_msg = check_microphone_permission()
-    if not mic_ok:
-        for attempt in range(3):
-            delay = (attempt + 1) * 3  # 3s, 6s, 9s
-            log(f"Microphone not yet granted, retrying in {delay}s... ({attempt + 1}/3)", "WARN")
-            time.sleep(delay)
-            mic_ok, mic_msg = check_microphone_permission()
-            if mic_ok:
-                break
-
-    if not mic_ok:
-        # Keep running: with the service gone there is no menu, no Settings
-        # and nothing to tell the user what is missing. Recording reports the
-        # missing permission when it is tried, and the app shows its state.
-        log(f"Microphone permission is missing: {mic_msg}", "ERR")
-        log("Grant access: System Settings -> Privacy & Security -> Microphone -> local-whisper", "ERR")
+    if from_app:
+        for label in remove_old_login_entries():
+            log(f"Removed the old login entry {label}")
+        _leave_with_app()
+    else:
+        # Without the app this process asks for itself.
+        if not check_accessibility_trusted():
+            request_accessibility_permission()
+        mic_ok, mic_msg = check_microphone_permission()
+        if not mic_ok:
+            log(f"Microphone permission is missing: {mic_msg}", "ERR")
 
     key_name = config.hotkey.key.upper().replace("_", " ")
 

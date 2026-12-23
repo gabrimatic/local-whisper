@@ -15,11 +15,9 @@ def _release_checkout(tmp_path, *, with_tests):
     shutil.copy2(Path(__file__).resolve().parents[1] / "scripts/release.sh", scripts / "release.sh")
     (root / "pyproject.toml").write_text('version = "1.10.1"\n')
     (root / "CHANGELOG.md").write_text("## [Unreleased]\n\n- Fixed recording.\n")
-    plist = "<key>CFBundleVersion</key><string>1.10.1</string>\n<key>CFBundleShortVersionString</key><string>1.10.1</string>\n"
-    (root / "setup.sh").write_text(plist)
-    build = root / "src/whisper_voice/cli/build.py"
-    build.parent.mkdir(parents=True)
-    build.write_text(plist)
+    (root / "setup.sh").write_text("true\n")
+    (root / "install.sh").write_text("true\n")
+    (root / "LocalWhisperUI").mkdir()
     mobile = root / "src/flutter/local_whisper"
     keyboard = mobile / "ios/LocalWhisperKeyboard/Info.plist"
     keyboard.parent.mkdir(parents=True)
@@ -56,16 +54,33 @@ esac
 printf '%s\n' "uv $*" >> "$RELEASE_TEST_TRACE"
 """)
     uv.chmod(0o755)
+    for name, answer in {
+        "sandbox-exec": "",
+        "swift": "",
+        "flutter": "",
+        "ditto": "",
+        "brew": "",
+        "security": """echo '  1) ABC "Test Signing"'""",
+        "codesign": "echo 'designated => certificate leaf = H\"abc\" flags=0x10000(runtime)'",
+    }.items():
+        tool = bin_dir / name
+        tool.write_text(f"""#!/bin/sh
+printf '%s\\n' "{name} $*" >> "$RELEASE_TEST_TRACE"
+{answer}
+""")
+        tool.chmod(0o755)
     if with_tests:
-        python = root / ".venv/bin/python"
-        python.parent.mkdir(parents=True)
-        python.write_text("#!/bin/sh\nexit 0\n")
-        python.chmod(0o755)
+        venv = root / ".venv/bin"
+        venv.mkdir(parents=True)
+        for name in ("python", "ruff", "lw"):
+            (venv / name).write_text("#!/bin/sh\nexit 0\n")
+            (venv / name).chmod(0o755)
     env = {
         **os.environ,
         "PATH": f"{bin_dir}:{os.environ['PATH']}",
         "HOMEBREW_TAP_DIR": str(tap),
         "RELEASE_TEST_TRACE": str(trace),
+        "LOCAL_WHISPER_SIGN_IDENTITY": "Test Signing",
     }
     return root, env, trace
 
@@ -104,6 +119,10 @@ def test_failed_branch_ci_does_not_create_or_push_release_tag(tmp_path):
     commands = trace.read_text().splitlines()
     assert "git push origin main" in commands
     assert commands.index("uv lock --quiet") < commands.index("git push origin main")
+    # Everything runs here before GitHub hears of it, and main goes up once.
+    assert commands.index("swift test") < commands.index("git push origin main")
+    assert commands.index("flutter test") < commands.index("git push origin main")
+    assert commands.count("git push origin main") == 1
     assert any(command.startswith("git add ") and " uv.lock " in command for command in commands)
     assert not any(command.startswith("git tag -a") for command in commands)
     assert not any(command.startswith("git push origin v") for command in commands)

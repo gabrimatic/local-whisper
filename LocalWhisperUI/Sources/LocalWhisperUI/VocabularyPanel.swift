@@ -444,7 +444,7 @@ private struct RuleRow: View {
 // MARK: - Rule file parsing / encoding
 //
 // One codec whose CSV output round-trips through its own parser (proper
-// RFC-4180 quoting both ways) and through `wh replace import`.
+// RFC-4180 quoting both ways) and through `lw replace import`.
 
 enum RuleFileCodec {
 

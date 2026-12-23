@@ -86,7 +86,7 @@ class CommandServer:
             return
         # A queue, not 1: a second CLI call that arrives while one is being
         # answered must get "Service is busy", not a refused connection that
-        # the CLI reports as "Cannot connect to service. Try: wh restart".
+        # the CLI reports as "Cannot connect to service. Try: lw restart".
         server.listen(16)
         server.settimeout(1.0)
         self._server = server

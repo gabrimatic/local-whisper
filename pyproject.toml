@@ -56,6 +56,8 @@ apple-intelligence = [
 ]
 
 [project.scripts]
+lw = "whisper_voice:main"
+# The name before 1.16. Kept so existing scripts go on working.
 wh = "whisper_voice:main"
 
 [project.urls]

@@ -94,7 +94,7 @@ def log(msg: str, level: str = "INFO"):
     ts = datetime.now().strftime("%H:%M:%S")
     color, sym = LOG_STYLES.get(level, (C_DIM, "›"))
     # One entry, one line: a dictation with line breaks would otherwise spill
-    # onto lines that carry no timestamp and no marker, and `wh doctor
+    # onto lines that carry no timestamp and no marker, and `lw doctor
     # --report` redacts transcript text by the marker on its line.
     msg = str(msg).replace("\r\n", "\\n").replace("\n", "\\n").replace("\r", "\\n")
     print(f"  {C_DIM}{ts}{C_RESET}  {color}{sym}{C_RESET}  {msg}")
@@ -185,7 +185,7 @@ def check_microphone_permission() -> tuple[bool, str]:
             return False, (
                 "Microphone access denied. "
                 "Go to System Settings > Privacy & Security > Microphone "
-                "and enable local-whisper, then restart."
+                "and turn on Local Whisper."
             )
 
         # 0 = notDetermined - request access
@@ -216,7 +216,7 @@ def check_microphone_permission() -> tuple[bool, str]:
     except ImportError:
         return False, (
             "Microphone permission check unavailable because "
-            "pyobjc-framework-AVFoundation is missing. Run wh doctor --fix, "
+            "pyobjc-framework-AVFoundation is missing. Run lw doctor --fix, "
             "then retry."
         )
     except Exception as e:
@@ -238,20 +238,6 @@ def microphone_permission_state() -> str:
     if status in (1, 2):
         return "denied"
     return "unknown"
-
-
-def request_microphone_permission() -> tuple[bool, str]:
-    """Request microphone permission, opening Settings when macOS cannot prompt."""
-    ok, msg = check_microphone_permission()
-    if not ok:
-        try:
-            subprocess.Popen([
-                "open",
-                "x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone",
-            ])
-        except Exception:
-            pass
-    return ok, msg
 
 
 _notification_sender = None

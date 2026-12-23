@@ -161,7 +161,7 @@ def _mutate_string_table(parent: str, child: str, mutate, parent_seed: str, sync
 
     ``mutate`` receives the table parsed from the CURRENT file content
     (not the caller's in-memory view) and returns the new dict. This makes
-    concurrent writers (Swift IPC in the service, `wh replace` in another
+    concurrent writers (Swift IPC in the service, `lw replace` in another
     process) merge instead of clobbering each other. After a successful
     write, ``sync(final_table)`` runs under the config lock to update the
     in-memory config.

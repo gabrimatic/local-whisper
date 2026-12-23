@@ -8,7 +8,7 @@
 
 ## What helps
 
-Tell me when something is broken: open a [bug report](https://github.com/gabrimatic/local-whisper/issues/new?template=bug_report.yml) with what you did and what happened. `wh doctor --report` writes a file with the details I need and leaves out what you dictated.
+Tell me when something is broken: open a [bug report](https://github.com/gabrimatic/local-whisper/issues/new?template=bug_report.yml) with what you did and what happened. `lw doctor --report` writes a file with the details I need and leaves out what you dictated.
 
 Security problems go through a [private report](https://github.com/gabrimatic/local-whisper/security/advisories/new), never a public issue. See [SECURITY.md](SECURITY.md).
 

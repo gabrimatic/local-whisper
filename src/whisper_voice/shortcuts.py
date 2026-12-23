@@ -18,9 +18,10 @@ from .selection import (
     MODIFIER_RELEASE_DELAY,
     ClipboardSnapshot,
     get_selected_text,
+    press_command,
     write_clipboard_text,
 )
-from .utils import CLIPBOARD_TIMEOUT, log, play_sound
+from .utils import log, play_sound
 from .watchdog import TimedOut, run_with_timeout
 
 if TYPE_CHECKING:
@@ -264,18 +265,7 @@ class ShortcutProcessor:
         """
         try:
             time.sleep(MODIFIER_RELEASE_DELAY)
-            result = subprocess.run([
-                'osascript', '-e',
-                'tell application "System Events" to keystroke "v" using command down'
-            ], capture_output=True, timeout=CLIPBOARD_TIMEOUT)
-            if result.returncode != 0:
-                stderr = result.stderr.decode('utf-8', errors='replace')[:100]
-                log(f"Paste keystroke failed (code={result.returncode}): {stderr}", "WARN")
-                return False
-            return True
-        except subprocess.TimeoutExpired:
-            log("Timeout pasting result over selection", "WARN")
-            return False
+            return press_command("v")
         except Exception as e:
             log(f"Unexpected error pasting result: {type(e).__name__}: {e}", "WARN")
             return False

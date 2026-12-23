@@ -37,7 +37,7 @@ class IPCMixin:
         self._send_history_update()
 
     def _send_permissions_status(self):
-        """Tell the UI which macOS permissions the service holds. Never prompts."""
+        """Tell the UI which macOS permissions the engine sees. Never prompts."""
         from .utils import check_accessibility_trusted, microphone_permission_state
 
         self.ipc.send({
@@ -514,10 +514,6 @@ class IPCMixin:
             elif action == "retry_download":
                 target = str(msg.get("id", ""))
                 threading.Thread(target=self._retry_download, args=(target,), daemon=True).start()
-            elif action == "request_microphone_permission":
-                threading.Thread(target=self._request_microphone_permission, daemon=True).start()
-            elif action == "request_accessibility_permission":
-                threading.Thread(target=self._request_accessibility_permission, daemon=True).start()
         elif msg_type == "capture_mode":
             # The Settings shortcut recorder is (or stopped) capturing a key
             # combo: suspend shortcut interception so currently-bound combos
@@ -817,27 +813,3 @@ class IPCMixin:
         finally:
             engine.close()
         self._send_remote_result("test", result.ok, result.message, result.models)
-
-    def _request_microphone_permission(self):
-        from .utils import request_microphone_permission
-
-        ok, msg = request_microphone_permission()
-        status = "Microphone access granted" if ok else msg
-        self._current_status = status
-        self._send_state_update("idle", status_text=status)
-        self._send_permissions_status()
-
-    def _request_accessibility_permission(self):
-        from .utils import check_accessibility_trusted, request_accessibility_permission
-
-        trusted = check_accessibility_trusted()
-        if not trusted:
-            trusted = request_accessibility_permission(force=True)
-        status = (
-            "Accessibility access granted"
-            if trusted
-            else "Accessibility permission requested"
-        )
-        self._current_status = status
-        self._send_state_update("idle", status_text=status)
-        self._send_permissions_status()

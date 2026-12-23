@@ -9,7 +9,7 @@ Requirements:
 
 * Apple Silicon Mac
 * macOS with Microphone and Accessibility permission
-* macOS 26 or later for the Swift menu bar app. On earlier macOS the background service runs headless.
+* macOS 26 or later for the app. On earlier macOS the engine runs without it (`brew services start local-whisper`).
 * Enough free disk space for the app plus local models. A model download that would leave less than 1 GB free is refused before it starts.
 
 ## Recommended setup
@@ -25,8 +25,8 @@ That installer does three things:
 | Step | What happens |
 | --- | --- |
 | Homebrew | Installs Homebrew if it is missing, then installs Local Whisper from the Homebrew tap. |
-| Local model | Runs `wh setup`, downloads the default Parakeet-TDT v3 speech model, and creates `~/.whisper/config.toml`. |
-| macOS permissions | Opens or checks Microphone and Accessibility permission so the global hotkey can record from any app. |
+| Local model | Runs `lw setup`, downloads the default Parakeet-TDT v3 speech model, and creates `~/.whisper/config.toml`. |
+| App | Puts **Local Whisper** into Applications and opens it. Its welcome window asks for Microphone and Accessibility, so the global hotkey can record from any app. |
 
 After it finishes:
 
@@ -43,14 +43,14 @@ Use this path when you already have Homebrew and prefer to see each command:
 
 ```bash
 brew install gabrimatic/local-whisper/local-whisper
-wh setup
+lw setup
 ```
 
 `brew install gabrimatic/local-whisper/local-whisper` installs from the Local Whisper tap directly. Homebrew adds the tap automatically.
 
-`wh setup` finishes the app setup: config, default model, macOS permissions, and the background service.
+`lw setup` creates the config, downloads the default model, puts the app into Applications, and opens it.
 
-Other models download when you select them in Settings -> Transcription or with `wh engine`. Every download shows its size first, then bytes, speed, and time left. You can cancel at any moment; the next attempt continues from the last byte, also after a dropped connection or a restart. Dictation keeps working on the current engine until the new model is loaded. `wh models` lists every model with its state, size, and location.
+Other models download when you select them in Settings -> Transcription or with `lw engine`. Every download shows its size first, then bytes, speed, and time left. You can cancel at any moment; the next attempt continues from the last byte, also after a dropped connection or a restart. Dictation keeps working on the current engine until the new model is loaded. `lw models` lists every model with its state, size, and location.
 
 ## macOS permissions
 
@@ -61,23 +61,19 @@ Local Whisper needs two permissions:
 | Microphone | Records your voice locally. |
 | Accessibility | Lets the global hotkey work from any app and paste text back where you were typing. |
 
-The permission entry is named after the runtime that the background service actually launches. Source installs run a frozen interpreter copy and appear as **local-whisper**; Homebrew installs can appear as **Python** because the service runs through the packaged Python runtime.
+Both entries are called **Local Whisper** and carry its icon. The app asks for them itself, on the second page of the welcome window, and Settings -> Advanced -> Permissions has the same two buttons. While one is missing, the menu bar icon shows an exclamation mark and the menu has an **Allow** button.
 
-The onboarding window and Settings -> Advanced -> Permissions both send the macOS permission request. If a permission was previously denied and macOS will not show the dialog again, Local Whisper opens the matching System Settings page.
+The buttons always bring up the macOS prompt, also after an earlier No. Dictation starts working as soon as both are allowed, with nothing to restart.
 
-If setup finishes with permissions pending, open:
+macOS remembers a permission by the app's signature. Every release is signed with the same certificate, so updates keep what you allowed.
 
-```bash
-open x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility
-```
+### Coming from a version before 1.16
 
-Then enable the Local Whisper entry under Accessibility. For Microphone, go to System Settings -> Privacy & Security -> Microphone and enable the same entry there too.
+The background service used to run as a separate Python process, so macOS called it **Python**, **local-whisper**, or **wh**, and a Python update could silently cancel its permissions. After the update, Local Whisper removes the old login entries and asks once for both permissions under its own name. You can delete the old rows in System Settings -> Privacy & Security.
 
-Restart after changing permissions:
+## Login item
 
-```bash
-wh restart
-```
+Local Whisper adds itself to the login items the first time it opens. Turn that off in System Settings -> General -> Login Items.
 
 ## Source setup
 
@@ -91,55 +87,55 @@ cd local-whisper
 
 Source setup needs Python 3.11 or 3.12; `setup.sh` recreates `.venv` when the interpreter is outside that range.
 
-The source setup path installs the exact dependency versions from `uv.lock` into `.venv` (it installs `uv` with Homebrew if needed, and falls back to pip without the lock if `uv` is unavailable). It then downloads the active model with the same downloader the app uses, with no time limit, builds the Swift menu bar app, configures a LaunchAgent, and adds the `wh` alias to your shell profile. An interrupted model download continues the next time setup, `wh doctor --fix`, or the service runs.
+The source setup path installs the exact dependency versions from `uv.lock` into `.venv` (it installs `uv` with Homebrew if needed, and falls back to pip without the lock if `uv` is unavailable). It then downloads the active model with the same downloader the app uses, with no time limit, builds the app, puts it into Applications, opens it, and adds the `lw` alias to your shell profile. An interrupted model download continues the next time setup, `lw doctor --fix`, or the service runs.
 
 ## Updates
 
 Homebrew installs:
 
 ```bash
-wh update
+lw update
 ```
 
 Source installs:
 
 ```bash
-wh update
+lw update
 ```
 
-`wh update` refreshes the install, prepares the active model, rebuilds the menu bar app when needed, and restarts the background service. The menu bar "Check for updates..." action uses the same update path.
+`lw update` refreshes the install, prepares the active model, puts the new app into Applications, and opens it. Permissions stay as they are. The menu bar "Check for updates..." action uses the same update path.
 
 ## Service controls
 
-Local Whisper runs as one background service:
+Local Whisper is one app in your menu bar. Open it from Applications, or use the `lw` command (called `wh` before 1.16, which still works):
 
 ```bash
-wh status    # Check whether Local Whisper is running
-wh start     # Start it again
-wh stop      # Stop it
-wh restart   # Stop and start cleanly
-wh log       # Open the live service log
-wh doctor    # Check install, permissions, models, and service health
-wh update    # Update Local Whisper, prepare models, rebuild the menu app, and restart
+lw status    # Check whether Local Whisper is running
+lw start     # Start it again
+lw stop      # Stop it
+lw restart   # Stop and start cleanly
+lw log       # Open the live service log
+lw doctor    # Check install, permissions, models, and service health
+lw update    # Update Local Whisper, prepare models, and restart
 ```
 
 Only one service can run at a time, even if both a Homebrew install and a source checkout exist on the same Mac. Extra starts detect the existing service instead of launching another one.
 
-Run `wh doctor` any time you want a health check.
+Run `lw doctor` any time you want a health check.
 
 ## Uninstall
 
 Homebrew installs:
 
 ```bash
-wh uninstall
+lw uninstall
 brew uninstall local-whisper
 ```
 
 Source installs:
 
 ```bash
-wh uninstall
+lw uninstall
 ```
 
-`wh uninstall` asks first, then removes the background service, config, logs, cached models, transcription history, and shell alias. API keys saved for a remote server stay in the login Keychain; remove one first with `wh remote key --clear`.
+`lw uninstall` asks first, then removes the app, its permissions, its login item, config, logs, cached models, transcription history, and shell alias. API keys saved for a remote server stay in the login Keychain; remove one first with `lw remote key --clear`.

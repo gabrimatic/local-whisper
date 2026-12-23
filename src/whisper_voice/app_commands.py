@@ -14,6 +14,7 @@ import numpy as np
 
 from .app_pipeline import NO_SPEECH
 from .long_session import gap_marker
+from .utils import check_accessibility_trusted, microphone_permission_state
 
 # Command options this service supports (answered by the "capabilities" action).
 SERVICE_FEATURES = ("whisper_output", "whisper_speed")
@@ -36,7 +37,7 @@ def _wav_bytes(audio: np.ndarray, sample_rate: int) -> bytes:
 
 
 class CommandsMixin:
-    """Handles commands arriving over the command socket (wh whisper/listen/transcribe)."""
+    """Handles commands arriving over the command socket (lw whisper/listen/transcribe)."""
 
     # ------------------------------------------------------------------
     # Command socket handler
@@ -167,6 +168,10 @@ class CommandsMixin:
             # Set while the engine cannot transcribe (model missing, load
             # failed, server unreachable).
             "problem": getattr(self, "_engine_problem", "") or None,
+            # As the engine sees them. A check in the terminal would answer
+            # for the terminal app instead.
+            "microphone": microphone_permission_state(),
+            "accessibility": check_accessibility_trusted(),
         })
 
     def _cmd_whisper(self, request: dict, send: callable, stop_event: threading.Event):
@@ -215,7 +220,7 @@ class CommandsMixin:
         if not self.config.tts.enabled:
             send({
                 "type": "error",
-                "message": "Text-to-speech is off. Turn it on in Settings > Voice, or with: wh config",
+                "message": "Text-to-speech is off. Turn it on in Settings > Voice, or with: lw config",
             })
             return
 
@@ -232,7 +237,7 @@ class CommandsMixin:
                 provider.start()
 
             if provider is None:
-                send({"type": "error", "message": "The text-to-speech provider could not start. See: wh log"})
+                send({"type": "error", "message": "The text-to-speech provider could not start. See: lw log"})
                 return
 
             provider.refresh(model_id)
@@ -240,7 +245,7 @@ class CommandsMixin:
                 send({
                     "type": "error",
                     "message": getattr(provider, "last_error", "")
-                    or f"The text-to-speech voice is not ready. Download it with: wh models download {provider_id}",
+                    or f"The text-to-speech voice is not ready. Download it with: lw models download {provider_id}",
                 })
                 return
 
@@ -476,7 +481,7 @@ class CommandsMixin:
                 send({"type": "error", "message": message})
                 return
 
-            # `wh transcribe` points at an arbitrary audio file, so the speaker
+            # `lw transcribe` points at an arbitrary audio file, so the speaker
             # is almost certainly not dictating with voice commands in mind.
             # Running dictation would turn a literal "period" into a ".". Skip
             # the dictation pass entirely and only run grammar + replacements.

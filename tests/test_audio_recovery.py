@@ -49,7 +49,9 @@ def test_hotkey_recording_resets_audio_host_after_all_zero_capture(monkeypatch):
     app._stop_recording()
 
     recorder.reset_audio_host.assert_called_once_with(close_stream=False)
-    app._send_state_error.assert_called_once_with("Mic permission?")
+    app._send_state_error.assert_called_once_with(
+        "The microphone sent only silence. Check it in System Settings > Sound > Input."
+    )
 
 
 def test_cli_listen_resets_audio_host_after_all_zero_capture():

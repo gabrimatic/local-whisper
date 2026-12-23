@@ -130,7 +130,7 @@ def _http_error(response: requests.Response, endpoint: RemoteEndpoint, model: st
     if status == 401:
         if has_key:
             return _RemoteError(f"{host} rejected the API key. Check or replace the key.")
-        return _RemoteError(f"{host} needs an API key. Add it in Settings or with: wh remote key")
+        return _RemoteError(f"{host} needs an API key. Add it in Settings or with: lw remote key")
     if status == 403:
         return _RemoteError(f"{host} denied access{suffix or '. The key may lack permission for this model.'}")
     if status == 404:

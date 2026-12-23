@@ -60,7 +60,7 @@ def _interactive_config() -> None:
             if path is None:
                 return None  # Voices not on disk yet: nothing to check against.
             if value.strip() not in phonon_voices_in(path):
-                return f"Unknown {provider.capitalize()} voice '{value.strip()}'. List them with: wh whisper --voices"
+                return f"Unknown {provider.capitalize()} voice '{value.strip()}'. List them with: lw whisper --voices"
             return None
         return check
 
@@ -128,8 +128,8 @@ def _interactive_config() -> None:
         {"type": "header",  "label": "Text to Speech"},
         {"type": "bool",    "label": "Enabled",          "section": "tts",           "key": "enabled",                "value": _get("tts", "enabled", False)},
         {"type": "choice",  "label": "Voice model",      "section": "tts",           "key": "provider",               "value": _get("tts", "provider", "kokoro"),                      "options": ["kokoro", "phonon", "ming"]},
-        {"type": "string",  "label": "Kokoro voice",     "section": "kokoro_tts",    "key": "voice",                  "value": _get("kokoro_tts", "voice", DEFAULT_TTS_VOICE),         "hint": "af_heart  af_bella  bf_emma  (wh whisper --voices)", "validate": _validate_tts_voice},
-        {"type": "string",  "label": "Phonon voice",     "section": "phonon_tts",    "key": "voice",                  "value": _get("phonon_tts", "voice", "Easton"),                  "hint": "Easton  Zoey  Harper  Miles  (wh whisper --voices)", "validate": _validate_named_voice("phonon")},
+        {"type": "string",  "label": "Kokoro voice",     "section": "kokoro_tts",    "key": "voice",                  "value": _get("kokoro_tts", "voice", DEFAULT_TTS_VOICE),         "hint": "af_heart  af_bella  bf_emma  (lw whisper --voices)", "validate": _validate_tts_voice},
+        {"type": "string",  "label": "Phonon voice",     "section": "phonon_tts",    "key": "voice",                  "value": _get("phonon_tts", "voice", "Easton"),                  "hint": "Easton  Zoey  Harper  Miles  (lw whisper --voices)", "validate": _validate_named_voice("phonon")},
         {"type": "choice",  "label": "Ming voice",       "section": "ming_tts",      "key": "voice",                  "value": _get("ming_tts", "voice", "US_Emma"),                   "options": ["US_Emma", "US_James", "US_Stella", "UK_Charlotte", "UK_George"]},
         {"type": "float",   "label": "Speed",            "section": "kokoro_tts",    "key": "speed",                  "value": _get("kokoro_tts", "speed", 1.0),                       "hint": f"{TTS_SPEED_MIN}-{TTS_SPEED_MAX}  1.0=normal", "validate": _validate_tts_speed},
         {"type": "string",  "label": "Shortcut",         "section": "tts",           "key": "speak_shortcut",         "value": _get("tts", "speak_shortcut", "alt+t"),                 "validate": _validate_shortcut_value},
@@ -476,5 +476,5 @@ def cmd_config(args: list):
         return
 
     print(f"{C_RED}Unknown config subcommand: {args[0]}{C_RESET}", file=sys.stderr)
-    print(f"{C_DIM}Usage: wh config [show|edit|path]{C_RESET}", file=sys.stderr)
+    print(f"{C_DIM}Usage: lw config [show|edit|path]{C_RESET}", file=sys.stderr)
     sys.exit(1)

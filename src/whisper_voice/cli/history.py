@@ -9,7 +9,7 @@ from .constants import C_BOLD, C_CYAN, C_DIM, C_GREEN, C_RED, C_RESET, C_YELLOW
 
 
 def cmd_export(args: list) -> None:
-    """``wh export [--format md|txt|json] [--out PATH] [--limit N]``.
+    """``lw export [--format md|txt|json] [--out PATH] [--limit N]``.
 
     Exports the on-disk transcription history to the requested format.
     Defaults: markdown, ``~/Desktop/local-whisper-history.md``, no limit.
@@ -63,9 +63,9 @@ def cmd_export(args: list) -> None:
 
 
 def cmd_stats(args: list) -> None:
-    """``wh stats`` prints usage statistics computed from the history files."""
+    """``lw stats`` prints usage statistics computed from the history files."""
     if args and args[0] in ("-h", "--help"):
-        print(f"  {C_BOLD}wh stats{C_RESET}  Show transcription usage statistics.")
+        print(f"  {C_BOLD}lw stats{C_RESET}  Show transcription usage statistics.")
         return
     try:
         from whisper_voice.stats import compute_usage_stats, format_stats_text
@@ -82,7 +82,7 @@ def cmd_stats(args: list) -> None:
 
 
 def _print_export_help() -> None:
-    print(f"  {C_BOLD}wh export{C_RESET}  [--format md|txt|json] [--out PATH] [--limit N]")
+    print(f"  {C_BOLD}lw export{C_RESET}  [--format md|txt|json] [--out PATH] [--limit N]")
     print()
     print(f"  {C_DIM}Export transcription history. Defaults: markdown on your Desktop.{C_RESET}")
     print()

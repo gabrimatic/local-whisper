@@ -429,11 +429,10 @@ def test_permission_buttons_request_prompts_instead_of_only_opening_settings():
     onboarding = (ui / "OnboardingView.swift").read_text(encoding="utf-8")
     advanced = (ui / "AdvancedPanel.swift").read_text(encoding="utf-8")
     app_state = (ui / "AppState.swift").read_text(encoding="utf-8")
-    messages = (ui / "IPCMessages.swift").read_text(encoding="utf-8")
+    permissions = (ui / "Permissions.swift").read_text(encoding="utf-8")
     app_ipc = (root / "src" / "whisper_voice" / "app_ipc.py").read_text(encoding="utf-8")
 
-    # Both permission surfaces ask the service to request each permission,
-    # and show the state the service reports instead of opening Settings.
+    # Both permission surfaces show the macOS prompt and the state macOS reports.
     for view in (onboarding, advanced):
         assert "appState.requestPermission(kind)" in view
         assert 'kind: "microphone"' in view
@@ -441,15 +440,13 @@ def test_permission_buttons_request_prompts_instead_of_only_opening_settings():
         assert "appState.permissionState(" in view
         assert "x-apple.systempreferences" not in view
 
+    # The app asks, never the engine: the prompt carries the name of who asks.
     request = app_state.split("func requestPermission(", 1)[1].split("\n    }\n", 1)[0]
-    assert 'ipcClient?.sendAction("request_\\(kind)_permission")' in request
-
-    # The UI reads permissions_status; the service sends it and handles both requests.
-    assert 'case "permissions_status":' in messages
-    assert "self.permissions = status" in app_state
-    assert '"type": "permissions_status"' in app_ipc
-    for action in ("request_microphone_permission", "request_accessibility_permission"):
-        assert action in app_ipc
+    assert "permission.ask" in request
+    assert "AVCaptureDevice.requestAccess" in permissions
+    assert "AXIsProcessTrustedWithOptions" in permissions
+    assert "request_microphone_permission" not in app_ipc
+    assert "request_accessibility_permission" not in app_ipc
 
 
 def test_settings_model_downloads_stay_out_of_overlay_phase(monkeypatch, tmp_path):

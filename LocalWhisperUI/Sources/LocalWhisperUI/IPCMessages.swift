@@ -992,7 +992,7 @@ struct EnginesStatusExtras: Sendable {
     var voiceModels: [String: VoiceModelStatus] = [:]
 }
 
-/// Permission state reported by the service, which owns the TCC grants.
+/// What macOS allows this app, and with it the engine it runs.
 struct PermissionsStatus: Sendable, Equatable {
     /// "granted", "denied" or "unknown".
     var microphone: String

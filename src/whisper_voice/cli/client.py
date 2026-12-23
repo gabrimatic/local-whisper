@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
-"""Command socket client for wh whisper / listen / transcribe."""
+"""Command socket client for lw whisper / listen / transcribe."""
 
 import os
 import signal
@@ -13,7 +13,7 @@ from .lifecycle import _is_running
 # The command server reads at most this many bytes per request.
 _MAX_REQUEST_BYTES = 65536
 
-_WHISPER_USAGE = 'wh whisper "text" [--voice NAME] [--speed N] [--output FILE|-]   or   wh whisper --voices'
+_WHISPER_USAGE = 'lw whisper "text" [--voice NAME] [--speed N] [--output FILE|-]   or   lw whisper --voices'
 
 
 def _print_error(message: str) -> None:
@@ -94,14 +94,14 @@ def _cmd_send_recv(request: dict, on_message=None) -> dict:
 
     running, _ = _is_running()
     if not running:
-        _fail("Service not running. Start with: wh start")
+        _fail("Service not running. Start with: lw start")
 
     try:
         sock = _cmd_connect()
     except (FileNotFoundError, ConnectionRefusedError):
-        _fail("Cannot connect to service. Try: wh restart")
+        _fail("Cannot connect to service. Try: lw restart")
     except OSError as e:
-        _fail(f"Cannot connect to service ({e.strerror or e}). Try: wh restart")
+        _fail(f"Cannot connect to service ({e.strerror or e}). Try: lw restart")
 
     # Handle Ctrl+C: send stop and exit cleanly
     stop_sent = False
@@ -164,9 +164,9 @@ def _cmd_send_recv(request: dict, on_message=None) -> dict:
 
         if last_response is not None and last_response.get("type") in ("done", "error"):
             return _final(last_response)
-        return _final({"type": "error", "message": "The service closed the connection before answering. See: wh log"})
+        return _final({"type": "error", "message": "The service closed the connection before answering. See: lw log"})
     except OSError as e:
-        return _final({"type": "error", "message": f"Lost the connection to the service ({e.strerror or e}). See: wh log"})
+        return _final({"type": "error", "message": f"Lost the connection to the service ({e.strerror or e}). See: lw log"})
     finally:
         signal.signal(signal.SIGINT, original_sigint)
         try:
@@ -176,7 +176,7 @@ def _cmd_send_recv(request: dict, on_message=None) -> dict:
 
 
 def _whisper_options(args: list) -> dict:
-    """Parse wh whisper arguments. Exits with one line on stderr when they are wrong."""
+    """Parse lw whisper arguments. Exits with one line on stderr when they are wrong."""
     opts = {"voice": None, "speed": None, "output": None, "voices": False}
     text_parts = []
     i = 0
@@ -225,7 +225,7 @@ def _list_voices() -> None:
     kokoro = config.tts.provider == "kokoro"
     color = sys.stdout.isatty()
     if color:
-        print(f"  {C_BOLD}{model_name} voices{C_RESET}{C_DIM}  (change the voice model with: wh config){C_RESET}")
+        print(f"  {C_BOLD}{model_name} voices{C_RESET}{C_DIM}  (change the voice model with: lw config){C_RESET}")
     width = max(len(v) for v, _ in voices)
     for name, label in voices:
         notes = []
@@ -310,7 +310,7 @@ def _require_service_features(*features: str) -> None:
         _fail(message or "The service refused the request.")
     missing = [f for f in features if f not in (reply.get("features") or [])]
     if missing:
-        _fail("The running service is older than this wh and cannot do that. Restart it with: wh restart")
+        _fail("The running service is older than this lw and cannot do that. Restart it with: lw restart")
 
 
 def cmd_whisper(args: list):
@@ -338,7 +338,7 @@ def cmd_whisper(args: list):
     if opts["voice"] is not None:
         voice = opts["voice"].strip()
         if not voice:
-            _fail("--voice needs a voice name. List them with: wh whisper --voices")
+            _fail("--voice needs a voice name. List them with: lw whisper --voices")
         request["voice"] = voice
     if opts["speed"] is not None:
         from whisper_voice.config import parse_tts_speed
@@ -372,19 +372,19 @@ def cmd_whisper(args: list):
             try:
                 audio.extend(base64.b64decode(msg.get("data", ""), validate=True))
             except (ValueError, TypeError):
-                _fail("The service sent damaged audio. See: wh log")
+                _fail("The service sent damaged audio. See: lw log")
 
     result = _cmd_send_recv(request, on_message=_on_message if output is not None else None)
     if result.get("_interrupted"):
         _fail("Stopped.", 130)
     if result.get("type") == "error":
-        _fail(result.get("message") or "Text-to-speech failed. See: wh log")
+        _fail(result.get("message") or "Text-to-speech failed. See: lw log")
     if output is None:
         return
 
     expected = result.get("bytes")
     if not audio or (isinstance(expected, int) and expected != len(audio)):
-        _fail(f"The service sent incomplete audio ({len(audio)} of {expected} bytes). Try again, or see: wh log")
+        _fail(f"The service sent incomplete audio ({len(audio)} of {expected} bytes). Try again, or see: lw log")
     _write_output(output, bytes(audio))
 
 
@@ -402,7 +402,7 @@ def cmd_listen(args: list):
                     raise ValueError(arg)
             except ValueError:
                 print(f"{C_RED}Invalid argument: {arg}{C_RESET}", file=sys.stderr)
-                print(f"{C_DIM}Usage: wh listen [seconds] [--raw]{C_RESET}", file=sys.stderr)
+                print(f"{C_DIM}Usage: lw listen [seconds] [--raw]{C_RESET}", file=sys.stderr)
                 sys.exit(1)
 
     request = {"action": "listen", "max_duration": max_duration, "raw": raw}
@@ -424,7 +424,7 @@ def cmd_transcribe(args: list):
         if arg == "--raw":
             raw = True
         elif arg.startswith("--") and not Path(arg).exists():
-            print(f"{C_RED}Unknown option {arg}. Usage: wh transcribe <file> [--raw]{C_RESET}", file=sys.stderr)
+            print(f"{C_RED}Unknown option {arg}. Usage: lw transcribe <file> [--raw]{C_RESET}", file=sys.stderr)
             sys.exit(1)
         elif file_path is None:
             file_path = arg
@@ -434,7 +434,7 @@ def cmd_transcribe(args: list):
 
     if not file_path:
         print(f"{C_RED}No file provided.{C_RESET}", file=sys.stderr)
-        print(f"{C_DIM}Usage: wh transcribe <file> [--raw]{C_RESET}", file=sys.stderr)
+        print(f"{C_DIM}Usage: lw transcribe <file> [--raw]{C_RESET}", file=sys.stderr)
         sys.exit(1)
 
     # Resolve to absolute path

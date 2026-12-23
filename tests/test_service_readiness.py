@@ -5,6 +5,7 @@
 import time
 from types import SimpleNamespace
 
+from whisper_voice import app_commands
 from whisper_voice.app_commands import CommandsMixin
 from whisper_voice.app_pipeline import PipelineMixin
 
@@ -21,9 +22,12 @@ class _StatusApp(CommandsMixin):
         )
 
 
-def test_status_reports_service_ready_when_idle_model_is_unloaded():
+def test_status_reports_service_ready_when_idle_model_is_unloaded(monkeypatch):
     app = _StatusApp(ready=True, model_running=False, models_loaded=False)
     messages = []
+
+    monkeypatch.setattr(app_commands, "microphone_permission_state", lambda: "granted")
+    monkeypatch.setattr(app_commands, "check_accessibility_trusted", lambda: False)
 
     app._cmd_status(messages.append)
 
@@ -37,6 +41,9 @@ def test_status_reports_service_ready_when_idle_model_is_unloaded():
         "engine": "parakeet_v3",
         # An idle unload is not a problem: readiness checks must not fail on it.
         "problem": None,
+        # The engine's own view, which lw doctor shows.
+        "microphone": "granted",
+        "accessibility": False,
     }]
 
 

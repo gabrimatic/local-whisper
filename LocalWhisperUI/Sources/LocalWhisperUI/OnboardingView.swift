@@ -81,6 +81,7 @@ struct OnboardingView: View {
         .onDisappear {
             // Closing the window at any point counts as "seen it".
             OnboardingFlag.markCompleted()
+            if !LaunchFlags.isDebugLaunch, appState.missingPermission != nil { appState.askForMissingPermissions() }
             ActivationPolicy.shared.release()
             // The Window scene keeps this view's state after it closes, so a
             // replay would open on the page it was closed on. Start over.
@@ -211,30 +212,23 @@ struct OnboardingView: View {
 
     private var permissionsStep: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.l - 2) {
-            if appState.connectionState != .connected {
-                InlineNotice(
-                    kind: .warning,
-                    text: "Waiting for the background service. Permission requests go through it, so the buttons unlock when it connects."
-                )
-            }
-
             permissionCard(
                 kind: "microphone",
                 icon: "mic.fill",
                 title: "Microphone",
-                description: "To capture your voice. If macOS has not asked yet, this shows its prompt now."
+                description: "To hear your voice when you dictate."
             )
 
             permissionCard(
                 kind: "accessibility",
                 icon: "keyboard.fill",
                 title: "Accessibility",
-                description: "To notice the trigger key in any app, read selected text, and paste. This asks for access for the Local Whisper service."
+                description: "To notice the trigger key in any app, read selected text, and paste. macOS opens System Settings: turn on Local Whisper there."
             )
 
             InlineNotice(
                 kind: .info,
-                text: "If a permission was denied before, macOS opens the matching System Settings page instead of asking again. Turn Local Whisper on there, then come back."
+                text: "Said no before, or the switch is on and nothing happens? Press the button and macOS asks again."
             )
         }
     }
@@ -325,7 +319,7 @@ struct OnboardingView: View {
                     title: appState.connectionState == .connected ? "Background service is running" : "Background service is not running",
                     detail: appState.connectionState == .connected
                         ? "The menu bar icon is your status light."
-                        : "Use Start in the Local Whisper menu, or run wh start in Terminal."
+                        : "Use Start in the Local Whisper menu, or run lw start in Terminal."
                 )
                 checklistRow(
                     index: 1,
@@ -499,12 +493,11 @@ struct OnboardingView: View {
                     .foregroundStyle(Theme.TextColor.secondary)
                     .fixedSize(horizontal: false, vertical: true)
                 HStack(spacing: Theme.Spacing.s) {
-                    Button(appState.permissionState(kind) == "granted" ? "Check again" : "Request \(title) Access") {
+                    Button(appState.permissionState(kind) == "granted" ? "Check again" : "Allow \(title)…") {
                         appState.requestPermission(kind)
                     }
                     .buttonStyle(.ink)
                     .controlSize(.small)
-                    .disabled(appState.connectionState != .connected)
                     permissionResult(kind)
                 }
                 .padding(.top, Theme.Spacing.xs)
@@ -525,7 +518,7 @@ struct OnboardingView: View {
             }
             .accessibilityElement(children: .combine)
         case "denied":
-            Label("Not allowed. Turn it on in System Settings.", systemImage: "exclamationmark.circle")
+            Label("Not allowed yet", systemImage: "exclamationmark.circle")
                 .font(Theme.Typography.captionEmphasized)
                 .foregroundStyle(Theme.Tone.danger.color)
                 .fixedSize(horizontal: false, vertical: true)

@@ -12,6 +12,10 @@ enum AppDirectories {
     static let whisper: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper")
     /// The IPC socket and config never move with backup.directory.
     static let ipcSocket: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/ipc.sock")
+    /// Folder of the engine this app runs, written by `lw start`.
+    static let runtime: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/runtime")
+    /// What the engine printed when it could not write its own log.
+    static let engineErrors: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/service.err.log")
     static let config: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/config.toml")
     /// Hugging Face cache the service downloads MLX models and Kokoro into.
     static let models: String = (NSHomeDirectory() as NSString).appendingPathComponent(".whisper/models")

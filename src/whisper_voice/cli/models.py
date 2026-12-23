@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
-"""`wh models`: see where every model lives, download one, remove one."""
+"""`lw models`: see where every model lives, download one, remove one."""
 
 import sys
 import threading
@@ -234,7 +234,7 @@ def _show() -> None:
             print(f"  {C_CYAN}remote{C_RESET}  {cfg.remote.model or '(no model set)'}{mark}")
             print(f"          {endpoint.location_label}  {C_DIM}{endpoint.host}{C_RESET}")
     print()
-    print(f"  {C_DIM}wh models download <name>   wh models remove <name>   wh remote{C_RESET}")
+    print(f"  {C_DIM}lw models download <name>   lw models remove <name>   lw remote{C_RESET}")
     print()
 
 
@@ -265,15 +265,15 @@ def cmd_models(args: list) -> None:
     sub, rest = args[0], args[1:]
 
     if sub in ("-h", "--help", "help"):
-        print("Usage: wh models [download <name> | remove <name>]")
+        print("Usage: lw models [download <name> | remove <name>]")
         return
 
     if sub in ("download", "remove") and len(rest) != 1:
-        print(f"{C_RED}Usage: wh models {sub} <name>{C_RESET}", file=sys.stderr)
+        print(f"{C_RED}Usage: lw models {sub} <name>{C_RESET}", file=sys.stderr)
         sys.exit(1)
 
     if sub not in ("download", "remove"):
-        print(f"{C_RED}Unknown: wh models {sub}{C_RESET}", file=sys.stderr)
+        print(f"{C_RED}Unknown: lw models {sub}{C_RESET}", file=sys.stderr)
         sys.exit(1)
 
     row = _find(rest[0])

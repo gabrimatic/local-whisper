@@ -10,7 +10,7 @@ You need:
 * Apple Silicon
 * Microphone permission
 * Accessibility permission
-* macOS 26 or later for the menu bar app. On earlier macOS the background service runs headless.
+* macOS 26 or later for the app. On earlier macOS the engine runs without it (`brew services start local-whisper`).
 * Network access during setup for packages and model downloads
 
 After setup, dictation runs on your Mac. Audio leaves the Mac only if you set up and select the [remote server](/product/engines#remote-server) engine.
@@ -27,7 +27,7 @@ Manual Homebrew setup:
 
 ```bash
 brew install gabrimatic/local-whisper/local-whisper
-wh setup
+lw setup
 ```
 
 From source, unchanged and for your own use:
@@ -38,22 +38,22 @@ cd local-whisper
 ./setup.sh
 ```
 
-The Homebrew path installs Local Whisper, downloads and warms the default Parakeet-TDT v3 model, checks macOS permissions, and starts the background service. Source setup builds what is not released yet. Other models download from Settings or `wh engine` when selected, with progress, cancel, and resume; dictation keeps working on the current engine meanwhile.
+The Homebrew path installs Local Whisper, downloads the default Parakeet-TDT v3 model, puts the app into Applications, and opens it. The app asks for Microphone and Accessibility under its own name and opens at login. Source setup builds what is not released yet. Other models download from Settings or `lw engine` when selected, with progress, cancel, and resume; dictation keeps working on the current engine meanwhile.
 
 See [Installation](/reference/installation) for permissions, updates, and uninstall details.
 
 ## Service controls
 
-Local Whisper runs as one background service. If you close it, update it, or it stops responding, use:
+Local Whisper is one app in your menu bar. Open it from Applications, or use:
 
 ```bash
-wh status    # Check whether Local Whisper is running
-wh start     # Start it again
-wh stop      # Stop it
-wh restart   # Stop and start cleanly
-wh log       # Open the live service log
-wh doctor    # Check install, permissions, models, and service health
-wh update    # Update Local Whisper, prepare models, rebuild the menu app, and restart
+lw status    # Check whether Local Whisper is running
+lw start     # Start it again
+lw stop      # Stop it
+lw restart   # Stop and start cleanly
+lw log       # Open the live service log
+lw doctor    # Check install, permissions, models, and service health
+lw update    # Update Local Whisper, prepare models, and restart
 ```
 
 Only one service can run at a time. Homebrew and source installs share the same service lock, so another Terminal or install path cannot start a second running service.
@@ -74,12 +74,12 @@ Double-tap recordings go to the clipboard by default. Hold-to-record recordings 
 ## Check the service
 
 ```bash
-wh status
-wh doctor
-wh log
+lw status
+lw doctor
+lw log
 ```
 
-Use `wh doctor --fix` only when you want Local Whisper to repair install, permission, or service issues automatically.
+Use `lw doctor --fix` only when you want Local Whisper to repair install, permission, or service issues automatically.
 
 ## Next steps
 

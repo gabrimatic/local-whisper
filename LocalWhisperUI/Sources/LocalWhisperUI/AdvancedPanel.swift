@@ -215,9 +215,9 @@ struct AdvancedPanel: View {
                         Label("Open service log", systemImage: "doc.plaintext")
                     }
                     Button {
-                        runWhInTerminal("doctor")
+                        runInTerminal("doctor")
                     } label: {
-                        Label("Run wh doctor", systemImage: "stethoscope")
+                        Label("Run lw doctor", systemImage: "stethoscope")
                     }
                 }
 
@@ -235,20 +235,20 @@ struct AdvancedPanel: View {
 
     /// Opens Terminal with a small command file. Terminal runs .command files
     /// on open, which needs no Apple Events permission.
-    private func runWhInTerminal(_ command: String) {
+    private func runInTerminal(_ command: String) {
         doctorError = nil
         let file = FileManager.default.temporaryDirectory
             .appendingPathComponent("local-whisper-\(command).command")
-        let script = "#!/bin/zsh -l\nwh \(command)\n"
+        let script = "#!/bin/zsh -l\nlw \(command)\n"
         do {
             try script.write(to: file, atomically: true, encoding: .utf8)
             try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: file.path)
         } catch {
-            doctorError = "Could not prepare the command. Open Terminal and run wh \(command)."
+            doctorError = "Could not prepare the command. Open Terminal and run lw \(command)."
             return
         }
         guard let terminal = NSWorkspace.shared.urlForApplication(withBundleIdentifier: "com.apple.Terminal") else {
-            doctorError = "Terminal was not found. Run wh \(command) in your terminal app."
+            doctorError = "Terminal was not found. Run lw \(command) in your terminal app."
             return
         }
         let configuration = NSWorkspace.OpenConfiguration()
@@ -256,7 +256,7 @@ struct AdvancedPanel: View {
         NSWorkspace.shared.open([file], withApplicationAt: terminal, configuration: configuration) { _, error in
             guard error != nil else { return }
             Task { @MainActor in
-                doctorError = "Terminal did not open. Run wh \(command) in your terminal app."
+                doctorError = "Terminal did not open. Run lw \(command) in your terminal app."
             }
         }
     }
@@ -277,20 +277,18 @@ private struct PermissionRow: View {
             Button {
                 appState.requestPermission(kind)
             } label: {
-                Label(appState.permissionState(kind) == "granted" ? "Check again" : "Request access", systemImage: icon)
+                Label(appState.permissionState(kind) == "granted" ? "Check again" : "Allow…", systemImage: icon)
             }
-            .disabled(appState.connectionState != .connected)
-            .accessibilityLabel("Request \(title.lowercased()) access")
+            .accessibilityLabel("Allow \(title.lowercased())")
         }
     }
 
     private var stateText: String {
-        if appState.connectionState != .connected { return "Start the service to check this." }
-        if appState.awaitingPermissionKind == kind { return "Waiting for macOS…" }
+        if appState.awaitingPermissionKind == kind { return "Turn on Local Whisper in the window macOS opened." }
         switch appState.permissionState(kind) {
         case "granted": return "Allowed."
-        case "denied": return "Not allowed. Turn on Local Whisper in System Settings, Privacy & Security, \(title)."
-        default: return "Not decided yet. Request access to see the macOS prompt."
+        case "denied": return "Not allowed. Press Allow and macOS asks again."
+        default: return "macOS has not asked yet."
         }
     }
 }

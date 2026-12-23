@@ -111,7 +111,7 @@ class KokoroTTSProvider(TTSProvider):
             if any(path is None for path in paths):
                 self.last_error = (
                     f"The {self.label} is not on this Mac yet. "
-                    f"Download it with: wh models download {self.provider_id}"
+                    f"Download it with: lw models download {self.provider_id}"
                 )
                 log(self.last_error, "ERR")
                 return False
@@ -130,7 +130,7 @@ class KokoroTTSProvider(TTSProvider):
                 log(f"{self.display_name} model loaded", "OK")
                 return True
             except ImportError as e:
-                self.last_error = f"The {self.display_name} runtime is not installed ({e.name}). Repair the install with: wh doctor --fix"
+                self.last_error = f"The {self.display_name} runtime is not installed ({e.name}). Repair the install with: lw doctor --fix"
                 log(self.last_error, "ERR")
                 return False
             except Exception as e:

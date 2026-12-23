@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- lw build copies this into the app and fills in the version. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleExecutable</key>
+    <string>Local Whisper</string>
+    <key>CFBundleIdentifier</key>
+    <string>com.local-whisper.ui</string>
+    <key>CFBundleName</key>
+    <string>Local Whisper</string>
+    <key>CFBundleDisplayName</key>
+    <string>Local Whisper</string>
+    <key>CFBundleVersion</key>
+    <string>VERSION</string>
+    <key>CFBundleShortVersionString</key>
+    <string>VERSION</string>
+    <key>CFBundlePackageType</key>
+    <string>APPL</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
+    <key>CFBundleIconName</key>
+    <string>AppIcon</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright © 2025-2026 Soroush Yousefpour. All rights reserved.</string>
+    <key>LSMinimumSystemVersion</key>
+    <string>26.0</string>
+    <key>LSApplicationCategoryType</key>
+    <string>public.app-category.productivity</string>
+    <key>LSUIElement</key>
+    <true/>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>Local Whisper listens while you record and turns your voice into text.</string>
+    <key>NSSpeechRecognitionUsageDescription</key>
+    <string>Local Whisper uses Apple's on-device SpeechTranscriber when you select the Apple speech model.</string>
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>Local Whisper checks grammar and transcription servers you set up on your own network.</string>
+</dict>
+</plist>

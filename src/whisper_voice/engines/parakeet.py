@@ -82,7 +82,7 @@ class ParakeetEngine(TranscriptionEngine):
             from parakeet_mlx import from_pretrained
             self._model = from_pretrained(str(model_path))
         except ImportError:
-            self.last_error = "The Parakeet runtime is not installed. Run: wh doctor --fix"
+            self.last_error = "The Parakeet runtime is not installed. Run: lw doctor --fix"
             log(self.last_error, "ERR")
             return False
         except Exception as e:

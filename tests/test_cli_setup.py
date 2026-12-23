@@ -3,29 +3,29 @@
 """CLI setup behavior."""
 
 from pathlib import Path
-from types import SimpleNamespace
 
 from whisper_voice.cli import lifecycle
 
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_homebrew_start_uses_brew_services_without_existing_plist(monkeypatch, capsys):
-    """Homebrew installs should create/start the service through brew services."""
+def test_start_opens_the_app_and_clears_old_login_entries(monkeypatch, tmp_path, capsys):
+    """Every install starts through the app, so macOS sees one Local Whisper."""
     calls = []
+    app = tmp_path / "Local Whisper.app"
 
-    def fake_run(cmd, capture_output=False):
-        calls.append((cmd, capture_output))
-        return SimpleNamespace(returncode=0, stderr=b"")
-
-    monkeypatch.setattr(lifecycle, "get_install_method", lambda: lifecycle.INSTALL_BREW)
     monkeypatch.setattr(lifecycle, "_is_running", lambda: (False, None))
-    monkeypatch.setattr(lifecycle.subprocess, "run", fake_run)
+    monkeypatch.setattr(lifecycle, "_find_pids", lambda: [])
+    monkeypatch.setattr(lifecycle, "install_app", lambda: app)
+    monkeypatch.setattr(lifecycle, "quit_app", lambda: calls.append("quit old"))
+    monkeypatch.setattr(lifecycle, "remove_old_login_entries", lambda: calls.append("remove old entries"))
+    monkeypatch.setattr(lifecycle, "record_runtime", lambda: calls.append("record runtime"))
+    monkeypatch.setattr(lifecycle, "open_app", lambda path: calls.append(path))
 
-    lifecycle.cmd_start()
+    assert lifecycle.cmd_start()
 
-    assert calls == [(["brew", "services", "start", "local-whisper"], True)]
-    assert "via brew services" in capsys.readouterr().out
+    assert calls == ["quit old", "remove old entries", "record runtime", app]
+    assert "Started" in capsys.readouterr().out
 
 
 def test_source_setup_bounds_spacy_download_but_not_model_downloads():
@@ -55,6 +55,6 @@ def test_source_setup_uses_configured_qwen_model_for_download_and_warmup():
         line for line in setup.splitlines()
         if "_prepare_models" in line and not line.lstrip().startswith("#")
     ]
-    assert prepare_lines, "setup.sh must prepare models through `wh _prepare_models`"
+    assert prepare_lines, "setup.sh must prepare models through `lw _prepare_models`"
     assert all("run_with_timeout" not in line for line in prepare_lines)
     assert "from_pretrained(" not in setup

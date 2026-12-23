@@ -7,7 +7,7 @@ Privacy is a core constraint, not a feature toggle.
 - **Audio and transcript processing stays on your Mac by default.** Recording, transcription, grammar correction, and text-to-speech run on-device or on this Mac out of the box.
 - **Audio leaves the Mac only when you choose it.** The remote transcription engine is the only path that can send audio off the Mac. It is never the default and never an automatic fallback, and it uploads recordings only after you set up a server that is not on the Mac and select the engine.
 - **Grammar servers go where you point them.** Ollama and LM Studio use this Mac by default. If you set an address on another machine, transcript text goes there: `http://` for private-network addresses, `https://` for internet hosts.
-- **Setup can use the network.** Setup, model downloads, `wh update`, and `wh doctor --fix` can fetch packages, models, or repository updates.
+- **Setup can use the network.** Setup, model downloads, `lw update`, and `lw doctor --fix` can fetch packages, models, or repository updates.
 - **No telemetry or analytics.** Local Whisper does not send usage analytics and needs no account.
 - **Recordings stay on disk.** Recordings save to `~/.whisper/`. The app uploads a recording only to the remote server you selected.
 - **Local service boundaries.** WhisperKit uses localhost port 50060 when selected, Ollama uses 11434, and LM Studio uses 1234 by default.

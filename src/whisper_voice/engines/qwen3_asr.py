@@ -77,7 +77,7 @@ class Qwen3ASREngine(TranscriptionEngine):
 
             self._model = load_model(str(model_path), model_type="qwen3_asr")
         except ImportError:
-            self.last_error = "The Qwen3-ASR runtime is not installed. Run: wh doctor --fix"
+            self.last_error = "The Qwen3-ASR runtime is not installed. Run: lw doctor --fix"
             log(self.last_error, "ERR")
             return False
         except Exception as e:

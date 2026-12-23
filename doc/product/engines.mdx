@@ -3,7 +3,7 @@ title: "Transcription engines"
 description: "Choose and configure Parakeet-TDT v3, Qwen3-ASR, the Model library, Apple SpeechTranscriber, WhisperKit, or a remote server."
 ---
 
-Transcription engines are selected by `transcription.engine` in `~/.whisper/config.toml`, the macOS Settings app, the menu bar, or `wh engine <name>`.
+Transcription engines are selected by `transcription.engine` in `~/.whisper/config.toml`, the macOS Settings app, the menu bar, or `lw engine <name>`.
 
 Engines are registered in `src/whisper_voice/engines/__init__.py`. Non-selected engines must stay lazy and must not load weights at startup.
 
@@ -16,7 +16,7 @@ Engines are registered in `src/whisper_voice/engines/__init__.py`. Non-selected 
 | WhisperKit | `whisperkit` | This Mac, local server on port 50060 | 99 languages |
 | Remote server | `remote` | The server you set up | Depends on the server's model |
 
-Every engine card, the menu bar, and `wh models` say where the model runs: This Mac, Local network, or Internet. Only the remote engine can be anywhere other than This Mac.
+Every engine card, the menu bar, and `lw models` say where the model runs: This Mac, Local network, or Internet. Only the remote engine can be anywhere other than This Mac.
 
 For Persian and other languages outside the European set, use Whisper large-v3 turbo from the [Model library](#model-library) (in process), Qwen3-ASR, or WhisperKit.
 
@@ -38,7 +38,7 @@ Parakeet-TDT v3 is the default: the fast choice for English and 24 European lang
 
 Qwen3-ASR runs in-process through a community-maintained MLX conversion and runtime, not Qwen's official PyTorch stack. It uses model-side language detection and supports long audio through a large internal chunk duration.
 
-The `mlx-community/Qwen3-ASR-1.7B-bf16` variant is the higher-quality default. Choose `mlx-community/Qwen3-ASR-0.6B-bf16` when lower memory use and latency matter more than maximum recognition quality. Settings and `wh config` expose both variants; the selected snapshot downloads before the engine switches and then runs locally.
+The `mlx-community/Qwen3-ASR-1.7B-bf16` variant is the higher-quality default. Choose `mlx-community/Qwen3-ASR-0.6B-bf16` when lower memory use and latency matter more than maximum recognition quality. Settings and `lw config` expose both variants; the selected snapshot downloads before the engine switches and then runs locally.
 
 Both catalog models declare contextual-prompting support. When Vocabulary and
 `qwen3_asr.use_vocabulary` are enabled, Local Whisper builds a prompt from each
@@ -72,8 +72,8 @@ The Model library (`mlx`) runs more on-device models in process through the MLX 
 Switch from Settings, which lists each model with its size, or from the CLI:
 
 ```bash
-wh engine mlx                          # the model set in mlx.model
-wh engine mlx whisper-large-v3-turbo   # choose a model and switch
+lw engine mlx                          # the model set in mlx.model
+lw engine mlx whisper-large-v3-turbo   # choose a model and switch
 ```
 
 `mlx.model` also takes any Hugging Face repo id of an MLX speech-to-text model, or the path of a folder that holds one. Those models get no size estimate and no per-model options.
@@ -101,16 +101,16 @@ Apple manages language assets through `AssetInventory`. Local Whisper reports wh
 
 ## WhisperKit
 
-WhisperKit runs Whisper Core ML models through `whisperkit-cli serve`, a small server on this Mac at `localhost:50060`.
+WhisperKit runs Whisper Core ML models through `whisperkit-cli serve`, a server on this Mac at `localhost:50060`.
 
 Install the CLI, then switch:
 
 ```bash
 brew install whisperkit-cli
-wh engine whisperkit
+lw engine whisperkit
 ```
 
-If the CLI goes missing while WhisperKit is the selected engine, `wh doctor --fix` installs it again.
+If the CLI goes missing while WhisperKit is the selected engine, `lw doctor --fix` installs it again.
 
 Local Whisper downloads the selected model from `argmaxinc/whisperkit-coreml` into `~/.whisper/models`, with the same progress, cancel, and resume as every other model. A complete copy under `~/Documents/huggingface` from an earlier version is used as it is. If a WhisperKit server is already running on the port, Local Whisper uses it, with whatever model that server loaded.
 
@@ -143,13 +143,13 @@ This is the only engine that can send audio off the Mac. It is never the default
 Set it up from Settings -> Transcription, or from the CLI:
 
 ```bash
-wh remote preset groq                  # or: wh remote set <url> <model>
-wh remote key                          # paste the key when asked (hidden)
-wh remote test                         # check the connection and list models
-wh remote use                          # switch dictation to the remote server
+lw remote preset groq                  # or: lw remote set <url> <model>
+lw remote key                          # paste the key when asked (hidden)
+lw remote test                         # check the connection and list models
+lw remote use                          # switch dictation to the remote server
 ```
 
-`wh remote use` (same as `wh engine remote`) checks the connection first and refuses the switch if the check fails.
+`lw remote use` (same as `lw engine remote`) checks the connection first and refuses the switch if the check fails.
 
 ### Address rules
 
@@ -165,7 +165,7 @@ wh remote use                          # switch dictation to the remote server
 
 The key is stored in the macOS login Keychain (service `com.local-whisper.remote`), one entry per server address. It is never written to `config.toml`, never logged, and never passed on a command line. A key saved for one server is not sent to another.
 
-`wh remote key` asks for the key with hidden input, or reads one line from stdin when piped. It refuses a key passed as an argument. `wh remote key --clear` removes the key for the current server.
+`lw remote key` asks for the key with hidden input, or reads one line from stdin when piped. It refuses a key passed as an argument. `lw remote key --clear` removes the key for the current server.
 
 `LOCAL_WHISPER_REMOTE_API_KEY` is read only when the Keychain has no key for that server. It is meant for headless or scripted setups.
 
@@ -206,12 +206,12 @@ Models load from the files on disk. When the model is already downloaded, starti
 If the engine cannot start (model missing, load failed, server unreachable), the service stays up, shows the reason in the menu and Settings, and tries again on the next dictation or when you press Download or Try again.
 
 ```bash
-wh models                              # every model: state, size, location
-wh models download fluid-speech-pro    # download one
-wh models remove qwen3_asr             # remove one
+lw models                              # every model: state, size, location
+lw models download fluid-speech-pro    # download one
+lw models remove qwen3_asr             # remove one
 ```
 
-`wh models remove` refuses the model in use and never deletes a folder you pointed a model setting at.
+`lw models remove` refuses the model in use and never deletes a folder you pointed a model setting at.
 
 ## Adding an engine
 

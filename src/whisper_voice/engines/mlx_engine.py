@@ -129,7 +129,7 @@ class MLXEngine(TranscriptionEngine):
         try:
             self._on_worker(self._load, str(path))
         except ImportError:
-            return self._fail("The MLX audio runtime is not installed. Run: wh doctor --fix")
+            return self._fail("The MLX audio runtime is not installed. Run: lw doctor --fix")
         except Exception as exc:
             return self._fail(f"{spec.label} could not be loaded: {exc}")
         log(f"{spec.label} loaded in {time.monotonic() - started:.1f}s", "INFO")

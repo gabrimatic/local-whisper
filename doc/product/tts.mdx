@@ -11,7 +11,7 @@ Text-to-speech runs in process after install and does not require a local TTS se
 | Phonon 31M (Gradium) | `phonon` | 42 English voices (American, British, characters) | about 110 MB | Starts speaking at once and uses the least memory. Fixed speed. Apache 2.0. Runs on Gradium's `ptts` runtime. |
 | Ming-3.0 TTS 0.5B (inclusionAI) | `ming` | 5 English voices (American, British) | about 3 GB | The most natural voice. Fixed speed. MIT. Runs on mlx-audio. |
 
-Pick the voice model and voice in Settings -> Voice or with `wh config`. A new voice model downloads and loads right away, with progress. `wh whisper --voices` lists the voices of the model in use.
+Pick the voice model and voice in Settings -> Voice or with `lw config`. A new voice model downloads and loads right away, with progress. `lw whisper --voices` lists the voices of the model in use.
 
 Turn it on from the menu bar or Settings -> Voice. The first enable downloads the voice model in use with the shared model downloader. If text-to-speech is on and the voice is missing when the service starts, it downloads then.
 
@@ -22,12 +22,12 @@ Settings -> Voice shows the voice's download size, then progress with Cancel, an
 | Surface | Command |
 | --- | --- |
 | Keyboard | Select text and press `Option+T`. Press `Option+T` again, Esc, or start recording to stop. |
-| CLI | `wh whisper "text"` |
-| CLI with voice and speed | `wh whisper --voice af_bella --speed 1.2 "text"` |
-| CLI to a WAV file | `wh whisper --output reply.wav "text"` |
-| CLI to stdout | `wh whisper --output - "text" > reply.wav` |
-| List voices | `wh whisper --voices` |
-| stdin | `echo "hello" \| wh whisper` |
+| CLI | `lw whisper "text"` |
+| CLI with voice and speed | `lw whisper --voice af_bella --speed 1.2 "text"` |
+| CLI to a WAV file | `lw whisper --output reply.wav "text"` |
+| CLI to stdout | `lw whisper --output - "text" > reply.wav` |
+| List voices | `lw whisper --voices` |
+| stdin | `echo "hello" \| lw whisper` |
 
 The overlay shows generation and speaking states.
 
@@ -50,11 +50,11 @@ The file is written whole or not at all, and an existing file is replaced.
 
 ## Errors
 
-Every failed `wh whisper` exits non-zero with one line on stderr: service not running, text-to-speech off, voice not downloaded, unknown voice, speed out of range, text with no words, or an output path that cannot be written. Ctrl+C exits 130 and writes nothing.
+Every failed `lw whisper` exits non-zero with one line on stderr: service not running, text-to-speech off, voice not downloaded, unknown voice, speed out of range, text with no words, or an output path that cannot be written. Ctrl+C exits 130 and writes nothing.
 
 ## Voices
 
-The default is Heart (`af_heart`), the only voice Kokoro grades A: warm, natural American English. `wh whisper --voices` lists every voice on this Mac with its language and marks the default, the most natural voices, and the one in use.
+The default is Heart (`af_heart`), the only voice Kokoro grades A: warm, natural American English. `lw whisper --voices` lists every voice on this Mac with its language and marks the default, the most natural voices, and the one in use.
 
 | Voice | ID | Type | Kokoro grade |
 | --- | --- | --- | --- |

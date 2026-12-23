@@ -72,10 +72,13 @@ final class AppState {
     /// Single models being removed, keyed "engine/model".
     private(set) var removingModels: Set<String> = []
 
-    /// Permission state reported by the service, which holds the grants.
+    /// What macOS allows this app. The engine runs as its child and shares it.
     private(set) var permissions: PermissionsStatus?
-    /// A permission request is waiting for the service's next report.
+    /// A permission macOS was just asked for.
     private(set) var awaitingPermissionKind: String?
+    private var permissionCheck: Task<Void, Never>?
+    /// Counts up when the app is opened while it already runs.
+    var openRequests = 0
 
     /// Settings panel another surface wants shown next.
     var settingsRequest: SettingsSection?
@@ -155,8 +158,9 @@ final class AppState {
             }
 
         case .permissionsStatus(let status):
-            self.permissions = status
-            awaitingPermissionKind = nil
+            // The app reads its own permissions. Only the debug launches that
+            // run beside the real app show what the service reports.
+            if LaunchFlags.isDebugLaunch { self.permissions = status }
 
         case .connectionChanged(let state):
             self.connectionState = state
@@ -176,7 +180,6 @@ final class AppState {
                 finishPendingSwitch()
                 serviceSwitchingTo = nil
                 queuedEngineSwitch = nil
-                awaitingPermissionKind = nil
                 removingEngines = []
                 removingModels = []
             case .connecting:
@@ -521,11 +524,38 @@ final class AppState {
 
     // MARK: - Permissions
 
-    /// The service shows the macOS prompt (or opens System Settings) and then
-    /// sends a fresh permissions_status.
+    /// Shows the macOS prompt for one permission.
     func requestPermission(_ kind: String) {
+        guard let permission = Permission(rawValue: kind) else { return }
         awaitingPermissionKind = kind
-        ipcClient?.sendAction("request_\(kind)_permission")
+        permission.ask { [weak self] in self?.refreshPermissions() }
+    }
+
+    /// Reads what macOS allows right now. While something is missing this
+    /// looks again every moment, so a switch flipped in System Settings
+    /// counts at once and nobody has to restart anything.
+    func refreshPermissions() {
+        let now = PermissionsStatus(
+            microphone: Permission.microphone.state,
+            accessibility: Permission.accessibility.state
+        )
+        let before = permissions
+        if now != before { permissions = now }
+        if let kind = awaitingPermissionKind, permissionState(kind) != nil,
+           kind == "microphone" || now.accessibility == "granted" {
+            awaitingPermissionKind = nil
+        }
+        // The engine sets up its keys and microphone once, when it starts.
+        if let before, now != before, now.accessibility == "granted",
+           now.microphone == "granted" || before.accessibility != "granted" {
+            EngineHost.shared.restart()
+        }
+        permissionCheck?.cancel()
+        guard now.microphone != "granted" || now.accessibility != "granted" else { return }
+        permissionCheck = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(1500))
+            if !Task.isCancelled { self?.refreshPermissions() }
+        }
     }
 
     /// "granted", "denied" or nil when not known yet.
@@ -537,47 +567,31 @@ final class AppState {
 
     // MARK: - Service start
 
-    /// Runs `wh start` through a login shell so Homebrew and venv installs
-    /// both resolve, then waits for the connection. Says why when it fails.
+    /// Starts the voice engine. `serviceStartState` says how it went.
     func startService() {
         if case .starting = serviceStartState { return }
-        serviceStartState = .starting
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/bin/zsh")
-        process.arguments = ["-l", "-c", "command wh start"]
-        process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
-        process.terminationHandler = { [weak self] finished in
-            let status = finished.terminationStatus
-            Task { @MainActor in self?.serviceStartCommandFinished(status: status) }
-        }
         do {
-            try process.run()
+            try EngineHost.shared.start()
         } catch {
-            serviceStartState = .failed("Could not run the start command. Open Terminal and run wh start.")
-            return
-        }
-        startWatchdog?.cancel()
-        startWatchdog = Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(25))
-            guard let self, !Task.isCancelled, self.connectionState != .connected,
-                  self.serviceStartState == .starting else { return }
-            self.serviceStartState = .failed("The service did not start. Open Terminal and run wh start to see why.")
+            engineFailed((error as? EngineHost.Failure)?.message ?? error.localizedDescription)
         }
     }
 
-    private func serviceStartCommandFinished(status: Int32) {
-        guard serviceStartState == .starting, connectionState != .connected else { return }
-        switch status {
-        case 0:
-            break
-        case 127:
-            startWatchdog?.cancel()
-            serviceStartState = .failed("The wh command was not found. Run setup again, or start the service from Terminal.")
-        default:
-            startWatchdog?.cancel()
-            serviceStartState = .failed("wh start failed. Open Terminal and run wh start to see why.")
+    /// The engine is on its way up; the connection follows in a moment.
+    func engineIsStarting() {
+        serviceStartState = .starting
+        startWatchdog?.cancel()
+        startWatchdog = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .seconds(45))
+            guard let self, !Task.isCancelled, self.connectionState != .connected,
+                  self.serviceStartState == .starting else { return }
+            self.engineFailed("The voice engine did not answer. Run lw log in Terminal to see why.")
         }
+    }
+
+    func engineFailed(_ reason: String) {
+        startWatchdog?.cancel()
+        serviceStartState = .failed(reason)
     }
 
     // MARK: - Notifications
@@ -645,9 +659,11 @@ final class AppState {
     // MARK: - Menu bar
 
     var menuBarLook: MenuBarMark.Look {
+        if connectionState != .connected, serviceStartState == .starting { return .working }
         if connectionState == .disconnected { return .offline }
         switch phase {
         case .idle:
+            if missingPermission != nil { return .problem }
             if isEngineOperationInFlight { return .working }
             return activeEngineProblem == nil ? .idle : .problem
         case .recording: return .recording
@@ -660,10 +676,12 @@ final class AppState {
 
     /// What VoiceOver says for the menu bar item.
     var menuBarAccessibilityLabel: String {
+        if connectionState != .connected, serviceStartState == .starting { return "Local Whisper, starting" }
         if connectionState == .disconnected { return "Local Whisper, service not running" }
         if connectionState == .connecting { return "Local Whisper, connecting" }
         switch phase {
         case .idle:
+            if let missingPermission { return "Local Whisper, needs \(missingPermission.title) access" }
             if let id = switchingEngineID { return "Local Whisper, switching to \(targetName(id))" }
             if isEngineOperationInFlight { return "Local Whisper, downloading a model" }
             return activeEngineProblem == nil ? "Local Whisper, ready" : "Local Whisper, the speech engine needs attention"

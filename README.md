@@ -57,7 +57,7 @@ Local Whisper is speech-to-text for the places you already type. Start recording
 
 ## macOS Quick Start
 
-Requirements: **Apple Silicon**, Microphone permission, and Accessibility permission. The Swift menu bar app requires macOS 26 or later; on earlier macOS the background service runs headless.
+Requirements: **Apple Silicon**, Microphone permission, and Accessibility permission. The app requires macOS 26 or later; on earlier macOS the engine runs without it (`brew services start local-whisper`).
 
 Recommended setup:
 
@@ -69,10 +69,10 @@ Manual Homebrew setup:
 
 ```bash
 brew install gabrimatic/local-whisper/local-whisper
-wh setup
+lw setup
 ```
 
-The Homebrew path installs Local Whisper, downloads and warms the default Parakeet model, checks macOS permissions, starts the background service, and keeps updates simple.
+The Homebrew path installs Local Whisper, downloads the default Parakeet model, puts **Local Whisper** into Applications, and opens it. The app asks for Microphone and Accessibility under its own name and opens at login.
 
 From source, unchanged and for your own use:
 
@@ -82,21 +82,23 @@ cd local-whisper
 ./setup.sh
 ```
 
-The source setup script installs the exact dependency versions from `uv.lock` (it installs `uv` with Homebrew if needed), downloads the active transcription model (Parakeet by default) with the same downloader the app uses, builds the Swift UI, configures auto-start, and creates the `wh` alias. Other models download in Settings or with `wh engine` when you switch to them, with progress, cancel, and resume. Kokoro downloads when text-to-speech is enabled.
+The source setup script installs the exact dependency versions from `uv.lock` (it installs `uv` with Homebrew if needed), downloads the active transcription model (Parakeet by default) with the same downloader the app uses, builds the app, puts it into Applications, opens it, and creates the `lw` alias. Other models download in Settings or with `lw engine` when you switch to them, with progress, cancel, and resume. Kokoro downloads when text-to-speech is enabled.
 
 ### Service Controls
 
-Local Whisper runs as one background service. If you close it, update it, or it stops responding, these are the commands to use:
+Local Whisper is one app in your menu bar. Open it from Applications like any other, or use these commands:
 
 ```bash
-wh status    # Check whether Local Whisper is running
-wh start     # Start it again
-wh stop      # Stop it
-wh restart   # Stop and start cleanly
-wh log       # Open the live service log
-wh doctor    # Check install, permissions, models, and service health
-wh update    # Update Local Whisper, prepare models, rebuild the menu app, and restart
+lw status    # Check whether Local Whisper is running
+lw start     # Start it again
+lw stop      # Stop it
+lw restart   # Stop and start cleanly
+lw log       # Open the live service log
+lw doctor    # Check install, permissions, models, and service health
+lw update    # Update Local Whisper, prepare models, and restart
 ```
+
+`lw` is short for Local Whisper. It was called `wh` before 1.16, and `wh` still works.
 
 Only one service can run at a time. This is shared across Homebrew and source installs, so starting Local Whisper from another Terminal or another install path will not create a second running service.
 
@@ -116,7 +118,7 @@ Details: [Installation](https://gabrimatic.github.io/local-whisper/reference/ins
 ## Features
 
 - **Global dictation hotkey**: start recording from any app without focusing a Local Whisper window. Double-tap Right Option copies the final text by default; hold Right Option records until release and pastes the final text at the cursor.
-- **On-device transcription** via in-process MLX for Parakeet-TDT v3, Qwen3-ASR, and the Model library (Cohere Transcribe 2.0 and 2.0 Nano, Fluid Speech Pro, Whisper large-v3 turbo, Nemotron), Apple SpeechAnalyzer/SpeechTranscriber on supported macOS 26 hardware, or WhisperKit through a small server on this Mac.
+- **On-device transcription** via in-process MLX for Parakeet-TDT v3, Qwen3-ASR, and the Model library (Cohere Transcribe 2.0 and 2.0 Nano, Fluid Speech Pro, Whisper large-v3 turbo, Nemotron), Apple SpeechAnalyzer/SpeechTranscriber on supported macOS 26 hardware, or WhisperKit through a server on this Mac.
 - **Remote server, opt-in**: send recordings to a speech-to-text model on OpenAI, Groq, Mistral, or your own OpenAI-compatible server. Never the default, never a fallback; the API key stays in the macOS Keychain.
 - **Model downloads** through one downloader: size and free-space check first, progress, cancel, resume after a cancel, a dropped connection, or a restart, and checksum verification. Dictation keeps working while another model downloads.
 - **Grammar correction** via Apple Intelligence, Ollama, or LM Studio; optional. Ollama and LM Studio run on this Mac by default.
@@ -124,7 +126,7 @@ Details: [Installation](https://gabrimatic.github.io/local-whisper/reference/ins
 - **Text replacements** for spoken-to-corrected mappings.
 - **Audio processing**: VAD, silence trimming, noise reduction, normalization.
 - **Keyboard shortcuts** for proofreading, rewriting, and prompt engineering on selected text.
-- **CLI**: `wh whisper`, `wh listen`, `wh transcribe` for scripting and automation; `wh models` and `wh remote` for models and the remote server.
+- **CLI**: `lw whisper`, `lw listen`, `lw transcribe` for scripting and automation; `lw models` and `lw remote` for models and the remote server.
 - **Native macOS UI**: menu bar status/control, floating overlay, and settings window.
 - **Mobile app and keyboards**: iOS and Android include the Flutter app plus native keyboard surfaces. Mobile manages model packs, local history (latest 500 entries, not in backups), modes, settings, clipboard output, and setup replay. The Android keyboard inserts the latest transcript.
 - **Mobile models**: iPhone uses WhisperKit Large v3 Turbo or Apple SpeechTranscriber on supported iOS 26 hardware. Android uses sherpa-onnx with Parakeet-TDT 0.6B or Qwen3-ASR 0.6B for broader language coverage. These are on-device model packs; the remote server is a separate, opt-in choice with the same rules as the Mac.
@@ -156,7 +158,7 @@ Results replace the selection in place by default and are always copied to the c
 
 ## Transcription Engines
 
-Switch via Settings, the menu bar, `wh engine <name>`, or config. Settings shows whether each managed model is downloaded, partial, or missing. Downloads stay inside the Transcription panel with progress and a cancel button; the dictation overlay is reserved for recording, transcription, speech, and result states.
+Switch via Settings, the menu bar, `lw engine <name>`, or config. Settings shows whether each managed model is downloaded, partial, or missing. Downloads stay inside the Transcription panel with progress and a cancel button; the dictation overlay is reserved for recording, transcription, speech, and result states.
 
 | Engine | ID | Runs on | Languages |
 |--------|----|---------|-----------|
@@ -167,7 +169,7 @@ Switch via Settings, the menu bar, `wh engine <name>`, or config. Settings shows
 | WhisperKit | `whisperkit` | This Mac, local server on port 50060 | 99 languages |
 | Remote server | `remote` | The server you set up | Depends on the server's model |
 
-Every engine card, the menu bar, and `wh models` say where the model runs: This Mac, Local network, or Internet. For Persian and other languages outside the European set, use Whisper large-v3 turbo from the Model library (in process), Qwen3-ASR, or WhisperKit.
+Every engine card, the menu bar, and `lw models` say where the model runs: This Mac, Local network, or Internet. For Persian and other languages outside the European set, use Whisper large-v3 turbo from the Model library (in process), Qwen3-ASR, or WhisperKit.
 
 Dictation keeps working on the current engine while another model downloads; the switch happens when the new model is loaded, and a failed switch restores the previous engine and setting. If the engine cannot start (model missing, load failed, server unreachable), the service stays up, shows the reason in the menu bar and Settings, and tries again on the next dictation.
 
@@ -189,7 +191,7 @@ The fast default for English and 24 European languages. In-process via [parakeet
 
 ### Qwen3-ASR
 
-In-process via [mlx-audio](https://github.com/Blaizzy/mlx-audio). No local server. Native long-audio support, up to 20 minutes in a single pass. Qwen3-ASR detects language from the audio. Switch with `wh engine qwen3_asr`; choose a size in Settings or `wh config`, or run `wh engine qwen3_asr 1.7b` / `wh engine qwen3_asr 0.6b`.
+In-process via [mlx-audio](https://github.com/Blaizzy/mlx-audio). No local server. Native long-audio support, up to 20 minutes in a single pass. Qwen3-ASR detects language from the audio. Switch with `lw engine qwen3_asr`; choose a size in Settings or `lw config`, or run `lw engine qwen3_asr 1.7b` / `lw engine qwen3_asr 0.6b`.
 
 Local Whisper uses a community-maintained MLX conversion and runtime, not Qwen's official PyTorch stack. The default `mlx-community/Qwen3-ASR-1.7B-bf16` model provides higher quality. The `mlx-community/Qwen3-ASR-0.6B-bf16` option uses less memory and has lower latency, with a quality tradeoff. Both paths download once from Hugging Face and then run locally.
 
@@ -213,7 +215,7 @@ and never sent to a hosted service. Disable it with
 
 ### Model library
 
-More on-device models through the MLX audio runtime (`mlx-audio`), loaded only when you select this engine. Switch with `wh engine mlx [model]`, or pick a model in Settings, which lists each one with its size.
+More on-device models through the MLX audio runtime (`mlx-audio`), loaded only when you select this engine. Switch with `lw engine mlx [model]`, or pick a model in Settings, which lists each one with its size.
 
 | Model | ID | Languages | Download | Notes |
 |-------|----|-----------|----------|-------|
@@ -237,7 +239,7 @@ More on-device models through the MLX audio runtime (`mlx-audio`), loaded only w
 
 Apple's SpeechAnalyzer API runs its SpeechTranscriber module on-device on supported macOS 26 and iOS 26 hardware. Local Whisper uses the final `transcription` preset for completed recordings, requires an explicit locale, and supports long audio without a Local Whisper chunk limit. Apple downloads, updates, shares, and eventually removes the language asset; Local Whisper tracks the real `AssetInventory` state and only releases its own reservation.
 
-Switch with `wh engine apple_speech`. The current engine stays loaded until the selected language asset is ready.
+Switch with `lw engine apple_speech`. The current engine stays loaded until the selected language asset is ready.
 
 | Setting | Default | Notes |
 |---------|---------|-------|
@@ -246,7 +248,7 @@ Switch with `wh engine apple_speech`. The current engine stays loaded until the 
 
 ### WhisperKit
 
-Whisper on Apple Neural Engine via [Argmax](https://github.com/argmaxinc/WhisperKit), served by `whisperkit-cli` on this Mac at `localhost:50060`. Install the CLI with `brew install whisperkit-cli`, then switch with `wh engine whisperkit`.
+Whisper on Apple Neural Engine via [Argmax](https://github.com/argmaxinc/WhisperKit), served by `whisperkit-cli` on this Mac at `localhost:50060`. Install the CLI with `brew install whisperkit-cli`, then switch with `lw engine whisperkit`.
 
 Local Whisper downloads the selected Core ML model into `~/.whisper/models` with the same progress, cancel, and resume as other models; a complete copy under `~/Documents/huggingface` is used as it is. WhisperKit runs on this Mac only. For a WhisperKit server on another machine, use the remote server engine.
 
@@ -270,10 +272,10 @@ Sends each finished recording to a speech-to-text model hosted somewhere else: a
 | Your own server | Any server with that API | mlx-audio, vLLM, LocalAI, a WhisperKit server |
 
 ```bash
-wh remote preset groq     # or: wh remote set <url> <model>
-wh remote key             # saved in the macOS login Keychain (asks, hidden)
-wh remote test            # check the connection and list models
-wh remote use             # switch dictation to the remote server
+lw remote preset groq     # or: lw remote set <url> <model>
+lw remote key             # saved in the macOS login Keychain (asks, hidden)
+lw remote test            # check the connection and list models
+lw remote use             # switch dictation to the remote server
 ```
 
 - `https://` is required for internet hosts; `http://` works only for this Mac and private-network addresses. Redirects are refused and certificate checks cannot be turned off.
@@ -295,14 +297,14 @@ Three voice models, all in-process after install. No local server. Playback star
 | Phonon 31M (Gradium) | `phonon` | 42 English voices (American, British, characters) | about 110 MB | Starts speaking at once and uses the least memory. Fixed speed. Apache 2.0. Runs on Gradium's `ptts` runtime. |
 | Ming-3.0 TTS 0.5B (inclusionAI) | `ming` | 5 English voices (American, British) | about 3 GB | The most natural voice. Fixed speed. MIT. Runs on mlx-audio. |
 
-Pick the voice model and voice in Settings -> Voice or with `wh config`. A new voice model downloads and loads right away, with progress. `wh whisper --voices` lists the voices of the model in use.
+Pick the voice model and voice in Settings -> Voice or with `lw config`. A new voice model downloads and loads right away, with progress. `lw whisper --voices` lists the voices of the model in use.
 
 Toggle from the menu bar or Settings -> Voice. Turning it on downloads the voice model in use. Run `./setup.sh` while the toggle is on to pre-fetch the assets before the first speak. If the voice is missing when the service starts with text-to-speech on, it downloads then; until it is on disk, the shortcut shows "Voice not ready".
 
 Use it from the keyboard or CLI:
 
 - **⌥T** on selected text in any app. Press ⌥T again, Esc, or start a recording to stop.
-- **CLI:** `wh whisper "text"`, `wh whisper --voice af_bella "text"`, or pipe stdin with `echo "hello" | wh whisper`.
+- **CLI:** `lw whisper "text"`, `lw whisper --voice af_bella "text"`, or pipe stdin with `echo "hello" | lw whisper`.
 
 The overlay shows "Generating speech..." during synthesis, then "Speaking..." during playback. The shortcut is configurable via `tts.speak_shortcut` in config.
 
@@ -311,7 +313,7 @@ The overlay shows "Generating speech..." during synthesis, then "Speaking..." du
 `[kokoro_tts] speed` sets the speaking rate for the shortcut and the CLI: `1.0` is the voice's natural pace, `0.5` half speed, `2.0` double. A value outside 0.5 to 2.0 falls back to `1.0` with a warning. Override it per call:
 
 ```bash
-wh whisper --speed 1.2 "text"
+lw whisper --speed 1.2 "text"
 ```
 
 ### Write to a file
@@ -319,17 +321,17 @@ wh whisper --speed 1.2 "text"
 `--output` renders the speech without playing it, so another program can play it through its own audio engine:
 
 ```bash
-wh whisper --voice af_heart --speed 1.1 --output reply.wav "text"
-wh whisper --output - "text" > reply.wav   # - writes the WAV to stdout
+lw whisper --voice af_heart --speed 1.1 --output reply.wav "text"
+lw whisper --output - "text" > reply.wav   # - writes the WAV to stdout
 ```
 
 The WAV is 24 kHz (Kokoro's native rate), mono, 16-bit signed PCM. The file is written whole or not at all, and an existing file is replaced. `--output -` refuses to write to a terminal.
 
-Every failed `wh whisper` exits non-zero with one line on stderr: service not running, text-to-speech off, voice not downloaded, unknown voice, speed out of range, text with no words, or an output path that cannot be written. Ctrl+C exits 130 and writes nothing.
+Every failed `lw whisper` exits non-zero with one line on stderr: service not running, text-to-speech off, voice not downloaded, unknown voice, speed out of range, text with no words, or an output path that cannot be written. Ctrl+C exits 130 and writes nothing.
 
 ### Voices
 
-The default is Heart (`af_heart`), the only voice Kokoro grades A: warm, natural American English. List every voice on this Mac with `wh whisper --voices`.
+The default is Heart (`af_heart`), the only voice Kokoro grades A: warm, natural American English. List every voice on this Mac with `lw whisper --voices`.
 
 The most natural English voices, by Kokoro's own grade:
 
@@ -343,7 +345,7 @@ The most natural English voices, by Kokoro's own grade:
 | Fenrir | `am_fenrir` | American male | C+ |
 | George | `bm_george` | British male | C |
 
-Kokoro also ships Spanish, French, Hindi, Italian, and Brazilian Portuguese voices, which `wh whisper --voices` lists. Japanese and Mandarin voices need text packages this install does not include.
+Kokoro also ships Spanish, French, Hindi, Italian, and Brazilian Portuguese voices, which `lw whisper --voices` lists. Japanese and Mandarin voices need text packages this install does not include.
 
 ---
 
@@ -358,7 +360,7 @@ Grammar cleanup is optional. Pick a backend or keep transcription-only mode:
 | **LM Studio** | [LM Studio](https://lmstudio.ai) with a model loaded and the local server started | Works on any Mac |
 | **Disabled** | None | Transcription only |
 
-Switch from the menu bar, Settings, or `wh backend <name>`. The menu bar switch is instant; the CLI switch restarts the service.
+Switch from the menu bar, Settings, or `lw backend <name>`. The menu bar switch is instant; the CLI switch restarts the service.
 
 Ollama and LM Studio run on this Mac by default. To use a server on another machine, change its `url` and `check_url`: `http://` works for private-network addresses, and an internet host needs `https://`. Redirects are refused. Turning grammar on before the server is running keeps it on and connects when the server answers. If a grammar request fails, you get the raw transcription, the error carries the real HTTP status, and with notifications on, a "Grammar skipped" notification appears.
 
@@ -392,72 +394,72 @@ Note: Loading a model does **not** start the server. Start it from Developer tab
 
 ### CLI
 
-`wh` controls the service and local utilities:
+`lw` controls the service and local utilities:
 
 ```bash
-wh                  # Status and help
-wh status           # Service status, PID, grammar backend
-wh start            # Launch the service
-wh stop             # Stop the service
-wh restart          # Restart (rebuilds Swift UI if sources changed)
-wh build            # Rebuild Swift UI app
+lw                  # Status and help
+lw status           # Service status, PID, grammar backend
+lw start            # Open Local Whisper
+lw stop             # Quit it
+lw restart          # Quit and open it again (source installs rebuild it when needed)
+lw build            # Rebuild Swift UI app
 
-wh engine           # Show current engine and list available
-wh engine whisperkit  # Switch transcription engine
-wh engine mlx whisper-large-v3-turbo  # Model library, choose a model
-wh backend          # Show current grammar backend and list available
-wh backend ollama   # Switch grammar backend
+lw engine           # Show current engine and list available
+lw engine whisperkit  # Switch transcription engine
+lw engine mlx whisper-large-v3-turbo  # Model library, choose a model
+lw backend          # Show current grammar backend and list available
+lw backend ollama   # Switch grammar backend
 
-wh models           # Every model: state, size, and location
-wh models download fluid-speech-pro
-wh models remove qwen3_asr
+lw models           # Every model: state, size, and location
+lw models download fluid-speech-pro
+lw models remove qwen3_asr
 
-wh remote           # Show the remote server settings
-wh remote set <url> <model>
-wh remote preset openai|groq|mistral
-wh remote url|model|language <value>
-wh remote key       # Save the API key in the Keychain (asks, hidden)
-wh remote key --clear
-wh remote test      # Check the connection and list models
-wh remote use       # Switch dictation to the remote server
+lw remote           # Show the remote server settings
+lw remote set <url> <model>
+lw remote preset openai|groq|mistral
+lw remote url|model|language <value>
+lw remote key       # Save the API key in the Keychain (asks, hidden)
+lw remote key --clear
+lw remote test      # Check the connection and list models
+lw remote use       # Switch dictation to the remote server
 
-wh replace          # Show text replacement rules
-wh replace add "gonna" "going to"
-wh replace remove "gonna"
-wh replace on|off   # Enable or disable replacements
-wh replace import rules.csv   # Bulk-import rules (CSV, TSV, "a"="b", or a -> b)
-wh replace export rules.csv   # Write current rules to a file
-wh replace test "gonna say this"  # Preview what the current rules produce
+lw replace          # Show text replacement rules
+lw replace add "gonna" "going to"
+lw replace remove "gonna"
+lw replace on|off   # Enable or disable replacements
+lw replace import rules.csv   # Bulk-import rules (CSV, TSV, "a"="b", or a -> b)
+lw replace export rules.csv   # Write current rules to a file
+lw replace test "gonna say this"  # Preview what the current rules produce
 
-wh whisper "text"   # Speak text aloud via Kokoro TTS
-wh whisper --voice af_bella --speed 1.2 "text"
-wh whisper --output reply.wav "text"   # Write a WAV (24 kHz mono 16-bit) instead of playing
-wh whisper --voices # List the voices on this Mac
-echo "hello" | wh whisper
+lw whisper "text"   # Speak text aloud via Kokoro TTS
+lw whisper --voice af_bella --speed 1.2 "text"
+lw whisper --output reply.wav "text"   # Write a WAV (24 kHz mono 16-bit) instead of playing
+lw whisper --voices # List the voices on this Mac
+echo "hello" | lw whisper
 
-wh listen           # Record until Ctrl+C (10 minute cap), output transcription
-wh listen 30        # Record up to 30 seconds
-wh listen --raw     # Raw transcription, no grammar
+lw listen           # Record until Ctrl+C (10 minute cap), output transcription
+lw listen 30        # Record up to 30 seconds
+lw listen --raw     # Raw transcription, no grammar
 
-wh transcribe recording.wav
-wh transcribe --raw audio.wav
+lw transcribe recording.wav
+lw transcribe --raw audio.wav
 
-wh stats            # Show usage statistics computed from history
-wh export           # Export history to ~/Desktop/local-whisper-history.md
-wh export --format json --out ~/Downloads/history.json
-wh export --format txt --limit 50
+lw stats            # Show usage statistics computed from history
+lw export           # Export history to ~/Desktop/local-whisper-history.md
+lw export --format json --out ~/Downloads/history.json
+lw export --format txt --limit 50
 
-wh config           # Interactive config editor (static summary when piped)
-wh config edit      # Open config.toml in $EDITOR
-wh config path      # Print config file path
-wh doctor           # Check system health
-wh doctor --fix     # Auto-repair issues
-wh doctor --report  # Write a shareable report (transcript log lines redacted)
-wh setup            # Finish first-time setup after Homebrew install
-wh log              # Tail service log
-wh update           # Pull, install the locked deps, warm up models, rebuild, restart
-wh version          # Show version
-wh uninstall        # Remove Local Whisper
+lw config           # Interactive config editor (static summary when piped)
+lw config edit      # Open config.toml in $EDITOR
+lw config path      # Print config file path
+lw doctor           # Check system health
+lw doctor --fix     # Auto-repair issues
+lw doctor --report  # Write a shareable report (transcript log lines redacted)
+lw setup            # Finish first-time setup after Homebrew install
+lw log              # Tail service log
+lw update           # Pull, install the locked deps, warm up models, rebuild, restart
+lw version          # Show version
+lw uninstall        # Remove Local Whisper
 ```
 
 ### Dictation Commands
@@ -485,7 +487,7 @@ The default set also accepts "full stop" for a period, "exclamation point" for a
 
 Custom commands go under `[dictation.commands]` in `~/.whisper/config.toml`. The pass runs before grammar correction, so grammar sees well-punctuated sentences.
 
-The same deterministic pass also drops speech fillers from live dictation and `wh listen`. "uh", "umm", "hmm", and "mm-hmm" are always removed. "um", "er", "ah", and "oh" are removed only when pauses set them off and the text reads as English, so German "Er kommt um 5 Uhr" stays intact. Nothing next to a number is touched ("5 mm"), and phrases such as "uh oh" and "oh no" stay. When a removed filler opened a sentence, the next word takes its capital letter ("Um, turn it down" becomes "Turn it down"). This does not require grammar correction or any AI backend.
+The same deterministic pass also drops speech fillers from live dictation and `lw listen`. "uh", "umm", "hmm", and "mm-hmm" are always removed. "um", "er", "ah", and "oh" are removed only when pauses set them off and the text reads as English, so German "Er kommt um 5 Uhr" stays intact. Nothing next to a number is touched ("5 mm"), and phrases such as "uh oh" and "oh no" stay. When a removed filler opened a sentence, the next word takes its capital letter ("Um, turn it down" becomes "Turn it down"). This does not require grammar correction or any AI backend.
 
 ### Menu Bar Controls
 
@@ -521,7 +523,7 @@ Sidebar layout with focused panels:
 | Shortcuts | Proofread / rewrite / prompt-engineer keybindings, full cheatsheet |
 | Output | Overlay, sounds, notifications (permission asked only when turned on), paste-at-cursor, history limit |
 | Activity | Sessions, words, 30-day chart, top words, top replacement triggers |
-| Advanced | Live status, permission state per row, storage paths, speech model storage with used and free space, model idle unload, service log, Run wh doctor (opens Terminal), service restart |
+| Advanced | Live status, permission state per row, storage paths, speech model storage with used and free space, model idle unload, service log, Run lw doctor (opens Terminal), service restart |
 | About | Version, credits, replay tutorial |
 
 Settings save to `~/.whisper/config.toml` and apply immediately, including the trigger key and the transform and speak shortcuts. Restarting the service from the app keeps the Settings window open. Details: [macOS app](https://gabrimatic.github.io/local-whisper/product/macos/).
@@ -530,7 +532,7 @@ Settings save to `~/.whisper/config.toml` and apply immediately, including the t
 
 ## Configuration
 
-Settings are stored in `~/.whisper/config.toml`. Edit them from the app, with `wh config`, or directly.
+Settings are stored in `~/.whisper/config.toml`. Edit them from the app, with `lw config`, or directly.
 
 Common fields:
 
@@ -553,7 +555,7 @@ See [Configuration reference](https://gabrimatic.github.io/local-whisper/referen
 
 ## Privacy
 
-By default, everything stays on your Mac or on servers you run. Audio leaves the Mac only when you set up the remote engine with a server that is not on the Mac and select it. There is no telemetry, no account, and no automatic fallback to any server. Setup, model downloads, `wh update`, and `wh doctor --fix` use the network to install packages, fetch models, or update the checkout.
+By default, everything stays on your Mac or on servers you run. Audio leaves the Mac only when you set up the remote engine with a server that is not on the Mac and select it. There is no telemetry, no account, and no automatic fallback to any server. Setup, model downloads, `lw update`, and `lw doctor --fix` use the network to install packages, fetch models, or update the checkout.
 
 | Component | Runs at |
 |-----------|---------|
@@ -578,10 +580,10 @@ While the remote engine is selected, its server receives each recording, the mod
 
 ## Architecture
 
-Local Whisper splits runtime and UI. Python runs the headless LaunchAgent service; Swift owns the macOS UI.
+Local Whisper is one Mac app with a voice engine inside. The Swift app owns the UI, the macOS permissions, and the login item. It runs the Python engine as its child, so macOS shows Local Whisper for everything the engine does.
 
 ```
-Python (LaunchAgent, headless)
+Python engine (child of the app, "Local Whisper Engine")
   ├── Recording, transcription, grammar, replacements, clipboard, hotkeys
   ├── Text-to-Speech (Kokoro-82M, in-process)
   ├── Model downloader (size check, progress, cancel, resume, checksums)
@@ -590,14 +592,16 @@ Python (LaunchAgent, headless)
   ├── Pipeline watchdog (per-stage timeouts, skip-don't-freeze)
   └── Crash recovery (~/.whisper/processing.marker + current_session.jsonl)
 
-Swift (subprocess, all UI)
+Local Whisper.app (Swift, in Applications)
+  ├── Starts, watches, and stops the engine; opens at login
+  ├── Microphone and Accessibility permission
   ├── Menu bar with grammar submenus and transcription history
   ├── Floating overlay pill (recording, processing, speaking states)
   ├── NSWorkspace sleep/wake observer → resync_audio IPC
   └── Settings window (lists Ollama / LM Studio models when local servers are reachable)
 ```
 
-The LaunchAgent uses `KeepAlive={SuccessfulExit=false}` with `ThrottleInterval=10`. Real crashes auto-restart; clean stops (`wh stop`, `wh restart`) do not relaunch. If the engine cannot start or Microphone permission is missing, the service keeps running and shows the reason instead of exiting.
+The app starts the engine again after a crash, up to four times in two minutes, and leaves it alone after a clean stop. The app is signed with one certificate for every release, so its permissions survive updates. If the speech engine cannot start or Microphone permission is missing, the service keeps running and shows the reason instead of exiting.
 
 Recordings longer than five minutes use the chunked pipeline. Each VAD segment is transcribed, grammar-corrected, and persisted to `~/.whisper/current_session.jsonl` before the next chunk runs, so a crash mid-lecture recovers completed chunks on next boot. A part that fails to transcribe is marked in the text, and the result shows "Copied with gaps" or "Pasted with gaps". Crash recovery replays an interrupted recording once, so audio that crashes the engine cannot crash every restart.
 
@@ -650,16 +654,11 @@ Recordings longer than five minutes use the chunked pipeline. Each VAD segment i
 ## Troubleshooting
 
 <details>
-<summary><strong>"This process is not trusted"</strong></summary>
+<summary><strong>The trigger key does nothing, or macOS does not ask for a permission</strong></summary>
 
-Grant Accessibility to the Local Whisper service runtime, **not** your terminal app. System Settings opens automatically on first run.
+Click the Local Whisper icon in the menu bar. If a permission is missing, it says which one and has an **Allow** button. The button always brings up the macOS prompt, also after an earlier No and when the switch in System Settings is on but no longer counts. Dictation starts working the moment you allow it.
 
-If it didn't:
-```bash
-open x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility
-```
-
-Source installs appear as `local-whisper`; Homebrew installs can appear as `Python`. Enable the entry, then `wh restart`.
+Entries called `Python`, `python3.12`, `local-whisper`, or `wh` in Privacy & Security come from versions before 1.16. Local Whisper no longer uses them, and you can remove them.
 
 </details>
 
@@ -715,14 +714,14 @@ If idle model unload is enabled, Local Whisper can release the model from RAM wh
 <details>
 <summary><strong>Model download failed or stopped</strong></summary>
 
-Press Download again or run `wh models download <name>`. The download continues from the last byte. The error says why it stopped: no internet, model not found, needs an approved Hugging Face account, or not enough disk space (Local Whisper keeps 1 GB free beyond the model). `wh models` shows every model with its state, size, and location. If a downloaded model no longer loads, press Retry on its card in Settings or run `wh models download <name>`: both check its files and fetch the missing or damaged ones again.
+Press Download again or run `lw models download <name>`. The download continues from the last byte. The error says why it stopped: no internet, model not found, needs an approved Hugging Face account, or not enough disk space (Local Whisper keeps 1 GB free beyond the model). `lw models` shows every model with its state, size, and location. If a downloaded model no longer loads, press Retry on its card in Settings or run `lw models download <name>`: both check its files and fetch the missing or damaged ones again.
 
 </details>
 
 <details>
 <summary><strong>Remote server not working</strong></summary>
 
-Run `wh remote test`. It checks the address, the API key, and, when the server lists them, the model name. Internet hosts need `https://`, redirects are refused, and keys are saved per server address, so a key saved for one server does not apply to another. Details: [Troubleshooting](https://gabrimatic.github.io/local-whisper/troubleshooting/).
+Run `lw remote test`. It checks the address, the API key, and, when the server lists them, the model name. Internet hosts need `https://`, redirects are refused, and keys are saved per server address, so a key saved for one server does not apply to another. Details: [Troubleshooting](https://gabrimatic.github.io/local-whisper/troubleshooting/).
 
 </details>
 
@@ -758,8 +757,8 @@ Check `show_overlay = true` in `~/.whisper/config.toml`.
 uv sync --locked --python 3.12   # locked dependencies in .venv; Python 3.11 or 3.12
 source .venv/bin/activate
 
-wh build              # Build Swift UI (one-time)
-wh                    # Run the service
+lw build              # Build Local Whisper.app
+lw start              # Put it into Applications and open it
 pytest tests/         # Run the full test suite
 ```
 
@@ -859,18 +858,18 @@ local-whisper/
     ├── app_pipeline.py     # PipelineMixin: transcription pipeline
     ├── app_commands.py     # CommandsMixin: CLI command handlers
     ├── app_switching.py    # SwitchingMixin: engine/backend switching
-    ├── cli/                # CLI package (wh)
+    ├── cli/                # CLI package (lw)
     │   ├── constants.py    # Colors, path constants
     │   ├── lifecycle.py    # start/stop/status
     │   ├── build.py        # Swift UI build, restart
     │   ├── settings.py     # engine/backend/replace commands
     │   ├── editor.py       # Interactive config TUI
     │   ├── client.py       # whisper/listen/transcribe socket client
-    │   ├── doctor.py       # wh doctor + wh update
+    │   ├── doctor.py       # lw doctor + lw update
     │   ├── doctor_report.py # Redacted diagnostic report writer
-    │   ├── models.py       # wh models: list, download, remove
-    │   ├── remote.py       # wh remote: server, key, test, use
-    │   ├── history.py      # wh stats + wh export
+    │   ├── models.py       # lw models: list, download, remove
+    │   ├── remote.py       # lw remote: server, key, test, use
+    │   ├── history.py      # lw stats + lw export
     │   └── main.py         # help, version, cli_main dispatcher
     ├── config/             # Config package
     │   ├── schema.py       # Dataclasses + DEFAULT_CONFIG
@@ -929,7 +928,7 @@ Data stored in `~/.whisper/`:
 ├── config.toml             # Settings
 ├── ipc.sock                # Python/Swift IPC
 ├── cmd.sock                # CLI commands
-├── LocalWhisperUI.app      # Swift UI (built by setup.sh)
+├── runtime                 # Which install the app runs its engine from
 ├── last_recording.wav
 ├── last_raw.txt            # Before grammar
 ├── last_transcription.txt  # Final text
@@ -966,4 +965,4 @@ I do not take contributions. Pull requests are closed, and bug reports are welco
 
 [Soroush Yousefpour](https://gabrimatic.info)
 
-[!["Buy Me A Coffee"](https://www.buymeacoffee.com/assets/img/custom_images/orange_img.png)](https://www.buymeacoffee.com/gabrimatic)
+<a href="https://www.buymeacoffee.com/gabrimatic"><img src="https://cdn.buymeacoffee.com/buttons/default-orange.png" alt="Buy me a coffee" width="170" height="39"></a>

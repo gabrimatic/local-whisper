@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
 # Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
-"""Shareable `wh doctor --report` output.
+"""Shareable `lw doctor --report` output.
 
 Captures the information a developer typically asks for in a bug report:
 service running state, engine, backend, macOS version, Python version,
@@ -131,7 +131,7 @@ _REDACT_MARKERS = (
 )
 
 
-# The service log is colored for `wh log`; a pasted report must be plain text.
+# The service log is colored for `lw log`; a pasted report must be plain text.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
 
 

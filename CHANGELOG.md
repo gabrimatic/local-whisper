@@ -8,9 +8,26 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- Local Whisper is one app in Applications now. It asks for Microphone and Accessibility itself, under its own name and icon, and opens at login as Local Whisper. Before, macOS listed the parts as Python, python3.12, local-whisper, or wh. After this update macOS asks once more for both permissions; the old entries in System Settings can be deleted.
+- Every release is signed with the same certificate, so updates keep the permissions you gave. Before, an update of Python could cancel them without a word.
+- The command is `lw`. `wh` still works.
+- Opening Local Whisper from Applications or Spotlight while it runs shows Settings.
+- `lw uninstall` also removes the app, its login item, and its permissions.
 - New license: the [PolyForm Strict License 1.0.0](LICENSE). You may install Local Whisper from its official sources and use it for noncommercial purposes. Copying, changing, and sharing it are no longer allowed. [NOTICE.md](NOTICE.md) says it in plain words, with how to credit it. Earlier versions keep the license they were published with.
 - Contributions are closed. Bug reports are welcome.
 - [THIRD_PARTY.md](THIRD_PARTY.md) lists the libraries, speech models, and typeface that belong to others.
+
+### Fixed
+
+- A missing permission no longer looks like a broken app: the menu bar icon and the menu say which one is missing, and Allow always brings up the macOS prompt, also after an earlier No or when the switch in System Settings is on but no longer counts. Dictation works the moment it is allowed, without a restart.
+- Pasting, replacing a selection, and reading a selection in Chrome and similar apps went through System Events, which needs a third permission macOS did not always ask for. They now need only Accessibility.
+- `lw doctor` checks the permissions of Local Whisper, not of the terminal it runs in.
+- Updating, or having both a Homebrew and a source install, could leave two login entries that started two services against each other. The app removes them.
+- The app starts its voice engine again when the engine crashes.
+
+### Security
+
+- The app is signed with the hardened runtime, and its engine starts with a clean environment and refuses a plain start from outside the app. This makes misuse harder, not impossible: the engine still loads Python and its libraries from the Homebrew or source install, so a malicious program already running under your account could use the permissions you gave Local Whisper.
 
 ## [1.15.0] - 2026-12-23
 

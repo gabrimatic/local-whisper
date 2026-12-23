@@ -5,7 +5,7 @@ description: "Review the full Local Whisper TOML schema and defaults."
 
 Local Whisper stores macOS service settings in `~/.whisper/config.toml`.
 
-Change most settings from the app or with `wh config`. Edit the TOML directly when you need exact control. A wrong value or type in a field prints a warning and uses that field's default; it never stops the service from starting.
+Change most settings from the app or with `lw config`. Edit the TOML directly when you need exact control. A wrong value or type in a field prints a warning and uses that field's default; it never stops the service from starting.
 
 Model settings (`parakeet_v3.model`, `qwen3_asr.model`, `mlx.model`, `kokoro_tts.model`, `phonon_tts.model`, `ming_tts.model`) take a Hugging Face repo id, downloaded to `~/.whisper/models`, or the path of a folder that already holds the model. Local Whisper never deletes a folder you point it at.
 
@@ -94,7 +94,7 @@ prompt = ""
 
 [remote]
 # Used only when engine = "remote". Each recording is sent to this server.
-# The API key is kept in the macOS Keychain (wh remote key), not here.
+# The API key is kept in the macOS Keychain (lw remote key), not here.
 base_url = ""
 model = ""
 provider = "custom"
@@ -195,7 +195,7 @@ speak_shortcut = "alt+t"
 
 [kokoro_tts]
 model = "mlx-community/Kokoro-82M-bf16"
-# af_heart is the most natural voice. List them all: wh whisper --voices
+# af_heart is the most natural voice. List them all: lw whisper --voices
 voice = "af_heart"
 # Speaking rate, 0.5 to 2.0. 1.0 is the voice's natural pace.
 speed = 1.0

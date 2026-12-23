@@ -18,7 +18,7 @@ GB = 1024 ** 3
 
 @dataclass(frozen=True)
 class MLXModel:
-    id: str                     # short id used in config and `wh engine mlx <id>`
+    id: str                     # short id used in config and `lw engine mlx <id>`
     repo: str                   # Hugging Face repo
     name: str
     summary: str                # one line for the model picker

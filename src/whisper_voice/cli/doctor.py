@@ -13,8 +13,6 @@ import time
 from collections.abc import Callable
 from pathlib import Path
 
-from whisper_voice.ui_bundle import preferred_ui_binary
-
 from .constants import (
     C_BOLD,
     C_CYAN,
@@ -26,7 +24,6 @@ from .constants import (
     CMD_SOCKET_PATH,
     INSTALL_BREW,
     INSTALL_SOURCE,
-    LAUNCHAGENT_PLIST,
     get_install_method,
 )
 from .lifecycle import _get_config_path, _is_running
@@ -89,8 +86,8 @@ def _homebrew_update_env() -> dict[str, str]:
     return env
 
 
-def _homebrew_wh_binary(brew: str) -> str:
-    """Return the currently linked Homebrew wh binary after an upgrade."""
+def _homebrew_command(brew: str) -> str:
+    """Return the currently linked Homebrew lw command after an upgrade."""
     try:
         result = subprocess.run(
             [brew, "--prefix", FORMULA_NAME],
@@ -98,12 +95,12 @@ def _homebrew_wh_binary(brew: str) -> str:
             text=True,
         )
         if result.returncode == 0:
-            candidate = Path(result.stdout.strip()) / "bin" / "wh"
+            candidate = Path(result.stdout.strip()) / "bin" / "lw"
             if candidate.exists():
                 return str(candidate)
     except Exception:
         pass
-    return shutil.which("wh") or "wh"
+    return shutil.which("lw") or "lw"
 
 
 def cmd_doctor(args: list):
@@ -174,7 +171,7 @@ def cmd_doctor(args: list):
         if install_method == INSTALL_BREW:
             hint = "Run: brew reinstall local-whisper"
         elif not fix:
-            hint = "Run: wh doctor --fix"
+            hint = "Run: lw doctor --fix"
         else:
             hint = ""
         _doctor_fail(f"Missing packages: {', '.join(missing_pkgs)}", hint)
@@ -306,7 +303,7 @@ def cmd_doctor(args: list):
             if whisperkit_cli_path():
                 _doctor_pass("WhisperKit CLI (active engine)")
             else:
-                hint = "Run: wh doctor --fix" if not fix else ""
+                hint = "Run: lw doctor --fix" if not fix else ""
                 _doctor_fail("WhisperKit CLI not installed for active engine", hint)
                 engine_ok = False
                 if fix:
@@ -331,7 +328,7 @@ def cmd_doctor(args: list):
             if probe.ok:
                 _doctor_pass(f"Remote server (active engine): {probe.message}")
             else:
-                _doctor_fail(f"Remote server (active engine): {probe.message}", "Set it up with: wh remote")
+                _doctor_fail(f"Remote server (active engine): {probe.message}", "Set it up with: lw remote")
                 core_ok = False
         else:
             try:
@@ -350,7 +347,7 @@ def cmd_doctor(args: list):
                 _doctor_fail(f"{spec.label}: no usable model in {spec.storage_path}")
                 core_ok = False
             else:
-                hint = "Run: wh doctor --fix" if not fix else ""
+                hint = "Run: lw doctor --fix" if not fix else ""
                 _doctor_fail(f"{spec.label} model not downloaded ({spec.repo})", hint)
                 if fix:
                     _doctor_fixing(f"Downloading {spec.label}...")
@@ -387,7 +384,7 @@ def cmd_doctor(args: list):
         elif not missing_specs:
             _doctor_pass(f"{voice_specs[0].label} (text to speech)")
         else:
-            hint = "Run: wh doctor --fix" if not fix else ""
+            hint = "Run: lw doctor --fix" if not fix else ""
             _doctor_fail(f"{voice_specs[0].label} not downloaded", hint)
             if fix:
                 for spec in missing_specs:
@@ -423,7 +420,7 @@ def cmd_doctor(args: list):
     elif config_path.exists():
         _doctor_pass("Config file")
     else:
-        hint = "Run: wh doctor --fix" if not fix else ""
+        hint = "Run: lw doctor --fix" if not fix else ""
         _doctor_fail("Config file not found", hint)
         if fix:
             _doctor_fixing("Creating default config...")
@@ -438,138 +435,71 @@ def cmd_doctor(args: list):
         else:
             core_ok = False
 
-    # 10. Swift UI binary
-    ui_found = preferred_ui_binary().exists()
-    if ui_found:
-        _doctor_pass("LocalWhisperUI.app")
-    else:
-        _doctor_warn("LocalWhisperUI.app not found", "Service will run headless without it")
-        if fix:
-            _doctor_fixing("Building Swift UI...")
-            from .build import cmd_build
-            cmd_build()
-            if preferred_ui_binary().exists():
-                _doctor_pass("LocalWhisperUI.app built")
-            else:
-                _doctor_warn("Swift UI build failed (service works without it)")
+    # 10. The app, in Applications and up to date
+    from whisper_voice.ui_bundle import (
+        bundled_app,
+        install_app,
+        installed_app,
+        is_current,
+        old_login_entries,
+        remove_old_login_entries,
+    )
 
-    # 11. LaunchAgent / Homebrew service
-    brew_plist = Path.home() / "Library" / "LaunchAgents" / "homebrew.mxcl.local-whisper.plist"
-    if install_method == INSTALL_BREW:
-        if LAUNCHAGENT_PLIST.exists():
-            _doctor_warn(
-                "Source LaunchAgent also exists",
-                f"Unload/remove {LAUNCHAGENT_PLIST} so macOS grants permissions to one runtime",
-            )
-            if fix:
-                subprocess.run(["launchctl", "unload", str(LAUNCHAGENT_PLIST)], capture_output=True)
-                try:
-                    LAUNCHAGENT_PLIST.unlink()
-                    _doctor_pass("Removed source LaunchAgent")
-                except OSError as e:
-                    _doctor_fail(f"Could not remove source LaunchAgent: {e}")
-                    core_ok = False
-        if brew_plist.exists():
-            _doctor_pass("Homebrew service plist installed")
-        else:
-            _doctor_warn("Homebrew service not installed", "Run: brew services start local-whisper")
-    else:
-        if brew_plist.exists():
-            _doctor_warn(
-                "Homebrew LaunchAgent also exists",
-                "Run ./setup.sh again or remove it so macOS grants permissions to one runtime",
-            )
-            if fix:
-                subprocess.run(["launchctl", "unload", str(brew_plist)], capture_output=True)
-                try:
-                    brew_plist.unlink()
-                    _doctor_pass("Removed Homebrew LaunchAgent")
-                except OSError as e:
-                    _doctor_fail(f"Could not remove Homebrew LaunchAgent: {e}")
-                    core_ok = False
-    if install_method != INSTALL_BREW and LAUNCHAGENT_PLIST.exists():
-        result = subprocess.run(
-            ["launchctl", "list", "com.local-whisper"],
-            capture_output=True,
+    app = installed_app()
+    if app.exists() and (not bundled_app().exists() or is_current(app, bundled_app())):
+        _doctor_pass(f"{app}")
+    elif bundled_app().exists():
+        _doctor_warn(
+            f"{app} is {'from another version' if app.exists() else 'missing'}",
+            "" if fix else "Run: lw restart",
         )
-        if result.returncode == 0:
-            _doctor_pass("LaunchAgent installed and loaded")
-        else:
-            hint = f"Run: launchctl load {LAUNCHAGENT_PLIST}" if not fix else ""
-            _doctor_warn("LaunchAgent plist exists but not loaded", hint)
-            if fix:
-                _doctor_fixing("launchctl load")
-                load_result = subprocess.run(
-                    ["launchctl", "load", str(LAUNCHAGENT_PLIST)],
-                    capture_output=True,
-                    text=True,
-                )
-                if load_result.returncode == 0:
-                    _doctor_pass("LaunchAgent loaded")
-                else:
-                    stderr = (load_result.stderr or "").strip()
-                    _doctor_fail(
-                        "launchctl load failed",
-                        stderr or "Check the plist and permissions manually",
-                    )
-                    core_ok = False
-    elif install_method != INSTALL_BREW:
-        _doctor_fail("LaunchAgent not installed", "Run ./setup.sh to install")
-        core_ok = False
+        if fix:
+            _doctor_fixing(f"Copying the app to {app.parent}")
+            try:
+                install_app()
+                _doctor_pass("App installed")
+            except (OSError, subprocess.CalledProcessError) as exc:
+                _doctor_fail(f"The app could not be copied: {exc}")
+                core_ok = False
+    else:
+        _doctor_warn("Local Whisper.app is not built", "" if fix else "Run: lw build")
+        if fix:
+            from .build import cmd_build
+            _doctor_fixing("Building the app...")
+            cmd_build()
 
-    # 11b. Service runtime identity. macOS TCC identifies the service by the
-    # code hash of the binary the LaunchAgent runs. When that is a symlinked
-    # Homebrew python, every Python upgrade resets Accessibility/Microphone
-    # grants and leaves stale "python3.x" rows in Privacy & Security. setup.sh
-    # freezes a private copy at .venv/bin/local-whisper; verify the plist uses it.
-    if install_method != INSTALL_BREW and LAUNCHAGENT_PLIST.exists():
-        try:
-            import plistlib
+    # 11. Login entries of earlier versions start a second service, which
+    # macOS lists as "wh" or "python" and which has no permissions.
+    leftovers = old_login_entries()
+    if leftovers:
+        names = ", ".join(path.stem for path in leftovers)
+        _doctor_warn(f"Old login entries: {names}", "" if fix else "Run: lw doctor --fix")
+        if fix:
+            remove_old_login_entries()
+            _doctor_pass("Old login entries removed")
 
-            with open(LAUNCHAGENT_PLIST, "rb") as f:
-                plist_args = plistlib.load(f).get("ProgramArguments", [])
-            program = Path(plist_args[0]) if plist_args else None
-            if program is None or not program.exists():
-                _doctor_warn(
-                    "Service runtime binary missing",
-                    "Run ./setup.sh to rebuild the service runtime",
-                )
-            elif program.name != "local-whisper" or program.is_symlink():
-                _doctor_warn(
-                    "Service runtime identity is unstable (permission prompts return after Python upgrades)",
-                    "Run ./setup.sh to switch the service to the stable runtime",
-                )
+    # 12. Permissions, as the engine sees them. Asking from here would answer
+    # for the terminal app.
+    from .client import send_service_request
+
+    status = (send_service_request({"action": "status"}, timeout=3.0) or {}) if _is_running()[0] else {}
+    if "accessibility" not in status:
+        _doctor_info("Permissions (shown once Local Whisper is running)")
+    else:
+        for name, granted in (
+            ("Microphone", status.get("microphone") == "granted"),
+            ("Accessibility", bool(status.get("accessibility"))),
+        ):
+            if granted:
+                _doctor_pass(f"{name} permission")
             else:
-                _doctor_pass("Service runtime identity stable")
-        except Exception as e:
-            _doctor_warn(f"Could not check service runtime identity: {e}")
+                _doctor_fail(
+                    f"{name} is not allowed",
+                    "Click the Local Whisper icon in the menu bar, then Allow",
+                )
+                core_ok = False
 
-    # 12. Accessibility permission
-    try:
-        from whisper_voice.utils import check_accessibility_trusted
-        if check_accessibility_trusted():
-            _doctor_pass("Accessibility permission")
-        else:
-            _doctor_fail("Accessibility permission not granted",
-                         "System Settings → Privacy & Security → Accessibility")
-            core_ok = False
-    except Exception:
-        _doctor_warn("Could not check Accessibility permission")
-
-    # 13. Microphone permission
-    try:
-        from whisper_voice.utils import check_microphone_permission
-        mic_ok, _ = check_microphone_permission()
-        if mic_ok:
-            _doctor_pass("Microphone permission")
-        else:
-            _doctor_fail("Microphone permission not granted",
-                         "System Settings → Privacy & Security → Microphone")
-            core_ok = False
-    except Exception:
-        _doctor_warn("Could not check Microphone permission")
-
-    # 14. Service status
+    # 13. Service status
     running, pid = _is_running()
     if running:
         pid_str = str(pid) if pid else "unknown"
@@ -578,14 +508,12 @@ def cmd_doctor(args: list):
         # that does not load, for example). The remote server has its own
         # check above.
         if active_engine != "remote":
-            from .client import send_service_request
-
-            problem = (send_service_request({"action": "status"}, timeout=3.0) or {}).get("problem")
+            problem = status.get("problem")
             if problem:
                 _doctor_fail(f"Speech engine is not usable: {problem}", _engine_problem_hint(active_engine))
                 core_ok = False
     else:
-        hint = "Run: wh start" if not fix else ""
+        hint = "Run: lw start" if not fix else ""
         _doctor_fail("Service not running", hint)
         if fix:
             _doctor_fixing("Starting service...")
@@ -606,7 +534,7 @@ def cmd_doctor(args: list):
     print(f"  {C_BOLD}Optional{C_RESET}")
     print()
 
-    # 15 + 16. Grammar servers, at the addresses in the config (which may be
+    # 14 + 15. Grammar servers, at the addresses in the config (which may be
     # another machine), not a hardcoded localhost port.
     try:
         import requests
@@ -635,7 +563,7 @@ def cmd_doctor(args: list):
     except Exception:
         _doctor_info("Grammar servers could not be checked")
 
-    # 17. Apple Intelligence
+    # 16. Apple Intelligence
     try:
         import apple_fm_sdk as fm
         try:
@@ -648,7 +576,7 @@ def cmd_doctor(args: list):
     except ImportError:
         _doctor_info("Apple Intelligence SDK not installed (optional, macOS 26+)")
 
-    # 18. WhisperKit
+    # 17. WhisperKit
     try:
         from whisper_voice.engines.whisperkit_runtime import whisperkit_cli_path
     except Exception:
@@ -667,7 +595,7 @@ def cmd_doctor(args: list):
     else:
         print(f"  {C_RED}{C_BOLD}Some core checks failed.{C_RESET}")
         if not fix:
-            print(f"  {C_DIM}Run: wh doctor --fix{C_RESET}")
+            print(f"  {C_DIM}Run: lw doctor --fix{C_RESET}")
     print()
 
     sys.exit(0 if core_ok else 1)
@@ -710,7 +638,7 @@ def cmd_update(
     restart_callback: Callable[[], None] | None = None,
     wait_after_restart: bool = True,
 ) -> bool:
-    """Pull latest code, update dependencies, check model, rebuild Swift, and restart."""
+    """Pull latest code, update dependencies, check model, rebuild the app, and restart."""
     install_method = get_install_method()
 
     def report(phase: str, text: str):
@@ -746,21 +674,21 @@ def cmd_update(
 
         print(f"\n  {C_BOLD}3/4  Preparing active model...{C_RESET}")
         report("processing", "Updating: preparing active model...")
-        updated_wh = _homebrew_wh_binary(brew)
-        result = subprocess.run([updated_wh, "_prepare_models"], env=brew_env)
+        updated_command = _homebrew_command(brew)
+        result = subprocess.run([updated_command, "_prepare_models"], env=brew_env)
         if result.returncode != 0:
             return fail("Update failed: active model could not be prepared")
 
         print(f"\n  {C_BOLD}4/4  Restarting service...{C_RESET}")
         report("processing", "Updating: restarting service...")
-        result = subprocess.run(
-            [brew, "services", "restart", FORMULA_NAME],
-            capture_output=True,
-            text=True,
-            env=brew_env,
-        )
+        if restart_callback is not None:
+            # Asked for from the app: its engine restarts, sees the new
+            # version and lets the new app take over.
+            restart_callback()
+            return True
+        result = subprocess.run([updated_command, "restart"], env=brew_env)
         if result.returncode != 0:
-            return fail("Update failed: service restart failed", result.stderr or result.stdout)
+            return fail("Update failed: Local Whisper did not restart")
         if wait_after_restart and not _wait_for_service_ready():
             return fail("Update installed, but the service did not become ready")
         print(f"\n  {C_GREEN}{C_BOLD}Update complete.{C_RESET}")
@@ -802,7 +730,7 @@ def cmd_update(
         result = subprocess.run(pull_cmd)
         if result.returncode != 0:
             print(f"{C_RED}  git pull failed. Aborting update so the service stays on known-good code.{C_RESET}", file=sys.stderr)
-            print(f"  {C_DIM}Resolve the issue (conflicts, auth, or network) and rerun: wh update{C_RESET}", file=sys.stderr)
+            print(f"  {C_DIM}Resolve the issue (conflicts, auth, or network) and rerun: lw update{C_RESET}", file=sys.stderr)
             report("error", "Update failed: git pull error")
             return False
         pulled = True
@@ -838,21 +766,21 @@ def cmd_update(
     if not _update_models(required=True):
         return fail("Update failed: active model could not be prepared")
 
-    # Step 4: rebuild LocalWhisperUI if sources newer than binary
-    print(f"\n  {C_BOLD}4/5  Rebuilding LocalWhisperUI if needed...{C_RESET}")
-    report("processing", "Updating: rebuilding menu app...")
+    # Step 4: rebuild the app if its sources are newer
+    print(f"\n  {C_BOLD}4/5  Rebuilding the app if needed...{C_RESET}")
+    report("processing", "Updating: rebuilding the app...")
     from .build import _build_local_whisper_ui, _local_whisper_ui_sources_newer_than_binary
     swift = shutil.which("swift")
     needs_ui_rebuild = _local_whisper_ui_sources_newer_than_binary()
 
     if not swift and needs_ui_rebuild:
-        return fail("Update failed: swift not found for LocalWhisperUI rebuild")
+        return fail("Update failed: swift not found, which the app is built with")
     else:
         if needs_ui_rebuild and swift:
             if not _build_local_whisper_ui(swift):
-                return fail("Update failed: LocalWhisperUI build failed")
+                return fail("Update failed: the app could not be built")
         elif not needs_ui_rebuild:
-            print(f"  {C_DIM}LocalWhisperUI up to date{C_RESET}")
+            print(f"  {C_DIM}The app is up to date{C_RESET}")
 
     # Step 5: restart the service
     print(f"\n  {C_BOLD}5/5  Restarting service...{C_RESET}")
@@ -978,23 +906,23 @@ def _engine_problem_hint(engine_id: str) -> str:
 
         model = find_mlx_model(str(load_config().mlx.model))
         name = model.id if model is not None else "mlx"
-    return f"If its files are damaged, fetch them again with: wh models download {name}"
+    return f"If its files are damaged, fetch them again with: lw models download {name}"
 
 
 def _wait_after_start() -> None:
     """Return once a just-started service takes commands.
 
-    `wh start`, `wh restart` and `wh backend` used to return right after
-    asking launchd to start the service, so the next command in a script
-    raced the new process and reported "Service not running".
+    `lw start`, `lw restart` and `lw backend` used to return right after
+    asking macOS to open the app, so the next command in a script raced the
+    new process and reported "Service not running".
     """
-    # launchd waits up to 10 s before it starts the service again, so 25 s
-    # without a process means it did not start.
+    # The app starts the engine right away, so 25 s without a process means
+    # it did not start.
     if _wait_for_service_ready(notice_after=8.0, down_limit=25.0):
         return
     running, _ = _is_running()
     if not running:
-        print(f"{C_RED}The service did not start. See: wh log{C_RESET}", file=sys.stderr)
+        print(f"{C_RED}The service did not start. See: lw log{C_RESET}", file=sys.stderr)
         sys.exit(1)
     from .client import send_service_request
 
@@ -1002,7 +930,7 @@ def _wait_after_start() -> None:
     if not status.get("ready"):
         # Up but not taking commands yet, for example while it downloads the
         # speech model on a first start.
-        print(f"{C_DIM}  The service is still starting. Follow it with: wh log{C_RESET}")
+        print(f"{C_DIM}  The service is still starting. Follow it with: lw log{C_RESET}")
 
 
 def _wait_for_service_ready(
@@ -1024,7 +952,7 @@ def _wait_for_service_ready(
     down_since = started
     while time.monotonic() < deadline:
         if notice_after is not None and time.monotonic() - started >= notice_after:
-            print(f"{C_DIM}  Still starting. A missing speech model downloads first; follow it with: wh log{C_RESET}")
+            print(f"{C_DIM}  Still starting. A missing speech model downloads first; follow it with: lw log{C_RESET}")
             notice_after = None
         running, _ = _is_running()
         if not running:

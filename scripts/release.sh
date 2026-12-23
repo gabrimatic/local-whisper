@@ -7,27 +7,26 @@
 # Usage: ./scripts/release.sh X.Y.Z
 #
 # Flow:
-#   1. Sanity checks (clean tree, on main, up to date, tag doesn't exist)
-#   2. Bumps version in pyproject.toml, setup.sh, src/whisper_voice/cli/build.py
-#      and refreshes uv.lock
+#   1. Sanity checks (clean tree, on main, ahead of origin/main or level with it)
+#   2. Bumps the version in pyproject.toml, uv.lock, and the mobile app
 #   3. Rewrites CHANGELOG.md [Unreleased] → [X.Y.Z] - TODAY
-#   4. Runs the full test suite
-#   5. Shows the diff and waits for confirmation
-#   6. Commits, pushes main, waits for CI, then tags and pushes vX.Y.Z
-#   7. Creates the GitHub release with the X.Y.Z CHANGELOG section as notes
-#   8. Bumps the homebrew-local-whisper formula tarball url + sha256 and pushes
+#   4. Runs everything GitHub will run, here, the way GitHub runs it: tests with
+#      an empty home and no network, on both Python versions
+#   5. Builds and signs Local Whisper.app and zips it
+#   6. Shows the diff and waits for confirmation
+#   7. Commits and pushes main once, waits for CI, then tags
+#   8. Creates the GitHub release with the app, wheel, and source archive
+#   9. Updates the homebrew-local-whisper formula in one commit
+#
+# Nothing reaches GitHub before step 7, so a failure costs no CI time.
 #
 # Requirements:
 #   - `gh` authed to github.com with push on both repos
 #   - homebrew-local-whisper checked out at ../homebrew-local-whisper
 #     (override with HOMEBREW_TAP_DIR=/path/to/tap)
-#   - .venv with pytest installed for step 4
-#   - uv on PATH, to refresh uv.lock after the version bump
-#
-# For dependency-floor bumps (numpy, pynput, pyobjc-*, soundfile, ...), refresh
-# the matching `resource` wheel URL and sha256 in the formula before running this
-# script. Pull from
-# https://pypi.org/pypi/<pkg>/json, pick the cp312 macosx_11_0_arm64 wheel.
+#   - .venv with the dev dependencies, uv, swift, and flutter
+#   - LOCAL_WHISPER_SIGN_IDENTITY: the certificate every release is signed with.
+#     macOS ties the permissions people granted to it, so it must not change.
 
 set -euo pipefail
 
@@ -65,8 +64,15 @@ if [ "$branch" != "main" ]; then
 fi
 
 git fetch origin --quiet
-if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/main)" ]; then
-  echo "error: local main is not in sync with origin/main" >&2
+if ! git merge-base --is-ancestor origin/main HEAD; then
+  echo "error: origin/main has commits that are not here" >&2
+  exit 1
+fi
+
+SIGN_IDENTITY="${LOCAL_WHISPER_SIGN_IDENTITY:-}"
+identities="$(security find-identity -p codesigning)"
+if [ -z "$SIGN_IDENTITY" ] || [[ "$identities" != *"\"$SIGN_IDENTITY\""* ]]; then
+  echo "error: set LOCAL_WHISPER_SIGN_IDENTITY to the certificate releases are signed with" >&2
   exit 1
 fi
 
@@ -102,18 +108,6 @@ text, n = re.subn(r'^version\s*=\s*"[^"]+"', f'version = "{version}"', text, cou
 if n != 1:
     raise SystemExit("failed to rewrite pyproject.toml version")
 pyproject.write_text(text)
-
-for path in [pathlib.Path("setup.sh"), pathlib.Path("src/whisper_voice/cli/build.py")]:
-    t = path.read_text()
-    # Replace CFBundleVersion and CFBundleShortVersionString (same shape, both bump)
-    t, n = re.subn(
-        r'(<key>CFBundle(?:Short)?Version(?:String)?</key>\s*<string>)[0-9]+\.[0-9]+\.[0-9]+(</string>)',
-        rf'\g<1>{version}\g<2>',
-        t,
-    )
-    if n < 2:
-        raise SystemExit(f"failed to rewrite bundle versions in {path} (replaced {n})")
-    path.write_text(t)
 
 mobile = pathlib.Path("src/flutter/local_whisper")
 pubspec = mobile / "pubspec.yaml"
@@ -154,11 +148,55 @@ else:
     path.write_text(text)
 PY
 
-# 4. Full test suite
-echo "==> Running tests"
-.venv/bin/python -m pytest tests/ -q
+# 4. What CI runs, before CI does
+echo "==> Checking everything here first"
+WORK="$(mktemp -d -t lw-release)"
+trap 'rm -rf "$WORK"' EXIT
+mkdir "$WORK/home"
+# A test that needs this Mac's models or the internet passes here and fails on
+# a clean machine. Give it neither.
+cat > "$WORK/offline.sb" <<'SB'
+(version 1)
+(allow default)
+(deny network-outbound (remote ip "*:*"))
+(allow network-outbound (remote ip "localhost:*"))
+SB
+offline() { HOME="$WORK/home" sandbox-exec -f "$WORK/offline.sb" "$@"; }
 
-# 5. Confirm
+bash -n setup.sh && bash -n install.sh
+.venv/bin/ruff check src/ tests/
+offline .venv/bin/python -m pytest tests/ -q --ignore=tests/test_flow.py
+UV_PROJECT_ENVIRONMENT="$WORK/py311" uv sync --locked --quiet --python 3.11
+offline "$WORK/py311/bin/python" -m pytest tests/ -q --ignore=tests/test_flow.py
+(cd LocalWhisperUI && swift build -c release && swift test)
+(cd src/flutter/local_whisper && flutter pub get --enforce-lockfile && flutter analyze && flutter test)
+
+# 5. The app
+echo "==> Building and signing the app"
+LOCAL_WHISPER_SIGN_IDENTITY="$SIGN_IDENTITY" .venv/bin/lw build
+APP="LocalWhisperUI/.build/Local Whisper.app"
+codesign --verify --strict --deep "$APP"
+# Read whole, not through grep -q: that stops reading at the first match, and
+# with pipefail the cut-off codesign counts as a failure.
+signature="$(codesign -d -r- "$APP" 2>&1; codesign -dv "$APP" 2>&1)"
+if [[ "$signature" != *"certificate leaf"* ]]; then
+  echo "error: the app is not signed with a certificate; permissions would be lost with every update" >&2
+  exit 1
+fi
+if [[ "$signature" != *"(runtime)"* ]]; then
+  echo "error: the app is signed without the hardened runtime" >&2
+  exit 1
+fi
+mkdir "$WORK/dist"
+APP_ZIP="$WORK/dist/LocalWhisper-${VERSION}-arm64.zip"
+# Inside a folder of its own: Homebrew steps into a lone top folder, and that
+# must not be the app itself.
+mkdir "$WORK/LocalWhisper-${VERSION}"
+ditto "$APP" "$WORK/LocalWhisper-${VERSION}/Local Whisper.app"
+ditto -c -k --norsrc --noextattr --keepParent "$WORK/LocalWhisper-${VERSION}" "$APP_ZIP"
+uv build --quiet --out-dir "$WORK/dist"
+
+# 6. Confirm
 echo
 echo "==> Pending changes:"
 git --no-pager diff --stat
@@ -169,8 +207,8 @@ if [[ ! "$reply" =~ ^[Yy]$ ]]; then
   exit 1
 fi
 
-# 6. Commit, push, verify CI, then publish the tag
-git add pyproject.toml uv.lock setup.sh src/whisper_voice/cli/build.py CHANGELOG.md \
+# 7. Commit, push, verify CI, then publish the tag
+git add pyproject.toml uv.lock CHANGELOG.md \
   src/flutter/local_whisper/pubspec.yaml src/flutter/local_whisper/ios/LocalWhisperKeyboard/Info.plist
 git commit -m "chore: release $TAG"
 git push origin main
@@ -192,7 +230,7 @@ gh run watch "$ci_run" --exit-status
 git tag -a "$TAG" -m "$TAG"
 git push origin "$TAG"
 
-# 7. GitHub release
+# 8. GitHub release
 notes_file="$(mktemp -t lw-release-notes-XXXX).md"
 python3 - "$VERSION" "$notes_file" <<'PY'
 import re, sys, pathlib
@@ -203,10 +241,10 @@ if not m:
     raise SystemExit(f"no CHANGELOG section found for {version}")
 pathlib.Path(out).write_text(m.group(1).strip() + "\n")
 PY
-gh release create "$TAG" --title "$TAG" --notes-file "$notes_file"
+gh release create "$TAG" --title "$TAG" --notes-file "$notes_file" "$WORK"/dist/*.zip "$WORK"/dist/*.whl "$WORK"/dist/*.tar.gz
 rm -f "$notes_file"
 
-# 8. Homebrew formula bump
+# 9. Homebrew formula: the source, the app, and the Python packages together
 echo "==> Bumping homebrew formula in $TAP_DIR"
 tarball_url="https://github.com/gabrimatic/local-whisper/archive/refs/tags/${TAG}.tar.gz"
 tmp_tarball="$(mktemp -t lw-tarball-XXXX).tar.gz"
@@ -218,15 +256,17 @@ for attempt in 1 2 3 4 5; do
 done
 new_sha="$(shasum -a 256 "$tmp_tarball" | awk '{print $1}')"
 rm -f "$tmp_tarball"
+app_url="https://github.com/gabrimatic/local-whisper/releases/download/${TAG}/$(basename "$APP_ZIP")"
+app_sha="$(shasum -a 256 "$APP_ZIP" | awk '{print $1}')"
 
 (
   cd "$TAP_DIR"
   git fetch origin --quiet
   git checkout main
   git pull --ff-only
-  python3 - "$tarball_url" "$new_sha" <<'PY'
-import os, pathlib, re, sys
-new_url, new_sha = sys.argv[1], sys.argv[2]
+  python3 - "$tarball_url" "$new_sha" "$app_url" "$app_sha" <<'PY'
+import pathlib, re, sys
+new_url, new_sha, app_url, app_sha = sys.argv[1:]
 path = pathlib.Path("Formula/local-whisper.rb")
 text = path.read_text()
 text, n1 = re.subn(
@@ -239,10 +279,18 @@ text, n2 = re.subn(
     rf'\g<1>{new_sha}\g<2>',
     text, count=1,
 )
-if n1 != 1 or n2 != 1:
-    raise SystemExit(f"unexpected substitution counts: url={n1}, sha={n2}")
+text, n3 = re.subn(
+    r'(resource "native-ui" do\n\s*url ")[^"]+("\n\s*sha256 ")[^"]+(")',
+    rf'\g<1>{app_url}\g<2>{app_sha}\g<3>',
+    text, count=1,
+)
+if (n1, n2, n3) != (1, 1, 1):
+    raise SystemExit(f"unexpected substitution counts: url={n1}, sha={n2}, app={n3}")
+text = re.sub(r"\n  revision \d+\n", "\n", text)
 path.write_text(text)
 PY
+  uv run scripts/formula_resources.py --write
+  brew style Formula/local-whisper.rb
   if git diff --quiet; then
     echo "formula already up to date"
   else

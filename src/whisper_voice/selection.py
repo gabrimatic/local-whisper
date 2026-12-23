@@ -25,8 +25,18 @@ from ApplicationServices import (
     kAXFocusedUIElementAttribute,
     kAXSelectedTextAttribute,
 )
+from pynput._util.darwin import keycode_context, keycode_to_string
+from Quartz import (
+    CGEventCreateKeyboardEvent,
+    CGEventPost,
+    CGEventSetFlags,
+    CGEventSourceCreate,
+    kCGAnnotatedSessionEventTap,
+    kCGEventFlagMaskCommand,
+    kCGEventSourceStatePrivate,
+)
 
-from .utils import CLIPBOARD_TIMEOUT, log
+from .utils import CLIPBOARD_TIMEOUT, check_accessibility_trusted, log
 
 CLIPBOARD_DELAY = 0.15
 # Delay before synthetic keystrokes so a still-held shortcut modifier can't
@@ -148,6 +158,46 @@ def get_selected_text_accessibility() -> str | None:
         return None
 
 
+# Where C and V are on the standard layout. macOS uses these places for
+# shortcuts on layouts without Latin letters, such as Persian.
+_STANDARD_KEYCODES = {"c": 8, "v": 9}
+
+
+def _keycode(letter: str) -> int:
+    """The key that types ``letter`` on the current layout (Dvorak moves it)."""
+    try:
+        with keycode_context() as layout:
+            for code in range(128):
+                if (keycode_to_string(layout, code) or "").lower() == letter:
+                    return code
+    except Exception as e:
+        log(f"Keyboard layout could not be read: {type(e).__name__}: {e}", "WARN")
+    return _STANDARD_KEYCODES[letter]
+
+
+def press_command(letter: str) -> bool:
+    """Press Cmd+C or Cmd+V in the app in front. False when macOS forbids it.
+
+    Posted as a key event, which needs only Accessibility. Going through
+    System Events would need a third permission, and without it the keystroke
+    is dropped with no prompt.
+    """
+    if not check_accessibility_trusted():
+        log("Accessibility is not allowed, so no keys can be pressed", "WARN")
+        return False
+    # A source of its own: a modifier the user still holds is not mixed in.
+    source = CGEventSourceCreate(kCGEventSourceStatePrivate)
+    code = _keycode(letter)
+    for is_down in (True, False):
+        event = CGEventCreateKeyboardEvent(source, code, is_down)
+        if event is None:
+            return False
+        CGEventSetFlags(event, kCGEventFlagMaskCommand)
+        # Past our own event tap, which would otherwise see it as typing.
+        CGEventPost(kCGAnnotatedSessionEventTap, event)
+    return True
+
+
 def get_selected_text_via_copy(snapshot: ClipboardSnapshot) -> str | None:
     """Cmd+C fallback with a UUID marker.
 
@@ -163,13 +213,7 @@ def get_selected_text_via_copy(snapshot: ClipboardSnapshot) -> str | None:
             ['pbcopy'], input=marker.encode(), timeout=CLIPBOARD_TIMEOUT, check=True
         )
         time.sleep(MODIFIER_RELEASE_DELAY)
-        result = subprocess.run([
-            'osascript', '-e',
-            'tell application "System Events" to keystroke "c" using command down'
-        ], capture_output=True, timeout=CLIPBOARD_TIMEOUT)
-        if result.returncode != 0:
-            stderr = result.stderr.decode('utf-8', errors='replace')[:100]
-            log(f"Cmd+C failed (code={result.returncode}): {stderr}", "WARN")
+        if not press_command("c"):
             snapshot.restore()
             return None
         time.sleep(CLIPBOARD_DELAY)

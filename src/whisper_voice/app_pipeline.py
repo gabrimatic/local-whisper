@@ -470,7 +470,7 @@ class PipelineMixin:
         return bool(ok)
 
     def _paste_text_at_cursor_inner(self, text: str) -> bool:
-        from .selection import ClipboardSnapshot
+        from .selection import ClipboardSnapshot, press_command
 
         try:
             # Full pasteboard snapshot (all types): a copied image, file or
@@ -480,14 +480,10 @@ class PipelineMixin:
             subprocess.run(['pbcopy'], input=text.encode(), check=True, timeout=CLIPBOARD_TIMEOUT)
             time.sleep(0.05)
 
-            result = subprocess.run(
-                ['osascript', '-e', 'tell application "System Events" to keystroke "v" using command down'],
-                capture_output=True, timeout=CLIPBOARD_TIMEOUT
-            )
-            if result.returncode != 0:
+            if not press_command("v"):
                 # Leave the transcription on the clipboard so the user can
                 # still paste it by hand.
-                log(f"Auto-paste keystroke failed (code={result.returncode})", "ERR")
+                log("Auto-paste keystroke failed", "ERR")
                 return False
 
             time.sleep(0.4)

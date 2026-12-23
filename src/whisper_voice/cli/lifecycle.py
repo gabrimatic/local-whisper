@@ -11,6 +11,15 @@ import time
 from pathlib import Path
 
 from whisper_voice.config import _find_in_section, _replace_in_section
+from whisper_voice.ui_bundle import (
+    app_pids,
+    install_app,
+    is_service_command,
+    open_app,
+    quit_app,
+    record_runtime,
+    remove_old_login_entries,
+)
 
 from .constants import (
     C_BOLD,
@@ -19,11 +28,7 @@ from .constants import (
     C_RED,
     C_RESET,
     C_YELLOW,
-    INSTALL_BREW,
-    LAUNCHAGENT_LABEL,
-    LAUNCHAGENT_PLIST,
     LOCK_FILE,
-    get_install_method,
 )
 
 
@@ -44,15 +49,14 @@ def _is_running() -> tuple:
 
 
 def _find_pid() -> int | None:
-    """Return the service PID, or None. Matches only `wh _run` so sibling
-    CLI invocations (e.g. a concurrent `wh status`) are never mistaken
+    """Return the service PID, or None. Matches only `lw _run` so sibling
+    CLI invocations (e.g. a concurrent `lw status`) are never mistaken
     for the long-lived service."""
     pids = _find_pids()
     return pids[0] if pids else None
 
 
-def _is_service_command(command: str) -> bool:
-    return "local-whisper" in command and (" wh _run" in command or "/wh _run" in command)
+_is_service_command = is_service_command
 
 
 def _find_pids() -> list[int]:
@@ -343,93 +347,54 @@ def _pending_work_summary() -> str | None:
 
 
 def cmd_start() -> bool:
-    """Launch the service. Returns True when a launch was requested."""
+    """Open the app, which starts the engine. True when a launch was requested."""
     running, pid = _is_running()
-    if running:
+    if running and app_pids(include_old=False):
         pid_str = str(pid) if pid else "unknown"
         print(f"{C_YELLOW}Already running (pid {pid_str}){C_RESET}")
         return False
 
-    is_brew = get_install_method() == INSTALL_BREW
+    try:
+        app = install_app()
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"{C_RED}Local Whisper could not be put into Applications: {exc}{C_RESET}", file=sys.stderr)
+        sys.exit(1)
 
-    # Homebrew: prefer brew services which manages its own plist
-    if is_brew:
-        result = subprocess.run(["brew", "services", "start", "local-whisper"], capture_output=True)
-        if result.returncode == 0:
-            print(f"{C_GREEN}Started{C_RESET} (via brew services)")
-        else:
-            print(f"{C_RED}Failed to start via brew services{C_RESET}", file=sys.stderr)
-            stderr = result.stderr.decode().strip() if result.stderr else ""
-            if stderr:
-                print(f"  {C_DIM}{stderr}{C_RESET}", file=sys.stderr)
-            sys.exit(1)
-        return True
-
-    if LAUNCHAGENT_PLIST.exists():
-        # Ensure the agent is loaded (idempotent if already loaded)
-        subprocess.run(
-            ["launchctl", "load", str(LAUNCHAGENT_PLIST)],
-            capture_output=True,
-        )
-        uid = os.getuid()
-        # kickstart -k reliably starts the agent whether loaded-but-stopped or freshly loaded
-        result = subprocess.run(
-            ["launchctl", "kickstart", f"gui/{uid}/{LAUNCHAGENT_LABEL}"],
-            capture_output=True,
-        )
-        if result.returncode == 0:
-            print(f"{C_GREEN}Started{C_RESET} (via LaunchAgent)")
-        else:
-            # Fallback: try launchctl start
-            subprocess.run(["launchctl", "start", LAUNCHAGENT_LABEL], capture_output=True)
-            print(f"{C_GREEN}Started{C_RESET} (via LaunchAgent)")
-    else:
-        # No LaunchAgent installed - spawn directly. Prefer the stable runtime
-        # copy so the process keeps the same TCC identity as the LaunchAgent
-        # service (see setup.sh: RUNTIME_BIN).
-        wh_path = str(Path(sys.argv[0]).resolve())
-        runtime = Path(sys.executable).with_name("local-whisper")
-        cmd = [str(runtime), wh_path, "_run"] if runtime.is_file() else [wh_path, "_run"]
+    if app is None:
+        # Before macOS 26, or not built yet: the engine alone, with the
+        # permissions of the terminal it was started from.
+        print(f"{C_YELLOW}No app here (it needs macOS 26 and lw build). Starting the engine without it.{C_RESET}")
         subprocess.Popen(
-            cmd,
+            [sys.executable, str(Path(sys.argv[0]).resolve()), "_run"],
+            env=dict(os.environ, LOCAL_WHISPER_HEADLESS="1"),
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             start_new_session=True,
         )
-        print(f"{C_GREEN}Started{C_RESET}")
+        return True
+
+    # What earlier versions left running or in the login items.
+    _terminate_pids(_find_pids())
+    quit_app()
+    remove_old_login_entries()
+
+    record_runtime()
+    try:
+        open_app(app)
+    except (OSError, subprocess.CalledProcessError) as exc:
+        print(f"{C_RED}Local Whisper did not open: {exc}{C_RESET}", file=sys.stderr)
+        sys.exit(1)
+    print(f"{C_GREEN}Started{C_RESET}")
     return True
 
 
 def cmd_stop():
-    """Graceful kill with SIGTERM -> SIGKILL fallback."""
-    running, pid = _is_running()
-    if not running:
-        legacy_pids = _find_pids()
-        if legacy_pids:
-            print(f"{C_DIM}Stopping legacy service processes ({', '.join(map(str, legacy_pids))})...{C_RESET}")
-            _terminate_pids(legacy_pids)
-            _cleanup_lock()
-            print(f"{C_GREEN}Stopped{C_RESET}")
-            return
-        print(f"{C_DIM}Not running{C_RESET}")
-        return
-
-    # If Homebrew, also tell brew services to stop (prevents auto-restart)
-    if get_install_method() == INSTALL_BREW:
-        subprocess.run(["brew", "services", "stop", "local-whisper"], capture_output=True)
-
-    if pid is None:
-        print(f"{C_YELLOW}Running but PID not found - check Activity Monitor{C_RESET}", file=sys.stderr)
-        return
-
+    """Quit the app and its engine."""
     pids = _find_pids()
-    if not pids and pid:
-        pids = [pid]
-    try:
-        print(f"{C_DIM}Stopping ({', '.join(f'pid {p}' for p in pids)})...{C_RESET}")
-        _terminate_pids(pids)
+    if quit_app() or pids:
+        # The app stops its engine. Anything left is an engine without an app.
+        _terminate_pids(_find_pids())
         _cleanup_lock()
         print(f"{C_GREEN}Stopped{C_RESET}")
-    except Exception as exc:
-        print(f"{C_RED}Failed to stop service: {exc}{C_RESET}", file=sys.stderr)
-        sys.exit(1)
+    else:
+        print(f"{C_DIM}Not running{C_RESET}")

@@ -6,11 +6,11 @@ from __future__ import annotations
 
 import json
 import subprocess
-import sys
 from pathlib import Path
 from typing import Any
 
 from ..config import get_config
+from ..ui_bundle import bundled_app, installed_app
 from ..utils import log
 from .base import TranscriptionEngine
 
@@ -21,9 +21,9 @@ def apple_speech_helper_candidates() -> tuple[Path, ...]:
     """Return native-helper locations in runtime priority order."""
     repo_root = Path(__file__).resolve().parents[3]
     return (
-        Path.home() / ".whisper" / "LocalWhisperUI.app" / "Contents" / "MacOS" / HELPER_NAME,
+        installed_app() / "Contents" / "MacOS" / HELPER_NAME,
         repo_root / "LocalWhisperUI" / ".build" / "release" / HELPER_NAME,
-        Path(sys.prefix).parent / "LocalWhisperUI.app" / "Contents" / "MacOS" / HELPER_NAME,
+        bundled_app() / "Contents" / "MacOS" / HELPER_NAME,
     )
 
 
@@ -70,7 +70,7 @@ class AppleSpeechEngine(TranscriptionEngine):
         helper = self._resolved_helper()
         if helper is None:
             raise RuntimeError(
-                "Apple SpeechTranscriber helper is missing. Run 'wh build' to install it."
+                "Apple SpeechTranscriber helper is missing. Run 'lw build' to install it."
             )
         cfg = get_config().apple_speech
         args = [str(helper), command, "--locale", cfg.locale]
@@ -107,7 +107,7 @@ class AppleSpeechEngine(TranscriptionEngine):
         helper = self._resolved_helper()
         if helper is None:
             raise RuntimeError(
-                "Apple SpeechTranscriber helper is missing. Run 'wh build' to install it."
+                "Apple SpeechTranscriber helper is missing. Run 'lw build' to install it."
             )
         cfg = get_config().apple_speech
         process = subprocess.Popen(

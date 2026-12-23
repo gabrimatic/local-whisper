@@ -35,8 +35,8 @@ def test_homebrew_update_refreshes_upgrades_models_and_restarts(monkeypatch):
         ["/opt/homebrew/bin/brew", "update"],
         ["/opt/homebrew/bin/brew", "upgrade", doctor.FORMULA_NAME],
         ["/opt/homebrew/bin/brew", "--prefix", doctor.FORMULA_NAME],
-        ["/opt/homebrew/opt/local-whisper/bin/wh", "_prepare_models"],
-        ["/opt/homebrew/bin/brew", "services", "restart", doctor.FORMULA_NAME],
+        ["/opt/homebrew/opt/local-whisper/bin/lw", "_prepare_models"],
+        ["/opt/homebrew/opt/local-whisper/bin/lw", "restart"],
     ]
     assert all(env is None or env.get("HOMEBREW_NO_INSTALL_CLEANUP") == "1" for env in envs)
     assert statuses[-1] == ("done", "Update complete")
@@ -85,7 +85,7 @@ def test_update_fails_before_restart_when_active_model_cannot_prepare(monkeypatc
         calls.append(cmd)
         if cmd == ["/opt/homebrew/bin/brew", "--prefix", doctor.FORMULA_NAME]:
             return _ok(stdout="/opt/homebrew/opt/local-whisper\n")
-        if cmd == ["/opt/homebrew/opt/local-whisper/bin/wh", "_prepare_models"]:
+        if cmd == ["/opt/homebrew/opt/local-whisper/bin/lw", "_prepare_models"]:
             return SimpleNamespace(returncode=1, stdout="", stderr="model missing")
         return _ok()
 
