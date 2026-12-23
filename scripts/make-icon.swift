@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+// Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
+
 // Draws the app icon and writes it as an Icon Composer document (.icon) for actool:
 //   swiftc -parse-as-library scripts/make-icon.swift -o /tmp/make-icon
 //   /tmp/make-icon AppIcon.icon [preview.png]

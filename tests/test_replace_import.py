@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: MIT
-# Copyright (c) 2025-2026 Soroush Yousefpour
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+# Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
 """Unit tests for ``wh replace import <file>`` bulk-import parser.
 
 These tests exercise ``_import_replacements`` directly rather than spawning

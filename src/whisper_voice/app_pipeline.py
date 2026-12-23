@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: MIT
-# Copyright (c) 2025-2026 Soroush Yousefpour
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+# Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
 """Pipeline mixin: audio processing, transcription, grammar, output, retry/copy."""
 
 import subprocess

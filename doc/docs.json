@@ -37,6 +37,8 @@
           "reference/configuration",
           "reference/architecture",
           "reference/security",
+          "reference/license",
+          "reference/maintaining",
           "reference/testing",
           "reference/releasing"
         ]

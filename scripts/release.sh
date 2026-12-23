@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+# Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
+#
 # Cut a Local Whisper release end-to-end.
 #
 # Usage: ./scripts/release.sh X.Y.Z

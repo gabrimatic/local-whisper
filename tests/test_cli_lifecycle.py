@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: MIT
-# Copyright (c) 2025-2026 Soroush Yousefpour
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+# Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
 """
 Regression tests for CLI lifecycle config reporting.
 """
@@ -272,6 +272,7 @@ class TestEngineSwitchModelPreparation:
 
     def test_cli_whisperkit_switch_requires_cli_before_config_write(self, monkeypatch):
         from whisper_voice.cli import settings
+        from whisper_voice.engines import status as engine_status
         from whisper_voice.engines import whisperkit_runtime
 
         calls = []
@@ -291,6 +292,12 @@ class TestEngineSwitchModelPreparation:
         )
         monkeypatch.setattr(settings, "_is_running", lambda: (False, None))
         monkeypatch.setattr(settings, "_write_config_engine", lambda engine: calls.append(("write", engine)) or True)
+        # The model counts as downloaded: without this the switch fetches it.
+        monkeypatch.setattr(
+            engine_status,
+            "engine_model_spec",
+            lambda engine_id, model_id=None: SimpleNamespace(load_path="/models/whisperkit"),
+        )
 
         settings.cmd_engine(["whisperkit"])
 

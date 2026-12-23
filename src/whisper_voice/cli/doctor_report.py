@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: MIT
-# Copyright (c) 2025-2026 Soroush Yousefpour
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+# Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
 """Shareable `wh doctor --report` output.
 
 Captures the information a developer typically asks for in a bug report:

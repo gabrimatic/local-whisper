@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: MIT
-# Copyright (c) 2025-2026 Soroush Yousefpour
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+# Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
 """Kokoro voices on this Mac: names, labels, and which ones this install can speak.
 
 Kept free of audio and MLX imports so the CLI can list and check voices

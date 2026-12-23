@@ -3,3 +3,6 @@ contact_links:
   - name: Security vulnerability
     url: https://github.com/gabrimatic/local-whisper/security/advisories/new
     about: "Report security issues privately through GitHub Security Advisories."
+  - name: License and permission
+    url: https://github.com/gabrimatic/local-whisper/blob/main/NOTICE.md
+    about: "What you may do with Local Whisper, and how to ask for anything else."

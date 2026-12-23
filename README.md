@@ -1,6 +1,6 @@
 # Local Whisper
 
-[![License: PolyForm Noncommercial](https://img.shields.io/badge/license-PolyForm%20Noncommercial-lightgrey.svg)](LICENSE)
+[![License: PolyForm Strict 1.0.0](https://img.shields.io/badge/license-PolyForm%20Strict%201.0.0-lightgrey.svg)](LICENSE)
 [![Platform: macOS | iOS | Android](https://img.shields.io/badge/platform-macOS%20%7C%20iOS%20%7C%20Android-lightgrey.svg)]()
 [![Apple Silicon](https://img.shields.io/badge/Apple_Silicon-required-blue.svg)]()
 [![Python 3.11-3.12](https://img.shields.io/badge/Python-3.11--3.12-blue.svg)]()
@@ -74,7 +74,7 @@ wh setup
 
 The Homebrew path installs Local Whisper, downloads and warms the default Parakeet model, checks macOS permissions, starts the background service, and keeps updates simple.
 
-Source setup for development:
+From source, unchanged and for your own use:
 
 ```bash
 git clone https://github.com/gabrimatic/local-whisper.git
@@ -948,28 +948,19 @@ Data stored in `~/.whisper/`:
 
 Fluid Speech Pro by FluidVoice. Built on NVIDIA Parakeet TDT 0.6B v3 and Moondream Parakeet Ultra.
 
-<details>
-<summary><strong>Legal notices</strong></summary>
-
-### Trademarks
-
-"Whisper" is a trademark of OpenAI. "Apple Intelligence" is a trademark of Apple Inc. "WhisperKit" is a trademark of Argmax, Inc. "Qwen" is a trademark of Alibaba Cloud. "Parakeet" and "NeMo" are trademarks of NVIDIA Corporation. "Ollama" and "LM Studio" are trademarks of their respective owners.
-
-This project is not affiliated with, endorsed by, or sponsored by OpenAI, Apple, Argmax, Alibaba Cloud, NVIDIA, or any other trademark holder. All trademark names are used solely to describe compatibility with their respective technologies.
-
-### Third-Party Licenses
-
-This project depends on [pynput](https://github.com/moses-palmer/pynput), licensed under LGPL-3.0. It remains under its own license.
-
-The macOS app is set in [IBM Plex Sans](https://github.com/IBM/plex), licensed under the SIL Open Font License 1.1. The license ships beside the font in the app.
-
-Other dependencies keep their own licenses. See each package for details.
-
-</details>
+Libraries, speech models, and the typeface belong to their authors and keep their own licenses. All of them, with trademarks, are in [THIRD_PARTY.md](THIRD_PARTY.md).
 
 ## License
 
-Source-available under the PolyForm Noncommercial License 1.0.0. Noncommercial use, modification, and redistribution are allowed when the license and required notices stay with the software. Commercial use requires written permission from Soroush Yousefpour. See [LICENSE](LICENSE).
+**Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.** Local Whisper is made and owned by one person, and the source is public so you can see what it does with your voice. It is not open source.
+
+Under the [PolyForm Strict License 1.0.0](LICENSE) you may install it from here and use it for noncommercial purposes. You may not copy it into anything, change it, share it, host it, or sell it. Commercial use needs my written permission.
+
+When you show, review, or write about it, name it and its author: *Local Whisper by Soroush Yousefpour, https://github.com/gabrimatic/local-whisper*.
+
+[NOTICE.md](NOTICE.md) has this in full: what is allowed, official sources, credit, name and icon.
+
+I do not take contributions. Pull requests are closed, and bug reports are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ---
 

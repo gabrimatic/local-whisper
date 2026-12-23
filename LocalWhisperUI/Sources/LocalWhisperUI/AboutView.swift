@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+// Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
+
 import SwiftUI
 import AppKit
 
@@ -180,7 +183,7 @@ struct AboutView: View {
             VStack(alignment: .leading, spacing: 2) {
                 Text("Made by Soroush Yousefpour")
                     .font(Theme.Typography.bodyEmphasized)
-                Text("PolyForm Noncommercial 1.0.0. Sole author. No telemetry.")
+                Text("© 2025-2026, all rights reserved. PolyForm Strict 1.0.0.")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(Theme.TextColor.secondary)
             }

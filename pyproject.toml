@@ -7,9 +7,13 @@ name = "local-whisper"
 version = "1.15.0"
 description = "macOS dictation that transcribes on your Mac, with optional remote models and grammar cleanup"
 readme = "README.md"
-license = "PolyForm-Noncommercial-1.0.0"
+license = "LicenseRef-PolyForm-Strict-1.0.0"
+license-files = ["LICENSE", "NOTICE.md", "THIRD_PARTY.md"]
 requires-python = ">=3.11,<3.13"
 authors = [
+    { name = "Soroush Yousefpour" }
+]
+maintainers = [
     { name = "Soroush Yousefpour" }
 ]
 keywords = ["voice", "dictation", "transcription", "macos", "local", "privacy"]
@@ -56,6 +60,7 @@ wh = "whisper_voice:main"
 
 [project.urls]
 Homepage = "https://gabrimatic.info"
+License = "https://github.com/gabrimatic/local-whisper/blob/main/LICENSE"
 Repository = "https://github.com/gabrimatic/local-whisper"
 "Bug Tracker" = "https://github.com/gabrimatic/local-whisper/issues"
 Changelog = "https://github.com/gabrimatic/local-whisper/blob/main/CHANGELOG.md"

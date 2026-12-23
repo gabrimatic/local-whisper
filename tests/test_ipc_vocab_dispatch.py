@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: MIT
-# Copyright (c) 2025-2026 Soroush Yousefpour
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+# Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
 """Dispatch-level tests for the vocabulary/dictation/shortcut IPC handlers:
 messages go through IPCMixin._handle_ipc_message and must hit the real
 mutation entry points, resend snapshots, validate inputs, and trigger live

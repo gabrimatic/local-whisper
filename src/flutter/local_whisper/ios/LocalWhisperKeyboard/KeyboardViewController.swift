@@ -1,3 +1,6 @@
+// SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+// Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
+
 import UIKit
 
 /// The keyboard runs without Full Access. Apple then gives it no shared

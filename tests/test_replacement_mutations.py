@@ -1,5 +1,5 @@
-# SPDX-License-Identifier: MIT
-# Copyright (c) 2025-2026 Soroush Yousefpour
+# SPDX-License-Identifier: LicenseRef-PolyForm-Strict-1.0.0
+# Copyright (c) 2025-2026 Soroush Yousefpour. All rights reserved.
 """Tests for the dictionary persistence layer: TOML table rewrites against a
 real temp config file — quoting, control characters, bare keys, delta
 semantics, and refusal on unparseable files."""

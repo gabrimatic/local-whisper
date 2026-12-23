@@ -1,0 +1,16 @@
+cff-version: 1.2.0
+message: "When you show, review, quote, or write about Local Whisper, please cite it like this."
+type: software
+title: "Local Whisper"
+abstract: "Voice dictation, transcription, cleanup, and text-to-speech that runs on your own Mac."
+authors:
+  - given-names: Soroush
+    family-names: Yousefpour
+    website: "https://gabrimatic.info"
+url: "https://gabrimatic.github.io/local-whisper/"
+repository-code: "https://github.com/gabrimatic/local-whisper"
+license-url: "https://github.com/gabrimatic/local-whisper/blob/main/LICENSE"
+keywords:
+  - dictation
+  - speech-to-text
+  - macOS

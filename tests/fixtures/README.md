@@ -1,6 +1,6 @@
 # Test Fixtures
 
-All audio fixtures in this directory are original project recordings and use the same MIT license as the rest of the repository.
+All audio fixtures in this directory are original project recordings by Soroush Yousefpour, under the same [license](../../LICENSE) as the rest of the repository.
 
 | File | Description |
 |------|-------------|

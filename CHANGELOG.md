@@ -4,6 +4,14 @@ This changelog tracks notable Local Whisper changes.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
+## [Unreleased]
+
+### Changed
+
+- New license: the [PolyForm Strict License 1.0.0](LICENSE). You may install Local Whisper from its official sources and use it for noncommercial purposes. Copying, changing, and sharing it are no longer allowed. [NOTICE.md](NOTICE.md) says it in plain words, with how to credit it. Earlier versions keep the license they were published with.
+- Contributions are closed. Bug reports are welcome.
+- [THIRD_PARTY.md](THIRD_PARTY.md) lists the libraries, speech models, and typeface that belong to others.
+
 ## [1.15.0] - 2026-12-23
 
 ### Changed

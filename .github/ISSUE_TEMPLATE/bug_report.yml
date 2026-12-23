@@ -115,3 +115,11 @@ body:
       description: Anything else that helps with triage.
     validations:
       required: false
+
+  - type: checkboxes
+    id: terms
+    attributes:
+      label: Before you send it
+      options:
+        - label: "This describes a problem and contains no code or patch. I know that Local Whisper takes no contributions and that a report gives me no rights in it."
+          required: true

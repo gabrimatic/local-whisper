@@ -1,35 +1,3 @@
-## Summary
+**Local Whisper does not take contributions.** It has one author, and pull requests from anyone else are closed without being used. Please report a bug instead: https://github.com/gabrimatic/local-whisper/issues/new?template=bug_report.yml
 
-- **What changed:**
-- **Why:**
-
-## Change Type
-
-- [ ] Bug fix
-- [ ] New feature
-- [ ] Refactor
-- [ ] Documentation
-- [ ] New transcription engine or grammar backend
-- [ ] Mobile app change
-
-## Test Plan
-
-1.
-2.
-3.
-
-## Visible Changes
-
-_List any changes to behavior, config, UI, or CLI. Write `None` if internal only._
-
-## Checklist
-
-- [ ] Tested end-to-end (record, transcribe, grammar correction)
-- [ ] README updated (if behavior changed)
-- [ ] `doc/` updated (if visible docs, mobile, config, runtime, or release behavior changed)
-- [ ] No breaking config changes (or migration notes below)
-- [ ] Lazy loading preserved (no eager backend/model initialization)
-
-## Migration Notes
-
-_If this PR changes config format, CLI flags, or default behavior, describe the upgrade path. Otherwise delete this section._
+See [CONTRIBUTING.md](https://github.com/gabrimatic/local-whisper/blob/main/CONTRIBUTING.md) and [NOTICE.md](https://github.com/gabrimatic/local-whisper/blob/main/NOTICE.md).
