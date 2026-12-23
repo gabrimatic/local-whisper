@@ -11,6 +11,8 @@ struct OnboardingView: View {
 
     @State private var step: Step
     @State private var hostWindow: NSWindow?
+    /// Keyboard focus starts on the button that moves on, not on Skip setup.
+    @FocusState private var forwardFocused: Bool
     /// Which way the pages slide.
     @State private var movingForward = true
 
@@ -427,12 +429,19 @@ struct OnboardingView: View {
                     go(to: Step(rawValue: step.rawValue + 1) ?? .ready)
                 }
                 .buttonStyle(.inkPrimary)
+                .focused($forwardFocused)
                 .keyboardShortcut(.return)
             } else {
                 Button(checklistComplete ? "Get started" : "Close for now") { finish() }
                     .buttonStyle(.inkPrimary)
+                    .focused($forwardFocused)
                     .keyboardShortcut(.return)
             }
+        }
+        // The window picks its own first control while it opens; this runs after.
+        .task {
+            try? await Task.sleep(for: .milliseconds(150))
+            forwardFocused = true
         }
     }
 

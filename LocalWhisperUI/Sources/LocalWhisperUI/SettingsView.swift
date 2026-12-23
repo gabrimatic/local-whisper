@@ -76,14 +76,11 @@ struct SettingsView: View {
     // MARK: - Detail panels
 
     private var detail: some View {
-        ZStack {
-            panelContent
-                .id(selection)
-                // The new panel's rows slide in on their own (PanelScaffold);
-                // the old one only has to get out of the way.
-                .transition(.asymmetric(insertion: .identity, removal: .opacity))
-        }
-        .animation(.easeOut(duration: 0.12), value: selection)
+        // The old panel leaves at once and the new one's rows arrive on their
+        // own (PanelScaffold), so two panels are never read through each other.
+        panelContent
+            .id(selection)
+            .transition(.identity)
     }
 
     @ViewBuilder
