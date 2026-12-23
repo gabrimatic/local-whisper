@@ -19,7 +19,7 @@ from .lifecycle import cmd_start, cmd_stop
 _PROGRAMS = {
     "LocalWhisperUI": "Local Whisper",
     "LocalWhisperEngine": "Local Whisper Engine",
-    "LocalWhisperSpeech": "LocalWhisperSpeech",
+    "LocalWhisperSpeech": "Local Whisper Speech",
 }
 
 # macOS ties a permission to the app's signature. Signed with a certificate it
@@ -73,7 +73,7 @@ def _assemble_app(ui_dir: Path, app: Path) -> None:
     identity = os.environ.get(_SIGN_IDENTITY_ENV) or "-"
     rights = ui_dir / "Entitlements"
     for part, entitlements in (
-        (programs / "LocalWhisperSpeech", None),
+        (programs / "Local Whisper Speech", None),
         (programs / "Local Whisper Engine", rights / "Engine.entitlements"),
         (fresh, rights / "App.entitlements"),
     ):

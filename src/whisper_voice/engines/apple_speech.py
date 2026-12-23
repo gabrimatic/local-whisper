@@ -21,9 +21,9 @@ def apple_speech_helper_candidates() -> tuple[Path, ...]:
     """Return native-helper locations in runtime priority order."""
     repo_root = Path(__file__).resolve().parents[3]
     return (
-        installed_app() / "Contents" / "MacOS" / HELPER_NAME,
+        installed_app() / "Contents" / "MacOS" / "Local Whisper Speech",
         repo_root / "LocalWhisperUI" / ".build" / "release" / HELPER_NAME,
-        bundled_app() / "Contents" / "MacOS" / HELPER_NAME,
+        bundled_app() / "Contents" / "MacOS" / "Local Whisper Speech",
     )
 
 

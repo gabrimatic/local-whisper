@@ -3,6 +3,11 @@
   "theme": "mint",
   "name": "Local Whisper",
   "favicon": "/favicon.svg",
+  "logo": {
+    "light": "/logo/light.svg",
+    "dark": "/logo/dark.svg",
+    "href": "https://gabrimatic.github.io/local-whisper/"
+  },
   "colors": {
     "primary": "#3282B8",
     "light": "#BBE1FA",

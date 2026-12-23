@@ -90,7 +90,6 @@ ignore = [
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/whisper_voice"]
-include = ["src/whisper_voice/assets/*.png"]
 
 [tool.hatch.build.targets.sdist]
 include = [
@@ -102,7 +101,6 @@ include = [
     "/CHANGELOG.md",
     "/install.sh",
     "/setup.sh",
-    "/src/whisper_voice/assets/*.png",
 ]
 exclude = [
     "/LocalWhisperUI/.build",

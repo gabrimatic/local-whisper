@@ -67,6 +67,11 @@ enum Theme {
         /// Fills and glyphs. Text stays in the text colors: the accent on
         /// the ground is under 4.5:1.
         static let accent = Color(nsColor: Palette.accent)
+        /// The cursor in the logo. On ink one step brighter than the accent,
+        /// which gets lost there at small sizes.
+        static let logo = Color(nsColor: NSColor(name: nil) { appearance in
+            appearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua ? Palette.rgb(0x459FDC) : Palette.accent
+        })
         /// Text and glyphs on an accent fill.
         static let onAccent = Color.white
     }

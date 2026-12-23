@@ -23,7 +23,6 @@ from ._install import INSTALL_BREW, get_install_method
 APP_NAME = "Local Whisper.app"
 BUNDLE_ID = "com.local-whisper.ui"
 EXECUTABLE = "Contents/MacOS/Local Whisper"
-SPEECH_HELPER = "Contents/MacOS/LocalWhisperSpeech"
 
 # Set by the app for the engine it starts, to the path of the app.
 APP_ENV = "LOCAL_WHISPER_APP"
@@ -82,6 +81,23 @@ def is_current(installed: Path, bundled: Path) -> bool:
     return True
 
 
+def _show_only(app: Path) -> None:
+    """Make ``app`` the one macOS shows for this name and icon.
+
+    Before 1.16 the Homebrew folder and ~/.whisper held a menu app of the same
+    identity, and macOS can go on showing its old icon in prompts and lists.
+    """
+    register = Path(
+        "/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister"
+    )
+    old = [Path.home() / ".whisper" / "LocalWhisperUI.app"]
+    if get_install_method() == INSTALL_BREW:
+        old += Path(sys.prefix).parent.parent.glob("*/LocalWhisperUI.app")
+    with contextlib.suppress(OSError):
+        subprocess.run([str(register), "-u", *map(str, old)], capture_output=True)
+        subprocess.run([str(register), "-f", str(app)], capture_output=True)
+
+
 def install_app() -> Path | None:
     """Put this version's app into Applications. None when there is no app."""
     if int((platform.mac_ver()[0] or "0").split(".")[0]) < 26:
@@ -105,6 +121,7 @@ def install_app() -> Path | None:
     finally:
         for leftover in (fresh, old):
             shutil.rmtree(leftover, ignore_errors=True)
+    _show_only(target)
     return target
 
 

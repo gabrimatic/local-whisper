@@ -8,6 +8,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Changed
 
+- New logo: your voice on both sides, and in the middle the text cursor it becomes. It is one drawing everywhere now: the app, the menu bar, macOS permission prompts and lists, the phone apps, the documentation, and this repository.
+- The menu bar icon is the logo. Its bars spread from the cursor while you speak, and the cursor turns into the check or the exclamation mark in place.
 - Local Whisper is one app in Applications now. It asks for Microphone and Accessibility itself, under its own name and icon, and opens at login as Local Whisper. Before, macOS listed the parts as Python, python3.12, local-whisper, or wh. After this update macOS asks once more for both permissions; the old entries in System Settings can be deleted.
 - Every release is signed with the same certificate, so updates keep the permissions you gave. Before, an update of Python could cancel them without a word.
 - The command is `lw`. `wh` still works.
@@ -19,6 +21,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ### Fixed
 
+- After an update from a version before 1.16, macOS could go on showing the old menu app's icon and name. Local Whisper now takes the old copies out of the list macOS keeps.
+- The Apple speech helper is called Local Whisper Speech in Activity Monitor, like the other parts of the app.
 - A missing permission no longer looks like a broken app: the menu bar icon and the menu say which one is missing, and Allow always brings up the macOS prompt, also after an earlier No or when the switch in System Settings is on but no longer counts. Dictation works the moment it is allowed, without a restart.
 - Pasting, replacing a selection, and reading a selection in Chrome and similar apps went through System Events, which needs a third permission macOS did not always ask for. They now need only Accessibility.
 - `lw doctor` checks the permissions of Local Whisper, not of the terminal it runs in.

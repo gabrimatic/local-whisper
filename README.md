@@ -1,4 +1,9 @@
-# Local Whisper
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="doc/logo/dark.svg">
+    <img src="doc/logo/light.svg" alt="Local Whisper" height="64">
+  </picture>
+</h1>
 
 [![License: PolyForm Strict 1.0.0](https://img.shields.io/badge/license-PolyForm%20Strict%201.0.0-lightgrey.svg)](LICENSE)
 [![Platform: macOS | iOS | Android](https://img.shields.io/badge/platform-macOS%20%7C%20iOS%20%7C%20Android-lightgrey.svg)]()

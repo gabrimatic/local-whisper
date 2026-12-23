@@ -459,10 +459,14 @@ private struct MenuBarMarkRenderer {
         let bars: [Bar]
         let stroke: [SIMD2<Double>]
         let cursor: Double
+        let arms: Double
     }
 
     private static let size = CGSize(width: 23, height: 18)
-    private static let heights = [6.0, 13, 8, 11]
+    /// Two bars on each side of the cursor in the middle, as in the logo.
+    private static let places = [2.5, 6.75, 15.25, 19.5]
+    private static let heights = [4.0, 8, 8, 4]
+    private static let middle = 11.0
     private static let line: [SIMD2<Double>] = [[0, -7], [0, 0], [0, 7]]
     private static let check: [SIMD2<Double>] = [[-5, 0.5], [-1.4, 4.2], [5.6, -4.8]]
     private static let bang: [SIMD2<Double>] = [[0, -7], [0, -3], [0, 1.4]]
@@ -470,10 +474,13 @@ private struct MenuBarMarkRenderer {
 
     private var look: MenuBarMark.Look = .idle
     private var startedAt = 0.0
-    private var bars: [Bar] = heights.enumerated().map { Bar(x: 2 + Double($0.offset) * 4, height: $0.element) }
-    private var previousBars: [Bar] = heights.enumerated().map { Bar(x: 2 + Double($0.offset) * 4, height: $0.element) }
-    private var cursor = 19.0
-    private var previousCursor = 19.0
+    private var bars: [Bar] = zip(places, heights).map { Bar(x: $0, height: $1) }
+    private var previousBars: [Bar] = zip(places, heights).map { Bar(x: $0, height: $1) }
+    private var cursor = middle
+    private var previousCursor = middle
+    /// How far the cursor's arms are out: 1 on the cursor, 0 on a check or mark.
+    private var arms = 1.0
+    private var previousArms = 1.0
     private var stroke = line
     private var previousStroke = line
     private var lastDrawing: Drawing?
@@ -482,6 +489,7 @@ private struct MenuBarMarkRenderer {
         previousBars = bars
         previousCursor = cursor
         previousStroke = stroke
+        previousArms = arms
         look = next
         startedAt = now
     }
@@ -496,23 +504,22 @@ private struct MenuBarMarkRenderer {
 
         let goalCursor: Double
         switch look {
-        case .done, .failed: goalCursor = 11
-        case .speaking: goalCursor = 2.5
-        case .transcribing: goalCursor = calm ? 19 : 1.5 + sweep * 18
-        default: goalCursor = 19
+        case .transcribing: goalCursor = calm ? Self.middle : 2.5 + sweep * 17
+        default: goalCursor = Self.middle
         }
         for index in 0..<4 {
-            var goal = Bar(x: 2 + Double(index) * 4, height: Self.heights[index])
+            var goal = Bar(x: Self.places[index], height: Self.heights[index])
+            // 0 beside the cursor, 1 outside: a voice spreads from the middle.
+            let outward = index == 0 || index == 3 ? 1.0 : 0.0
             // Each bar hears the voice a moment later than the one before.
-            let ripple = 0.72 + 0.28 * sin(now * 9 - Double(index) * 1.4)
+            let ripple = 0.72 + 0.28 * sin(now * 9 - outward * 1.8 - Double(index) * 0.5)
             switch look {
             case .recording:
-                goal.height = 3 + 12 * clamp(level * (still || calm ? 1 : ripple) * (index % 2 == 0 ? 0.85 : 1))
+                goal.height = 2.5 + 11.5 * clamp(level * (still || calm ? 1 : ripple) * (1 - outward * 0.45))
             case .speaking:
-                goal.x = 7 + Double(index) * 4
-                goal.height = 3 + 12 * (still ? 0.6 : LevelTrail.sample(now * 0.9 - Double(index) * 0.13))
+                goal.height = 2.5 + 11.5 * (still ? 0.6 : LevelTrail.sample(now * 0.9 - outward * 0.16)) * (1 - outward * 0.3)
             case .transcribing:
-                goal = Bar(x: 3 + Double(index) * 4, width: index == 1 ? 2.4 : 4, height: 2.4)
+                goal = Bar(x: Self.places[index], width: 3.2, height: 2.4)
                 goal.alpha = calm
                     ? 0.7 + 0.3 * sin(now * 4 - Double(index) * 0.9)
                     : (goal.x > goalCursor ? 0.45 : 1)
@@ -526,7 +533,7 @@ private struct MenuBarMarkRenderer {
             case .problem:
                 goal.height = 2
             case .done, .failed:
-                goal = Bar(x: 11, width: 2, height: 0)
+                goal = Bar(x: Self.middle, width: 2, height: 0)
             case .idle:
                 break
             }
@@ -557,12 +564,15 @@ private struct MenuBarMarkRenderer {
         }
         let formed = still || calm ? 1 : (t < 0.1 ? 0 : overshoot(clamp((t - 0.1) / 0.4)))
         stroke = zip(previousStroke, shape).map { from, to in from + (to - from) * formed }
+        // The arms fold in before the cursor becomes a check, and come out last.
+        let isCursor = shape == Self.line
+        arms = mix(previousArms, isCursor ? 1 : 0, clamp(isCursor ? formed : (still || calm ? 1 : t / 0.12)))
 
-        let drawing = Drawing(look: look, bars: bars, stroke: stroke, cursor: cursor)
+        let drawing = Drawing(look: look, bars: bars, stroke: stroke, cursor: cursor, arms: arms)
         guard drawing != lastDrawing else { return nil }
         lastDrawing = drawing
 
-        let bars = bars, stroke = stroke, cursor = cursor
+        let bars = bars, stroke = stroke, cursor = cursor, arms = arms
         let strokeAlpha = look == .offline ? 0.55 : 1
         let dotRadius = dotY == nil ? 0 : 1.4 * clamp(formed)
         let image = NSImage(size: Self.size, flipped: true) { _ in
@@ -584,8 +594,31 @@ private struct MenuBarMarkRenderer {
                 let position = CGPoint(x: cursor + 0.5 + point.x, y: middle + point.y)
                 if index == 0 { path.move(to: position) } else { path.line(to: position) }
             }
-            NSColor.black.withAlphaComponent(strokeAlpha).setStroke()
+            // Stem and arms as one shape, so a faded cursor has no darker joints.
+            let context = NSGraphicsContext.current?.cgContext
+            context?.saveGState()
+            context?.setAlpha(strokeAlpha)
+            context?.beginTransparencyLayer(auxiliaryInfo: nil)
+            NSColor.black.setStroke()
             path.stroke()
+            if arms > 0.05 {
+                let ends = NSBezierPath()
+                ends.lineWidth = 1.5
+                ends.lineCapStyle = .round
+                for end in [-1.0, 1.0] {
+                    for side in [-1.0, 1.0] {
+                        ends.move(to: CGPoint(x: cursor + 0.5, y: middle + end * 6.6))
+                        ends.curve(
+                            to: CGPoint(x: cursor + 0.5 + side * 2.9 * arms, y: middle + end * 7.25),
+                            controlPoint1: CGPoint(x: cursor + 0.5 + side * 0.6 * arms, y: middle + end * 7.1),
+                            controlPoint2: CGPoint(x: cursor + 0.5 + side * 1.4 * arms, y: middle + end * 7.25)
+                        )
+                    }
+                }
+                ends.stroke()
+            }
+            context?.endTransparencyLayer()
+            context?.restoreGState()
             if let dotY, dotRadius > 0.05 {
                 NSColor.black.setFill()
                 NSBezierPath(ovalIn: CGRect(
@@ -602,24 +635,57 @@ private struct MenuBarMarkRenderer {
 
 // MARK: - App mark
 
-/// The menu bar mark as a still picture, with the cursor in the accent.
+/// The logo as a still picture.
 struct VoiceMark: View {
     var height: CGFloat = 18
 
     var body: some View {
         Canvas { context, size in
-            let scale = size.height / 18
-            context.scaleBy(x: scale, y: scale)
-            for (index, bar) in [6.0, 13, 8, 11].enumerated() {
-                let rect = CGRect(x: 1 + Double(index) * 4, y: 9 - bar / 2, width: 2, height: bar)
-                context.fill(Path(roundedRect: rect, cornerRadius: 1), with: .color(Theme.TextColor.primary))
-            }
-            var cursor = Path()
-            cursor.move(to: CGPoint(x: 19, y: 2))
-            cursor.addLine(to: CGPoint(x: 19, y: 16))
-            context.stroke(cursor, with: .color(Theme.Brand.accent), style: StrokeStyle(lineWidth: 2.2, lineCap: .round))
+            context.translateBy(x: size.width / 2, y: size.height / 2)
+            context.scaleBy(x: size.height / LogoShape.height, y: size.height / LogoShape.height)
+            context.fill(LogoShape.bars, with: .color(Theme.TextColor.primary))
+            context.fill(LogoShape.cursor, with: .color(Theme.Brand.logo))
         }
-        .frame(width: height * 21 / 18, height: height)
+        .frame(width: height * LogoShape.width / LogoShape.height, height: height)
         .accessibilityHidden(true)
     }
+}
+
+/// The Local Whisper logo: your voice on both sides of the text cursor it
+/// becomes. The same measures as scripts/make-icon.swift, around (0, 0).
+enum LogoShape {
+    static let height: CGFloat = 68
+    static let width: CGFloat = 80.8
+
+    static let bars: Path = {
+        var path = Path()
+        for (offset, height) in [(19.2, 33.0), (35.2, 16.5)] as [(CGFloat, CGFloat)] {
+            for side in [-1.0, 1.0] as [CGFloat] {
+                path.addRoundedRect(
+                    in: CGRect(x: side * offset - 5.2, y: -height / 2, width: 10.4, height: height),
+                    cornerSize: CGSize(width: 5.2, height: 5.2), style: .circular
+                )
+            }
+        }
+        return path
+    }()
+
+    static let cursor: Path = {
+        var arms = Path()
+        for end in [-1.0, 1.0] as [CGFloat] {
+            let y = end * 30.1
+            for side in [-1.0, 1.0] as [CGFloat] {
+                arms.move(to: CGPoint(x: 0, y: y - end * 4))
+                arms.addCurve(
+                    to: CGPoint(x: side * 13, y: y),
+                    control1: CGPoint(x: side * 2.34, y: y - end * 0.6), control2: CGPoint(x: side * 6.5, y: y)
+                )
+            }
+        }
+        var path = arms.strokedPath(StrokeStyle(lineWidth: 7.8, lineCap: .round, lineJoin: .round))
+        path.addRoundedRect(
+            in: CGRect(x: -5.3, y: -30, width: 10.6, height: 60), cornerSize: CGSize(width: 5.3, height: 5.3), style: .circular
+        )
+        return path
+    }()
 }
