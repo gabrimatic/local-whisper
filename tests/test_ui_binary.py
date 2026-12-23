@@ -17,6 +17,8 @@ def _places(monkeypatch, tmp_path):
     installed = tmp_path / "Applications" / ui_bundle.APP_NAME
     monkeypatch.setattr(ui_bundle, "bundled_app", lambda: bundled)
     monkeypatch.setattr(ui_bundle, "installed_app", lambda: installed)
+    # The app needs macOS 26; CI runs these tests on an older one.
+    monkeypatch.setattr(ui_bundle.platform, "mac_ver", lambda: ("26.0", ("", "", ""), "arm64"))
     return bundled, installed
 
 

@@ -167,7 +167,18 @@ bash -n setup.sh && bash -n install.sh
 .venv/bin/ruff check src/ tests/
 offline .venv/bin/python -m pytest tests/ -q --ignore=tests/test_flow.py
 UV_PROJECT_ENVIRONMENT="$WORK/py311" uv sync --locked --quiet --python 3.11
-offline "$WORK/py311/bin/python" -m pytest tests/ -q --ignore=tests/test_flow.py
+# GitHub runs the tests on macOS 15, where parts of the app are off. Say so here too.
+cat > "$WORK/as_on_github.py" <<'PY'
+import platform
+import sys
+
+platform.mac_ver = lambda *_: ("15.7", ("", "", ""), "arm64")
+
+import pytest
+
+sys.exit(pytest.main(["tests/", "-q", "--ignore=tests/test_flow.py"]))
+PY
+offline "$WORK/py311/bin/python" "$WORK/as_on_github.py"
 (cd LocalWhisperUI && swift build -c release && swift test)
 (cd src/flutter/local_whisper && flutter pub get --enforce-lockfile && flutter analyze && flutter test)
 

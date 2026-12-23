@@ -41,6 +41,8 @@ def test_interrupted_copy_preserves_installed_app(monkeypatch, tmp_path):
         (app / ui_bundle.EXECUTABLE).write_text(content)
     monkeypatch.setattr(ui_bundle, "bundled_app", lambda: bundled)
     monkeypatch.setattr(ui_bundle, "installed_app", lambda: installed)
+    # The app needs macOS 26; CI runs this test on an older one.
+    monkeypatch.setattr(ui_bundle.platform, "mac_ver", lambda: ("26.0", ("", "", ""), "arm64"))
 
     def disk_full(command, **kwargs):
         raise subprocess.CalledProcessError(1, command)
