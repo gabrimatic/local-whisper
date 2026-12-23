@@ -11,7 +11,7 @@ Local Whisper's release path is direct to `main`.
 ./scripts/release.sh <version>
 ```
 
-The script updates desktop, mobile, and keyboard versions, then runs everything CI runs on this Mac first: lint, the Python tests on 3.11 and 3.12 with an empty home and no network, the Swift build and tests, and the Flutter checks. It builds and signs `Local Whisper.app`, pushes `main` once, waits for CI on that commit, and publishes the tag, the GitHub release, and the Homebrew formula in one commit each. Anything that fails stops it before GitHub sees it.
+The script updates desktop, mobile, and keyboard versions, then runs every check on this Mac: lint, the Python tests on 3.11 and 3.12 with an empty home and no network, the Swift build and tests, the Flutter checks, and the documentation. It builds and signs `Local Whisper.app`, pushes `main` once, and publishes the tag, the GitHub release, and the Homebrew formula. Anything that fails stops it before GitHub sees it. GitHub itself checks only Dependabot's pull requests.
 
 Set `LOCAL_WHISPER_SIGN_IDENTITY` to the certificate releases are signed with. macOS ties the permissions people granted to that certificate, so it must stay the same.
 

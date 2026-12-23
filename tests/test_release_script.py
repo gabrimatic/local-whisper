@@ -102,8 +102,10 @@ def test_missing_test_environment_stops_before_version_mutation(tmp_path):
     assert (root / "pyproject.toml").read_text() == 'version = "1.10.1"\n'
 
 
-def test_failed_branch_ci_does_not_create_or_push_release_tag(tmp_path):
+def test_failed_local_check_pushes_and_publishes_nothing(tmp_path):
     root, env, trace = _release_checkout(tmp_path, with_tests=True)
+    swift = tmp_path / "bin/swift"
+    swift.write_text('#!/bin/sh\nprintf "%s\\n" "swift $*" >> "$RELEASE_TEST_TRACE"\nexit 1\n')
 
     result = subprocess.run(
         ["bash", "scripts/release.sh", "1.11.0"],
@@ -117,13 +119,5 @@ def test_failed_branch_ci_does_not_create_or_push_release_tag(tmp_path):
 
     assert result.returncode != 0
     commands = trace.read_text().splitlines()
-    assert "git push origin main" in commands
-    assert commands.index("uv lock --quiet") < commands.index("git push origin main")
-    # Everything runs here before GitHub hears of it, and main goes up once.
-    assert commands.index("swift test") < commands.index("git push origin main")
-    assert commands.index("flutter test") < commands.index("git push origin main")
-    assert commands.count("git push origin main") == 1
-    assert any(command.startswith("git add ") and " uv.lock " in command for command in commands)
-    assert not any(command.startswith("git tag -a") for command in commands)
-    assert not any(command.startswith("git push origin v") for command in commands)
-    assert not any(command.startswith("gh release create") for command in commands)
+    assert "swift build -c release" in commands
+    assert not any(command.startswith(("git commit", "git push", "git tag -a", "gh release")) for command in commands)

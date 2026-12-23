@@ -10,21 +10,22 @@
 #   1. Sanity checks (clean tree, on main, ahead of origin/main or level with it)
 #   2. Bumps the version in pyproject.toml, uv.lock, and the mobile app
 #   3. Rewrites CHANGELOG.md [Unreleased] → [X.Y.Z] - TODAY
-#   4. Runs everything GitHub will run, here, the way GitHub runs it: tests with
-#      an empty home and no network, on both Python versions
+#   4. Runs every check here, as strictly as a clean machine would: tests with an
+#      empty home and no network, on both Python versions and as an older macOS,
+#      then Swift, Flutter, and the documentation
 #   5. Builds and signs Local Whisper.app and zips it
 #   6. Shows the diff and waits for confirmation
-#   7. Commits and pushes main once, waits for CI, then tags
+#   7. Commits, pushes main once, and tags
 #   8. Creates the GitHub release with the app, wheel, and source archive
 #   9. Updates the homebrew-local-whisper formula in one commit
 #
-# Nothing reaches GitHub before step 7, so a failure costs no CI time.
+# GitHub runs no checks on a push. Step 4 is the only gate, and it stops everything.
 #
 # Requirements:
 #   - `gh` authed to github.com with push on both repos
 #   - homebrew-local-whisper checked out at ../homebrew-local-whisper
 #     (override with HOMEBREW_TAP_DIR=/path/to/tap)
-#   - .venv with the dev dependencies, uv, swift, and flutter
+#   - .venv with the dev dependencies, uv, swift, flutter, and mint
 #   - LOCAL_WHISPER_SIGN_IDENTITY: the certificate every release is signed with.
 #     macOS ties the permissions people granted to it, so it must not change.
 
@@ -148,7 +149,7 @@ else:
     path.write_text(text)
 PY
 
-# 4. What CI runs, before CI does
+# 4. Every check, on this Mac
 echo "==> Checking everything here first"
 WORK="$(mktemp -d -t lw-release)"
 trap 'rm -rf "$WORK"' EXIT
@@ -165,10 +166,20 @@ offline() { HOME="$WORK/home" sandbox-exec -f "$WORK/offline.sb" "$@"; }
 
 bash -n setup.sh && bash -n install.sh
 .venv/bin/ruff check src/ tests/
+offline .venv/bin/python -c "
+from whisper_voice.app import App
+from whisper_voice.audio import Recorder
+from whisper_voice.audio_processor import AudioProcessor
+from whisper_voice.backup import Backup
+from whisper_voice.config import get_config
+from whisper_voice.grammar import Grammar
+from whisper_voice.ipc_server import IPCServer
+from whisper_voice.transcriber import Transcriber
+"
 offline .venv/bin/python -m pytest tests/ -q --ignore=tests/test_flow.py
 UV_PROJECT_ENVIRONMENT="$WORK/py311" uv sync --locked --quiet --python 3.11
-# GitHub runs the tests on macOS 15, where parts of the app are off. Say so here too.
-cat > "$WORK/as_on_github.py" <<'PY'
+# Before macOS 26 parts of the app are off. The tests have to hold there too.
+cat > "$WORK/as_older_macos.py" <<'PY'
 import platform
 import sys
 
@@ -178,9 +189,10 @@ import pytest
 
 sys.exit(pytest.main(["tests/", "-q", "--ignore=tests/test_flow.py"]))
 PY
-offline "$WORK/py311/bin/python" "$WORK/as_on_github.py"
+offline "$WORK/py311/bin/python" "$WORK/as_older_macos.py"
 (cd LocalWhisperUI && swift build -c release && swift test)
 (cd src/flutter/local_whisper && flutter pub get --enforce-lockfile && flutter analyze && flutter test)
+(cd doc && mint validate && mint broken-links)
 
 # 5. The app
 echo "==> Building and signing the app"
@@ -218,26 +230,11 @@ if [[ ! "$reply" =~ ^[Yy]$ ]]; then
   exit 1
 fi
 
-# 7. Commit, push, verify CI, then publish the tag
+# 7. Commit, push, and publish the tag
 git add pyproject.toml uv.lock CHANGELOG.md \
   src/flutter/local_whisper/pubspec.yaml src/flutter/local_whisper/ios/LocalWhisperKeyboard/Info.plist
 git commit -m "chore: release $TAG"
 git push origin main
-release_sha="$(git rev-parse HEAD)"
-ci_run=""
-for attempt in {1..30}; do
-  ci_run="$(gh run list --workflow ci.yml --event push --commit "$release_sha" \
-    --json databaseId --jq '.[0].databaseId // empty')"
-  if [ -n "$ci_run" ]; then
-    break
-  fi
-  sleep 2
-done
-if [ -z "$ci_run" ]; then
-  echo "error: CI did not start for $release_sha; no release tag was published" >&2
-  exit 1
-fi
-gh run watch "$ci_run" --exit-status
 git tag -a "$TAG" -m "$TAG"
 git push origin "$TAG"
 

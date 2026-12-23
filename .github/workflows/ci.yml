@@ -1,12 +1,8 @@
 name: CI
 
+# Not on push: scripts/release.sh runs every one of these checks on the
+# author's Mac before anything is pushed. Here they cover Dependabot only.
 on:
-  push:
-    branches: [main]
-    paths-ignore:
-      - "doc/**"
-      - "README.md"
-      - ".github/workflows/docs-pages.yml"
   pull_request:
     branches: [main]
     paths-ignore:
@@ -16,8 +12,6 @@ on:
   workflow_dispatch:
 
 concurrency:
-  # Pushes get one group per commit: the native jobs gate on each push's own
-  # diff, so cancelling a superseded push run would skip its Swift or Flutter checks.
   group: ci-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
